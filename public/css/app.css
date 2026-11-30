@@ -413,3 +413,15 @@ td.num,th.num{text-align:right}
   .marca-dagua{font-size:2.6rem;bottom:4.25rem;letter-spacing:.35em}
   .modal{max-height:92vh}
 }
+
+/* ---------- separação para o Sankhya (CIF x Folder) ---------- */
+.tag-envio{display:inline-flex;align-items:center;border-radius:9999px;padding:.15rem .6rem;font-size:.68rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.tag-envio.cif{background:#e8eefb;color:var(--azul)}
+.tag-envio.folder{background:#fff6d6;color:#8a6200}
+.separacao{display:grid;grid-template-columns:1fr;gap:.75rem}
+@media (min-width:900px){.separacao{grid-template-columns:1fr 1.25fr}}
+.sep-bloco{border:1px solid var(--line);border-radius:var(--r-card-sm);padding:1rem}
+.sep-cab{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-bottom:.6rem}
+.sep-cab b{font-weight:600}
+.sep-bloco .grade{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr))}
+.tag-envio.retira{background:var(--ink);color:#fff}

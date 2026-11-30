@@ -290,7 +290,7 @@ function rodapeHTML({ titulo, botao, colunas }) {
 function textoWhatsApp(s) {
   const l = [];
   l.push(`*Solicitação de ${s.tipo === 'peca' ? 'peças' : 'amostras'} #${s.id}*`);
-  l.push(`Téc. ${s.tecnico_nome} - ${s.tecnico_cod}`);
+  l.push(`Téc. ${s.tecnico_nome}${s.tecnico_cod ? ' - ' + s.tecnico_cod : ''}`);
   if (s.data_necessaria) l.push(`Precisa receber até: ${fmtData(s.data_necessaria)}`);
   for (const c of s.clientes) {
     l.push('');

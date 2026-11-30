@@ -2,7 +2,7 @@
 
 O sistema tem duas telas:
 
-- **`/`**: tela do técnico, para celular ou notebook. O técnico entra com o código e um PIN de 4 números, faz o pedido (clientes, itens e data do teste) e acompanha cada etapa.
+- **`/`**: tela do técnico, para celular ou notebook. O técnico escolhe o nome dele numa lista e digita a senha de 4 números definida pela equipe, faz o pedido (clientes, itens e data do teste) e acompanha cada etapa.
 - **`/painel.html`**: painel da equipe e da diretoria. Spini e Neidson aprovam ou recusam. A equipe assume o envio, informa o nº do orçamento no Sankhya, marca como separado, informa a NF e conclui. Tudo fica registrado no histórico: quem fez e quando.
 
 Tudo roda no **Cloudflare Pages + D1** (plano gratuito). Não precisa instalar nada no computador: dá para fazer tudo pelo navegador (GitHub e painel da Cloudflare).
@@ -38,13 +38,23 @@ No projeto do Pages, vá em **Settings**:
 ### 5. Primeiro acesso
 1. Abra `https://SEU-SITE.pages.dev/painel.html`. Na primeira vez, aparece a tela **Configuração inicial**: crie o seu usuário administrador.
 2. Na aba **Usuários**, crie a equipe (José Nelson, Helena, Fabiana etc.) como **Equipe**, e o Spini e o Neidson como **Diretor**, escolhendo o nome de cada um.
-3. Na aba **Técnicos**, clique em **Importar lista de técnicos** e cole as colunas da planilha nesta ordem:
-   `Código · Nome · GM · Quem aprova (Spini/Neidson) · Telefone`
-   O sistema gera um PIN para cada técnico. Use **Copiar mensagem** para mandar o acesso pelo WhatsApp.
+3. Na aba **Técnicos**, os 30 técnicos da planilha aparecem embaixo. Digite a senha de 4 números de cada um e clique na seta: o nome passa a aparecer na lista da tela de login. Também dá para colar uma planilha em **Importar lista**, nesta ordem:
+   `Nome · Senha · Cód. Sankhya · GM · Quem aprova (Spini/Neidson) · Telefone` (só o nome é obrigatório)
+   O código Sankhya é opcional. Quando chegar, preencha em **Editar** ou cole a lista em **Importar lista**; os pedidos já feitos recebem o código automaticamente.
 
 > Se a coluna "Quem aprova" ficar vazia, o Spini e o Neidson podem aprovar. Se estiver preenchida, só aquele diretor aprova.
 
 ---
+
+## Separação para o Sankhya (CIF x Folder)
+Ao abrir um pedido no painel, a parte **Separação para o Sankhya** divide os itens:
+- **CIF**: itens pedidos em **caixa fechada**, produtos com **CX/CAIXA** no nome (o técnico só consegue pedi-los em caixa) e **todo item de 10L ou mais** (20L, 50L, 200L…), mesmo que seja 1 unidade. Vão direto para o endereço do técnico ou GM. O botão copia código e quantidade.
+- **Retira na empresa**: quem está marcado assim (Danillo, João Paulo e René) busca os itens na empresa. O pedido dele não mostra PLT nem etiqueta.
+- **Folder**: itens **avulsos**, separados e montados na sala. O site conta as bombonas de 5L (4 por caixa) e sugere o número de caixas. A equipe pode corrigir e salvar. Também mostra o **PLT** da região de quem pediu e o fechamento de carga.
+  - **Copiar linha do PLT**: código do PLT, quantidade de caixas, unidade PC e nome do PLT, prontos para lançar no Sankhya.
+  - **Imprimir etiqueta**: o papel da caixa (COD PARCEIRO, NOME DO PARCEIRO, CÓD PALETE, NOME PALETE, QNTD VOL, CIDADE e RAMAL 6191), com uma folha por caixa.
+
+O cadastro de cada técnico ou GM (**Técnicos → Editar**) guarda código Sankhya, papel (Técnico/GM), cidade, região, PLT e fechamento de carga. A planilha de códigos PLT da equipe Spini já está no site: em **Técnicos**, clique em **Carregar cadastro da planilha**.
 
 ## Fluxo de status
 `Aguardando aprovação → Aprovado → Em lançamento (alguém assumiu) → Lançado no Sankhya (nº orçamento) → Separado → Faturado (nº NF) → Enviado/concluído`
@@ -56,7 +66,8 @@ Também existem os status Recusado (com motivo, que o técnico vê) e Cancelado.
 - **Exportar planilha**: CSV com todas as solicitações, uma linha por item, que abre no Excel.
 - **Repetir este pedido** (técnico): copia um pedido antigo e só pede as datas novas.
 - O rascunho do técnico fica salvo no celular até ele enviar.
-- Depois de 5 erros de PIN ou senha, o login fica bloqueado por 15 minutos. **Novo PIN** libera na hora.
+- Depois de 5 erros de senha, o login fica bloqueado por 15 minutos. Definir uma nova senha em **Senha** libera na hora.
+- Ao atualizar para esta versão, a API ajusta o banco sozinha (código do técnico passa a ser opcional), sem perder dados.
 
 ## Visual e arquivos de apoio
 - Visual no estilo "Lumora" (fonte Onest, cartões escuros, pílulas) com as cores da Start: azul-noite, azul e amarelo.

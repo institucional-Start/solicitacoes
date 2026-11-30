@@ -3,7 +3,7 @@ let token = ler('tok_painel');
 let eu = ler('tok_painel_user');
 let abaAtual = 'solicitacoes';
 let todas = [];
-let filtroSt = null, filtroQ = '', soMeus = false;
+let filtroSt = null, filtroQ = '', soMeus = false, filtroReg = '';
 let timerAtualiza;
 const app = $('#app');
 
@@ -207,6 +207,7 @@ async function telaSolicitacoes() {
     <div class="cab-secao"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2></div>
       <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
         ${ehEquipe() ? `<label class="check" style="margin:0"><input type="checkbox" id="meus" ${soMeus ? 'checked' : ''}> Só os que eu assumi</label>` : ''}
+        <select id="f-reg" style="width:15rem;border-radius:9999px"><option value="">Todas as regiões</option></select>
         <input type="search" id="busca" placeholder="Buscar nº, técnico, cliente, orçamento, NF…" value="${esc(filtroQ)}" style="width:22rem;max-width:100%;border-radius:9999px">
       </div></div>
     <div class="chips" id="filtros" style="margin-bottom:1.5rem"></div>
@@ -219,6 +220,9 @@ async function telaSolicitacoes() {
   $('#exportar').onclick = exportar;
   $('#busca').oninput = (e) => { filtroQ = e.target.value; desenharLista(); };
   const m = $('#meus'); if (m) m.onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
+  const regs = [...new Set(todas.map((x) => x.regiao).filter(Boolean))].sort();
+  $('#f-reg').innerHTML = '<option value="">Todas as regiões</option>' + regs.map((r) => `<option ${r === filtroReg ? 'selected' : ''}>${esc(r)}</option>`).join('');
+  $('#f-reg').onchange = (e) => { filtroReg = e.target.value; desenharLista(); };
   let ci = 0; const its = $$('#carrossel .item'), pts = $$('#carrossel .pontos span');
   $('#carrossel').onclick = (e) => {
     const b = e.target.closest('[data-p]');
@@ -251,7 +255,8 @@ function desenharLista() {
   const q = nq(filtroQ.replace('#', '').trim());
   let base = todas;
   if (soMeus) base = base.filter((s) => s.responsavel_id === eu.id);
-  if (q) base = base.filter((s) => nq([s.id, s.tecnico_cod, s.tecnico_nome, s.clientes, s.num_orcamento, s.num_nota, s.responsavel_nome].join(' ')).includes(q));
+  if (filtroReg) base = base.filter((s) => s.regiao === filtroReg);
+  if (q) base = base.filter((s) => nq([s.id, s.tecnico_cod, s.tecnico_nome, s.clientes, s.num_orcamento, s.num_nota, s.responsavel_nome, s.regiao].join(' ')).includes(q));
   $('#filtros').innerHTML = GRUPOS.map(([k, r, f]) => `<button class="chip ${filtroSt === k ? 'ativo' : ''}" data-k="${k}">${r}<span class="n">${base.filter(f).length}</span></button>`).join('');
   $$('#filtros .chip').forEach((b) => (b.onclick = () => { filtroSt = b.dataset.k; desenharLista(); }));
   const lista = base.filter(GRUPOS.find((g) => g[0] === filtroSt)[2]);
@@ -267,8 +272,9 @@ function linhaPainel(s, i) {
   const podeAprovar = ehDiretor() && s.status === 'aguardando_aprovacao' && (!s.diretor || !eu.diretor_de || s.diretor === eu.diretor_de);
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
-    <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} <span class="sub tab">${s.tecnico_cod}</span></div>
-      <div class="meta"><span>${esc(s.clientes || '')}</span></div>
+    <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
+      <div class="meta"><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
+      <div class="meta">${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CIF · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.diretor ? `<span>Aprova <b>${esc(s.diretor)}</b></span>` : ''}${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}${s.num_orcamento ? `<span>Orç. <b>${esc(s.num_orcamento)}</b></span>` : ''}</div></div>
     <div class="lado">${badge(s.status)}
       ${podeAprovar ? `<div class="rapidos"><button class="pilula verde peq" data-rapido="aprovar" data-id="${s.id}">Aprovar</button><button class="pilula vermelha peq" data-rapido="recusar" data-id="${s.id}">Recusar</button></div>` : ''}
@@ -321,7 +327,7 @@ async function abrirDetalhe(id) {
       ${passosHTML(s.status)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
       <div class="grade">
-        <div class="campo"><div class="rot">Técnico</div><div class="val">${s.tecnico_cod} - ${esc(s.tecnico_nome)}</div></div>
+        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
         ${t.gm ? `<div class="campo"><div class="rot">GM</div><div class="val">${esc(t.gm)}</div></div>` : ''}
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
         <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Pendente' + (s.diretor ? ' (' + esc(s.diretor) + ')' : '')}</div></div>
@@ -332,12 +338,14 @@ async function abrirDetalhe(id) {
       </div>
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(s.observacao)}</p>` : ''}
+      ${separacaoHTML(s)}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${BOTOES[a][0]}</button>`).join('')}</div>
       <div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}`, { sobr: s.tipo === 'peca' ? 'Peças' : 'Amostras' });
     $$('#botoes [data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
     $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
+    ligarSeparacao(s, c);
     $('#cp-cod', c).onclick = () => copiar(s.clientes.map((cl) => `${cl.cod_cliente || 'SEM CAD.'} ${cl.nome_cliente}\n` + cl.itens.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n')).join('\n\n'));
   } catch (e) { tratarErro(e); }
 }
@@ -351,6 +359,88 @@ async function exportar() {
   } catch (e) { tratarErro(e); }
 }
 
+// ---------------- separação para o Sankhya (CIF x Folder) ----------------
+const volumeDe = (desc) => { // "SELADOR MASTER 4X5L" -> "5L"; "LAT PAST 20KG" -> "20KG"
+  const m = [...String(desc).toUpperCase().matchAll(/(?:\d+\s*X\s*)?(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G)\b/g)].pop();
+  return m ? m[1].replace(',', '.') + (m[2] === 'LT' ? 'L' : m[2]) : '';
+};
+const litros = (desc) => { const v = volumeDe(desc); return v.endsWith('ML') ? parseFloat(v) / 1000 : v.endsWith('L') ? parseFloat(v) : 0; };
+const envioDe = (i) => (i.unidade === 'CX' || /\b(CX|CAIXA)\b/i.test(i.descricao) || litros(i.descricao) >= 10 ? 'CIF' : 'FOLDER');
+function calcularFolder(s) {
+  const itens = s.clientes.flatMap((c) => c.itens.map((i) => ({ ...i, cliente: c.nome_cliente })));
+  const cif = itens.filter((i) => envioDe(i) === 'CIF');
+  const folder = itens.filter((i) => envioDe(i) === 'FOLDER');
+  const bombonas = folder.filter((i) => volumeDe(i.descricao) === '5L').reduce((a, i) => a + Number(i.qtd), 0);
+  const outros = folder.filter((i) => volumeDe(i.descricao) !== '5L');
+  const sugestao = folder.length ? Math.max(1, Math.ceil(bombonas / 4)) : 0;
+  return { cif, folder, bombonas, outros, sugestao, caixas: s.folder_caixas != null ? s.folder_caixas : sugestao };
+}
+function separacaoHTML(s) {
+  const t = s.tecnico || {}, f = calcularFolder(s);
+  const linhaIt = (i) => `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${esc(i.descricao)}<div class="sub">${esc(i.cliente)}</div></td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${i.unidade}</b></td></tr>`;
+  const falta = [!t.cod && 'código Sankhya', !t.plt_cod && 'PLT'].filter(Boolean);
+  if (t.retira_local) {
+    const todos = [...f.cif, ...f.folder];
+    return `<span class="rot-campo" style="margin-top:1.5rem">Separação para o Sankhya</span>
+    <div class="sep-bloco"><div class="sep-cab"><span class="tag-envio retira">Retira na empresa</span><b>${esc(s.tecnico_nome)} busca os itens aqui</b><span class="sub">não precisa de envio, PLT nem etiqueta</span></div>
+      <table><tbody>${todos.map(linhaIt).join('')}</tbody></table></div>`;
+  }
+  return `<span class="rot-campo" style="margin-top:1.5rem">Separação para o Sankhya</span>
+  <div class="separacao">
+    <div class="sep-bloco">
+      <div class="sep-cab"><span class="tag-envio cif">CIF</span><b>Caixas fechadas</b><span class="sub">vão direto para o endereço ${t.papel === 'GM' ? 'do GM' : 'do técnico'}</span></div>
+      ${f.cif.length ? `<table><tbody>${f.cif.map(linhaIt).join('')}</tbody></table>
+        <div class="acoes" style="margin-top:.6rem"><button class="link-sub" id="cp-cif">Copiar itens CIF (código e quantidade)</button></div>` : '<p class="sub">Nenhum item em caixa fechada.</p>'}
+    </div>
+    <div class="sep-bloco">
+      <div class="sep-cab"><span class="tag-envio folder">Folder</span><b>Itens avulsos</b><span class="sub">separados e montados na sala</span></div>
+      ${f.folder.length ? `<table><tbody>${f.folder.map(linhaIt).join('')}</tbody></table>
+        <div class="grade" style="margin:.75rem 0">
+          <div class="campo"><div class="rot">Bombonas de 5L</div><div class="val">${fmtQtd(f.bombonas)} → sugestão ${f.sugestao} caixa${f.sugestao === 1 ? '' : 's'}</div></div>
+          ${f.outros.length ? `<div class="campo"><div class="rot">Outros tamanhos</div><div class="val">${f.outros.length} ite${f.outros.length === 1 ? 'm' : 'ns'} — confira o espaço</div></div>` : ''}
+          <div class="campo"><div class="rot">Palete (PLT)</div><div class="val">${t.plt_cod ? `${t.plt_cod} · ${esc(t.plt_nome || '')}` : '<span class="urgente">sem PLT cadastrado</span>'}</div></div>
+          ${t.carga_dias || t.carga_horario ? `<div class="campo"><div class="rot">Fechamento de carga</div><div class="val">${esc(t.carga_dias || '')}${t.carga_horario ? ' · ' + esc(t.carga_horario) : ''}</div></div>` : ''}
+        </div>
+        ${falta.length ? `<div class="aviso" style="margin-bottom:.75rem">Falta cadastrar ${falta.join(' e ')} de ${esc(s.tecnico_nome)} (Painel → Técnicos → Editar).</div>` : ''}
+        <div class="linha" style="align-items:flex-end">
+          <div style="flex:0 0 9rem"><label for="f-cx">Caixas (volumes)</label><input type="number" min="0" max="99" id="f-cx" value="${f.caixas}" ${ehEquipe() ? '' : 'disabled'}></div>
+          <div class="acoes" style="margin-top:0;flex:3">
+            ${ehEquipe() ? '<button class="pilula clara peq" id="f-salvar">Salvar caixas</button>' : ''}
+            <button class="pilula clara peq" id="cp-plt" ${t.plt_cod ? '' : 'disabled'}>Copiar linha do PLT</button>
+            <button class="pilula escura peq seta" id="etiqueta" ${t.plt_cod ? '' : 'disabled'}><span>Imprimir etiqueta</span><span class="bola">${ICONES.diag}</span></button>
+          </div>
+        </div>` : '<p class="sub">Nenhum item avulso.</p>'}
+    </div>
+  </div>`;
+}
+function ligarSeparacao(s, raiz) {
+  const t = s.tecnico || {}, f = calcularFolder(s);
+  const cx = () => Math.max(0, parseInt($('#f-cx', raiz)?.value, 10) || 0);
+  const b1 = $('#cp-cif', raiz); if (b1) b1.onclick = () => copiar(f.cif.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n'));
+  const b2 = $('#cp-plt', raiz); if (b2) b2.onclick = () => copiar(`${t.plt_cod}\t${cx()}\tPC\t${t.plt_nome || ''}`);
+  const b3 = $('#f-salvar', raiz); if (b3) b3.onclick = async () => {
+    try { await chamar(`solicitacoes/${s.id}/folder`, { metodo: 'POST', corpo: { caixas: cx() } }); toast('Caixas salvas.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); }
+    catch (e) { tratarErro(e); }
+  };
+  const b4 = $('#etiqueta', raiz); if (b4) b4.onclick = () => imprimirEtiqueta(s, t, cx());
+}
+function imprimirEtiqueta(s, t, caixas) {
+  if (!caixas) return toast('Informe quantas caixas deram.', 'erro');
+  const w = window.open('', '_blank');
+  if (!w) return toast('O navegador bloqueou a janela. Libere pop-ups para este site.', 'erro');
+  const L = (r, v) => `<p><b>${r}:</b> ${esc(v ?? '')}</p>`;
+  const pag = (n) => `<section>${L('COD PARCEIRO', t.cod || '—')}${L('NOME DO PARCEIRO', s.tecnico_nome)}${L('CÓD PALETE', t.plt_cod)}${L('NOME PALETE', t.plt_nome)}
+    <p>QNTD VOL: ${caixas}</p>${L('CIDADE', t.cidade || '')}${L('RAMAL', '6191 INSTITUCIONAL')}<small>Solicitação #${s.id} · caixa ${n} de ${caixas}</small></section>`;
+  w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiqueta #${s.id}</title><style>
+    @page{size:A4 landscape;margin:12mm} body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}
+    section{min-height:calc(100vh - 2px);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;page-break-after:always;padding:0 4vw;box-sizing:border-box}
+    section:last-child{page-break-after:auto} p{font-size:34px;margin:6px 0;line-height:1.25} b{font-weight:700} small{margin-top:28px;font-size:13px;color:#666}
+    .barra{position:fixed;top:10px;right:10px} .barra button{font-size:15px;padding:8px 16px;cursor:pointer} @media print{.barra{display:none}}
+  </style></head><body><div class="barra"><button onclick="print()">Imprimir</button></div>${Array.from({ length: caixas }, (_, i) => pag(i + 1)).join('')}
+  <script>setTimeout(()=>print(),400)<\/script></body></html>`);
+  w.document.close();
+}
+
 // ---------------- páginas internas (técnicos / usuários) ----------------
 function paginaInterna(sobr, titulo, sub, extra, corpo) {
   app.innerHTML = `${cab(true)}
@@ -362,114 +452,179 @@ function paginaInterna(sobr, titulo, sub, extra, corpo) {
   ligar(); ligarRodape(); window.scrollTo(0, 0);
 }
 
-let tecs = [], planilha = null;
+let tecs = [], equipePlan = null, filtroRegTec = '';
 async function telaTecnicos() {
-  paginaInterna('Cadastro', 'Técnicos', 'Código, PIN de acesso e quem aprova cada técnico. Quem não tiver PIN não consegue entrar no site.',
+  paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CIF e folder) e na etiqueta da caixa.',
     `${pilula('Importar lista', { id: 'importar', cls: 'escura' })}<button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
-    `<input type="search" id="bt" placeholder="Buscar técnico por nome, código ou GM…" style="margin-bottom:1rem;border-radius:9999px;max-width:28rem">
-    <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Cód.</th><th>Nome</th><th>GM</th><th>Aprova</th><th>Telefone</th><th class="num">Pedidos</th><th></th></tr></thead><tbody id="tb"><tr><td colspan="7" class="sub">Carregando…</td></tr></tbody></table></div>
+    `<div id="aviso-equipe"></div>
+    <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem">
+      <input type="search" id="bt" placeholder="Buscar por nome, código, cidade ou região…" style="border-radius:9999px;max-width:28rem">
+      <select id="f-reg-tec" style="width:16rem;border-radius:9999px"><option value="">Todas as regiões</option></select>
+    </div>
+    <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Cód.</th><th>Região · PLT</th><th>Cidade</th><th class="num">Pedidos</th><th></th></tr></thead><tbody id="tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>
     <div id="pendentes"></div>`);
   $('#importar').onclick = importarTecnicos;
   $('#add').onclick = () => editarTecnico(null);
   $('#bt').oninput = desenharTecnicos;
+  $('#f-reg-tec').onchange = (e) => { filtroRegTec = e.target.value; desenharTecnicos(); };
   try {
     tecs = await chamar('tecnicos');
-    if (!planilha) planilha = (await (await fetch('/data/tecnicos_spini.json')).json()).tecnicos;
+    if (!equipePlan) equipePlan = (await (await fetch('/data/tecnicos_spini.json')).json()).equipe || [];
     desenharTecnicos();
   } catch (e) { tratarErro(e); }
 }
+async function recarregarTecnicos() { tecs = await chamar('tecnicos'); desenharTecnicos(); }
 function desenharTecnicos() {
-  const q = ($('#bt').value || '').toLowerCase();
-  const l = tecs.filter((t) => !q || [t.cod, t.nome, t.gm].join(' ').toLowerCase().includes(q));
-  $('#tb').innerHTML = l.length ? l.map((t) => `<tr style="${t.ativo ? '' : 'opacity:.5'}">
-    <td class="mono">${t.cod}</td><td><b>${esc(t.nome)}</b>${t.ativo ? '' : ' <span class="st st-cancelado">inativo</span>'}</td><td>${esc(t.gm || '')}</td><td>${esc(t.diretor || 'Spini ou Neidson')}</td><td>${esc(t.telefone || '')}</td>
-    <td class="num">${t.n_solicitacoes}</td>
-    <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-ed="${t.cod}">Editar</button> <button class="pilula contorno peq" data-pin="${t.cod}">Novo PIN</button></td></tr>`).join('')
-    : `<tr><td colspan="7" class="sub" style="padding:1.5rem">${tecs.length ? 'Nenhum técnico encontrado.' : 'Nenhum técnico ativo ainda. Use a lista da planilha abaixo ou "Importar lista".'}</td></tr>`;
-  $$('[data-ed]').forEach((b) => (b.onclick = () => editarTecnico(tecs.find((t) => t.cod == b.dataset.ed))));
-  $$('[data-pin]').forEach((b) => (b.onclick = () => novoPin(tecs.find((t) => t.cod == b.dataset.pin))));
-  // técnicos da planilha "Monitorados – Spini" que ainda não têm código cadastrado
-  const cad = new Set(tecs.map((t) => normN(t.nome)));
-  const falta = (planilha || []).filter((n) => !cad.has(normN(n)));
-  $('#pendentes').innerHTML = falta.length ? `<div class="pendentes">
-    <span class="sobr">Planilha Monitorados – Spini</span>
-    <h3 style="margin-top:.5rem">${falta.length} técnico${falta.length === 1 ? '' : 's'} esperando o código</h3>
-    <p class="sub" style="margin-top:.3rem">Digite o código de parceiro do Sankhya e clique na seta: o técnico é ativado e o PIN aparece para enviar pelo WhatsApp.</p>
-    <div class="pend-lista">${falta.map((n) => `<div class="pend"><span title="${esc(n)}">${esc(n)}</span><input type="tel" inputmode="numeric" placeholder="Código" data-nome="${esc(n)}"><button aria-label="Ativar ${esc(n)}" data-ativar>${ICONES.seta}</button></div>`).join('')}</div>
-  </div>` : '';
-  $$('[data-ativar]').forEach((b) => (b.onclick = async () => {
-    const inp = b.previousElementSibling, cod = inp.value.trim();
-    if (!/^\d+$/.test(cod)) { toast('Digite o código numérico do técnico.', 'erro'); inp.focus(); return; }
+  // aviso: pessoas da planilha PLT (equipe Spini) ainda não cadastradas ou sem código/PLT
+  const porNome = new Map(tecs.map((t) => [normN(t.nome), t]));
+  const pendPlan = (equipePlan || []).filter((p) => { const t = porNome.get(normN(p.nome)); if (p.ativo === false) return !!(t && t.ativo); return !t || (p.cod && t.cod !== p.cod) || (p.plt_cod && t.plt_cod !== p.plt_cod) || (p.papel && t.papel !== p.papel) || (p.retira_local && !t.retira_local); });
+  $('#aviso-equipe').innerHTML = pendPlan.length ? `<div class="pendentes" style="margin:0 0 1.5rem">
+    <span class="sobr">Planilha de códigos PLT — equipe Spini</span>
+    <h3 style="margin-top:.5rem">${pendPlan.length} pessoa${pendPlan.length === 1 ? '' : 's'} para carregar ou atualizar</h3>
+    <p class="sub" style="margin-top:.3rem">Cadastra técnicos e GMs com código Sankhya, cidade, região, PLT e fechamento de carga. Quem já existe é atualizado e mantém a senha. Os novos entram sem senha (vocês definem logo abaixo).</p>
+    <div class="acoes">${pilula('Carregar cadastro da planilha', { id: 'carregar-equipe' })}</div></div>` : '';
+  const ce = $('#carregar-equipe');
+  if (ce) ce.onclick = async () => {
     try {
-      const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: [{ cod, nome: inp.dataset.nome, diretor: 'Spini' }] } });
-      tecs = await chamar('tecnicos'); desenharTecnicos();
-      if (r.novos.length) mostrarPins(r.novos); else toast('Esse código já existia — nome atualizado.', 'ok');
+      const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: pendPlan.map((p) => ({ ...p, diretor: 'Spini', sem_senha: true })) } });
+      toast(`${r.novos.length} cadastrados e ${r.atualizados} atualizados.${r.erros.length ? ' ' + r.erros.length + ' com erro.' : ''}`, r.erros.length ? 'erro' : 'ok');
+      if (r.erros.length) console.warn(r.erros);
+      await recarregarTecnicos();
+    } catch (e) { tratarErro(e); }
+  };
+  // filtro de região
+  const regs = [...new Set(tecs.map((t) => t.regiao).filter(Boolean))].sort();
+  $('#f-reg-tec').innerHTML = '<option value="">Todas as regiões</option>' + regs.map((r) => `<option ${r === filtroRegTec ? 'selected' : ''}>${esc(r)}</option>`).join('');
+  const q = ($('#bt').value || '').toLowerCase();
+  const l = tecs.filter((t) => (!filtroRegTec || t.regiao === filtroRegTec) && (!q || [t.cod, t.nome, t.gm, t.cidade, t.regiao, t.plt_cod].join(' ').toLowerCase().includes(q)));
+  $('#tb').innerHTML = l.length ? l.map((t) => `<tr style="${t.ativo ? '' : 'opacity:.5'}">
+    <td><b>${esc(t.nome)}</b> ${t.papel === 'GM' ? '<span class="st st-aprovado">GM</span>' : ''}${t.ativo ? '' : ' <span class="st st-cancelado">inativo</span>'}${t.tem_pin ? '' : ' <span class="st st-aguardando_aprovacao">sem senha</span>'}${t.retira_local ? ' <span class="tag-envio retira">retira na empresa</span>' : ''}</td>
+    <td class="mono">${t.cod || '<span class="st st-cancelado">sem código</span>'}</td>
+    <td>${t.regiao ? esc(t.regiao) : '—'}${t.plt_cod ? `<div class="sub">PLT ${t.plt_cod}</div>` : ''}</td>
+    <td>${esc(t.cidade || '')}</td>
+    <td class="num">${t.n_solicitacoes}</td>
+    <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-ed="${t.id}">Editar</button> <button class="pilula contorno peq" data-pin="${t.id}">Senha</button></td></tr>`).join('')
+    : `<tr><td colspan="6" class="sub" style="padding:1.5rem">${tecs.length ? 'Ninguém encontrado com esse filtro.' : 'Ninguém cadastrado ainda. Use "Carregar cadastro da planilha" acima.'}</td></tr>`;
+  $$('[data-ed]').forEach((b) => (b.onclick = () => editarTecnico(tecs.find((t) => t.id == b.dataset.ed))));
+  $$('[data-pin]').forEach((b) => (b.onclick = () => definirSenha(tecs.find((t) => t.id == b.dataset.pin))));
+  // quem ainda não tem senha: digita a senha ali mesmo
+  const semSenha = tecs.filter((t) => t.ativo && !t.tem_pin);
+  $('#pendentes').innerHTML = semSenha.length ? `<div class="pendentes">
+    <span class="sobr">Acesso ao site</span>
+    <h3 style="margin-top:.5rem">${semSenha.length} sem senha</h3>
+    <p class="sub" style="margin-top:.3rem">Digite a senha de 4 números de cada pessoa e clique na seta (ou aperte Enter): o nome passa a aparecer na lista da tela de login.</p>
+    <div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="todos-aleatorio">Gerar senhas aleatórias para todos</button></div>
+    <div class="pend-lista">${semSenha.map((t) => `<div class="pend"><span title="${esc(t.nome)}">${esc(t.nome)}${t.papel === 'GM' ? ' · GM' : ''}</span><input type="tel" inputmode="numeric" maxlength="4" placeholder="Senha" data-id="${t.id}"><button aria-label="Salvar senha de ${esc(t.nome)}" data-ativar>${ICONES.seta}</button></div>`).join('')}</div>
+  </div>` : '';
+  $$('.pend input').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.nextElementSibling.click(); }));
+  $$('[data-ativar]').forEach((b) => (b.onclick = async () => {
+    const inp = b.previousElementSibling, pin = inp.value.trim();
+    if (!/^\d{4}$/.test(pin)) { toast('A senha precisa ter exatamente 4 números.', 'erro'); inp.focus(); return; }
+    try {
+      await chamar(`tecnicos/${inp.dataset.id}/pin`, { metodo: 'POST', corpo: { pin } });
+      const t = tecs.find((x) => x.id == inp.dataset.id);
+      toast(`${t.nome.split(' ')[0]}: senha ${pin} salva.`, 'ok');
+      await recarregarTecnicos();
+      const prox = $('.pend input'); if (prox) prox.focus();
     } catch (e) { tratarErro(e); }
   }));
+  const ta = $('#todos-aleatorio');
+  if (ta) ta.onclick = async () => {
+    if (!confirm(`Gerar senhas aleatórias para as ${semSenha.length} pessoas sem senha? Elas aparecem na próxima tela para vocês anotarem.`)) return;
+    try {
+      const novos = [];
+      for (const t of semSenha) { const r = await chamar(`tecnicos/${t.id}/pin`, { metodo: 'POST', corpo: {} }); novos.push({ ...t, pin: r.pin }); }
+      await recarregarTecnicos(); mostrarPins(novos);
+    } catch (e) { tratarErro(e); }
+  };
 }
-const msgAcesso = (t, pin) => `Olá, ${t.nome.split(' ')[0]}! Agora os pedidos de amostras são feitos pelo site:\n${location.origin}\n\nSeu código: ${t.cod}\nSeu PIN: ${pin}\n\nDá para trocar o PIN depois de entrar.`;
-async function novoPin(t) {
-  if (!confirm(`Gerar um novo PIN para ${t.nome}? O PIN antigo deixa de funcionar.`)) return;
-  try {
-    const r = await chamar(`tecnicos/${t.cod}/pin`, { metodo: 'POST' });
-    const c = abrirModal('Novo PIN gerado', `<p class="sub">${esc(t.nome)} · ${t.cod}</p><div class="pin-mostra tab">${r.pin}</div>
-      <div class="aviso">Anote ou envie agora: por segurança, o PIN não aparece de novo.</div>
-      <div class="acoes">${pilula('Copiar mensagem para WhatsApp', { id: 'cp' })}</div>`, { peq: true, sobr: 'Acesso do técnico' });
-    $('#cp', c).onclick = () => copiar(msgAcesso(t, r.pin));
-  } catch (e) { tratarErro(e); }
+const msgAcesso = (t, pin) => `Olá, ${t.nome.split(' ')[0]}! Agora os pedidos de amostras são feitos pelo site:\n${location.origin}\n\nNa tela de entrada, escolha o seu nome na lista e digite a senha: ${pin}\n\nDá para trocar a senha depois de entrar.`;
+function definirSenha(t) {
+  const c = abrirModal('Senha do técnico', `<p class="sub">${esc(t.nome)}</p>
+    <form id="f-sen"><label>Nova senha (4 números)</label><input type="tel" inputmode="numeric" maxlength="4" id="s-pin" class="pin" placeholder="••••">
+    <div class="acoes" style="justify-content:space-between"><button type="button" class="link-sub" id="s-aleat">Gerar uma aleatória</button>${pilula('Salvar senha', { tipo: 'submit' })}</div></form>
+    <div id="s-ok"></div>`, { peq: true, sobr: 'Acesso do técnico' });
+  const salvar = async (pin) => {
+    try {
+      const r = await chamar(`tecnicos/${t.id}/pin`, { metodo: 'POST', corpo: pin ? { pin } : {} });
+      $('#s-ok', c).innerHTML = `<div class="pin-mostra tab">${r.pin}</div><div class="aviso">Senha salva. Envie para o técnico.</div><div class="acoes">${pilula('Copiar mensagem para WhatsApp', { id: 'cp' })}</div>`;
+      $('#cp', c).onclick = () => copiar(msgAcesso(t, r.pin));
+      $('#f-sen', c).classList.add('oculto');
+      recarregarTecnicos();
+    } catch (e) { tratarErro(e); }
+  };
+  $('#s-pin', c).focus();
+  $('#f-sen', c).onsubmit = (e) => { e.preventDefault(); const p = $('#s-pin').value.trim(); if (!/^\d{4}$/.test(p)) return toast('A senha precisa ter exatamente 4 números.', 'erro'); salvar(p); };
+  $('#s-aleat', c).onclick = () => salvar(null);
 }
 function editarTecnico(t) {
-  const novo = !t; t = t || { cod: '', nome: '', gm: '', diretor: 'Spini', telefone: '', ativo: 1 };
-  const c = abrirModal(novo ? 'Adicionar técnico' : 'Editar técnico', `<form id="f-t">
-    <div class="linha"><div style="flex:0 0 8rem"><label>Código</label><input type="tel" id="t-cod" value="${t.cod}" ${novo ? 'required' : 'disabled'}></div>
-    <div><label>Nome</label><input type="text" id="t-nome" value="${esc(t.nome)}" required></div></div>
+  const novo = !t; t = t || { id: 0, cod: '', nome: '', gm: '', diretor: 'Spini', telefone: '', ativo: 1, papel: 'Técnico' };
+  const c = abrirModal(novo ? 'Adicionar pessoa' : 'Editar cadastro', `<form id="f-t">
+    <label>Nome</label><input type="text" id="t-nome" value="${esc(t.nome)}" required>
+    <div class="linha"><div style="flex:0 0 10rem"><label>Cód. Sankhya (opcional)</label><input type="tel" inputmode="numeric" id="t-cod" value="${t.cod || ''}" placeholder="Ex.: 19386"></div>
+      ${novo ? '<div style="flex:0 0 10rem"><label>Senha (4 números)</label><input type="tel" inputmode="numeric" maxlength="4" id="t-pin" placeholder="••••"></div>' : ''}</div>
     <div class="linha"><div><label>GM</label><input type="text" id="t-gm" value="${esc(t.gm || '')}"></div>
     <div><label>Quem aprova</label><select id="t-dir"><option value="">Spini ou Neidson</option><option ${t.diretor === 'Spini' ? 'selected' : ''}>Spini</option><option ${t.diretor === 'Neidson' ? 'selected' : ''}>Neidson</option></select></div></div>
-    <label>Telefone</label><input type="tel" id="t-tel" value="${esc(t.telefone || '')}">
-    ${novo ? '' : `<label class="check"><input type="checkbox" id="t-at" ${t.ativo ? 'checked' : ''}> Ativo (pode entrar e pedir)</label>`}
+    <div class="linha"><div><label>Papel</label><select id="t-papel"><option ${t.papel !== 'GM' ? 'selected' : ''}>Técnico</option><option ${t.papel === 'GM' ? 'selected' : ''}>GM</option></select></div>
+      <div><label>Telefone</label><input type="tel" id="t-tel" value="${esc(t.telefone || '')}"></div></div>
+    <div class="linha"><div><label>Cidade</label><input type="text" id="t-cid" value="${esc(t.cidade || '')}" placeholder="Ex.: GOIANIA - GO"></div>
+      <div><label>Região</label><input type="text" id="t-reg" value="${esc(t.regiao || '')}" placeholder="Ex.: YGO-GOIANIA-LC"></div></div>
+    <div class="linha"><div style="flex:0 0 8rem"><label>Cód. PLT</label><input type="tel" inputmode="numeric" id="t-plt" value="${t.plt_cod || ''}"></div>
+      <div><label>Nome do PLT</label><input type="text" id="t-pltn" value="${esc(t.plt_nome || '')}" placeholder="PLT MATERIAL PDV - …"></div></div>
+    <div class="linha"><div><label>Fechamento de carga (dias)</label><input type="text" id="t-dias" value="${esc(t.carga_dias || '')}" placeholder="Ex.: SEG - QUA - SEX"></div>
+      <div style="flex:0 0 8rem"><label>Horário</label><input type="text" id="t-hora" value="${esc(t.carga_horario || '')}" placeholder="12:00"></div></div>
+    <label class="check"><input type="checkbox" id="t-ret" ${t.retira_local ? 'checked' : ''}> Retira os itens na empresa (não precisa de envio, PLT nem etiqueta)</label>
+    ${novo ? '<p class="ajuda">Se deixar a senha em branco, o sistema gera uma aleatória.</p>' : `<label class="check"><input type="checkbox" id="t-at" ${t.ativo ? 'checked' : ''}> Ativo (aparece na lista de login e pode pedir)</label>`}
     <div class="acoes">${pilula('Salvar', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Técnico' });
   $('#f-t', c).onsubmit = async (e) => {
     e.preventDefault();
-    const d = { cod: $('#t-cod').value, nome: $('#t-nome').value, gm: $('#t-gm').value, diretor: $('#t-dir').value, telefone: $('#t-tel').value };
+    const d = { cod: $('#t-cod').value.trim(), nome: $('#t-nome').value, gm: $('#t-gm').value, diretor: $('#t-dir').value, telefone: $('#t-tel').value,
+      papel: $('#t-papel').value, cidade: $('#t-cid').value, regiao: $('#t-reg').value, plt_cod: $('#t-plt').value, plt_nome: $('#t-pltn').value, carga_dias: $('#t-dias').value, carga_horario: $('#t-hora').value, retira_local: $('#t-ret').checked };
+    if (d.cod && !/^\d+$/.test(d.cod)) return toast('O código precisa ser só números.', 'erro');
     try {
       if (novo) {
-        const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: [d] } });
+        const pin = $('#t-pin').value.trim();
+        if (pin && !/^\d{4}$/.test(pin)) return toast('A senha precisa ter exatamente 4 números.', 'erro');
+        const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: [{ ...d, pin: pin || undefined }] } });
+        if (r.erros && r.erros.length) return toast(r.erros[0], 'erro');
         if (r.novos.length) mostrarPins(r.novos); else { fecharModal(); toast('Técnico já existia — dados atualizados.', 'ok'); }
-      } else { await chamar('tecnicos/' + t.cod, { metodo: 'POST', corpo: { ...d, ativo: $('#t-at').checked } }); fecharModal(); toast('Salvo!', 'ok'); }
-      tecs = await chamar('tecnicos'); desenharTecnicos();
+      } else { await chamar('tecnicos/' + t.id, { metodo: 'POST', corpo: { ...d, ativo: $('#t-at').checked } }); fecharModal(); toast('Salvo!', 'ok'); }
+      await recarregarTecnicos();
     } catch (er) { tratarErro(er); }
   };
 }
 function importarTecnicos() {
   const c = abrirModal('Importar lista de técnicos', `
     <p class="sub">Copie as colunas da planilha (Excel) e cole abaixo, nesta ordem:</p>
-    <div class="grade" style="font-size:.85rem"><b style="font-weight:500">Código · Nome · GM · Quem aprova (Spini/Neidson) · Telefone</b></div>
-    <p class="ajuda">Só Código e Nome são obrigatórios. Pode ter linha de cabeçalho. Quem já existe é atualizado e mantém o PIN.</p>
-    <textarea id="imp" style="min-height:12rem;margin-top:.75rem" placeholder="19386	GABRIEL VINICIUS MIZAEL DE OLIVEIRA	SS-FERNANDO DF	Spini"></textarea>
+    <div class="grade" style="font-size:.85rem"><b style="font-weight:500">Nome · Senha (4 números) · Cód. Sankhya · GM · Quem aprova (Spini/Neidson) · Telefone</b></div>
+    <p class="ajuda">Só o Nome é obrigatório. Sem senha, o sistema gera uma. Quem já existe (mesmo nome ou mesmo código) é atualizado. Use esta tela também para colar os códigos quando chegarem.</p>
+    <textarea id="imp" style="min-height:12rem;margin-top:.75rem" placeholder="GABRIEL VINICIUS MIZAEL DE OLIVEIRA	1234	19386	SS-FERNANDO DF	Spini"></textarea>
     <div class="ajuda" id="prev"></div>
     <div class="acoes">${pilula('Importar', { id: 'ir' })}</div>`, { sobr: 'Planilha' });
   const parse = () => $('#imp', c).value.split(/\r?\n/).map((l) => l.split(/\t|;/).map((x) => x.trim()))
-    .filter((p) => /^\d+$/.test(p[0]) && p[1]).map((p) => ({ cod: p[0], nome: p[1], gm: p[2] || '', diretor: p[3] || '', telefone: p[4] || '' }));
-  $('#imp', c).oninput = () => { const l = parse(); $('#prev', c).textContent = l.length ? `${l.length} técnico(s) reconhecido(s). Primeiro: ${l[0].cod} - ${l[0].nome}` : ''; };
+    .filter((p) => p[0] && /[A-Za-zÀ-ú]{3}/.test(p[0]) && !/^nome$/i.test(p[0]))
+    .map((p) => ({ nome: p[0], pin: p[1] || undefined, cod: p[2] || '', gm: p[3] || '', diretor: p[4] || '', telefone: p[5] || '' }));
+  $('#imp', c).oninput = () => { const l = parse(); $('#prev', c).textContent = l.length ? `${l.length} técnico(s) reconhecido(s). Primeiro: ${l[0].nome}` : ''; };
   $('#ir', c).onclick = async () => {
     const linhasImp = parse();
-    if (!linhasImp.length) { toast('Não reconheci nenhuma linha. A primeira coluna precisa ser o código.', 'erro'); return; }
+    if (!linhasImp.length) { toast('Não reconheci nenhuma linha. A primeira coluna precisa ser o nome.', 'erro'); return; }
     try {
       const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: linhasImp } });
-      tecs = await chamar('tecnicos'); desenharTecnicos();
+      await recarregarTecnicos();
+      if (r.erros && r.erros.length) toast(r.erros.length + ' linha(s) com erro: ' + r.erros[0], 'erro');
       if (r.novos.length) mostrarPins(r.novos, r.atualizados); else { fecharModal(); toast(`${r.atualizados} técnico(s) atualizado(s).`, 'ok'); }
     } catch (e) { tratarErro(e); }
   };
 }
 function mostrarPins(novos, atualizados = 0) {
-  const c = abrirModal('PINs gerados', `
-    <div class="aviso">Anote ou envie agora: por segurança os PINs não aparecem de novo. Se perder, é só gerar um novo PIN.</div>
-    ${atualizados ? `<p class="sub" style="margin-top:.75rem">${atualizados} técnico(s) já existiam e foram atualizados (PIN mantido).</p>` : ''}
-    <div class="cartao-tab tabela-wrap" style="margin-top:1rem"><table><thead><tr><th>Cód.</th><th>Nome</th><th>PIN</th><th></th></tr></thead><tbody>
-    ${novos.map((n, i) => `<tr><td class="mono">${n.cod}</td><td>${esc(n.nome)}</td><td class="tab"><b>${n.pin}</b></td><td><button class="link-sub" data-i="${i}">Mensagem</button></td></tr>`).join('')}
+  const c = abrirModal('Técnicos cadastrados', `
+    <div class="aviso">Anote ou envie agora: por segurança as senhas não aparecem de novo. Se perder, é só definir outra em "Senha".</div>
+    ${atualizados ? `<p class="sub" style="margin-top:.75rem">${atualizados} técnico(s) já existiam e foram atualizados.</p>` : ''}
+    <div class="cartao-tab tabela-wrap" style="margin-top:1rem"><table><thead><tr><th>Nome</th><th>Senha</th><th></th></tr></thead><tbody>
+    ${novos.map((n, i) => `<tr><td>${esc(n.nome)}</td><td class="tab"><b>${n.pin}</b></td><td><button class="link-sub" data-i="${i}">Mensagem</button></td></tr>`).join('')}
     </tbody></table></div>
     <div class="acoes">${pilula('Copiar lista completa', { id: 'cp-todos' })}</div>`, { sobr: 'Acesso dos técnicos' });
-  $('#cp-todos', c).onclick = () => copiar('Código\tNome\tPIN\n' + novos.map((n) => `${n.cod}\t${n.nome}\t${n.pin}`).join('\n'));
+  $('#cp-todos', c).onclick = () => copiar('Nome\tSenha\n' + novos.map((n) => `${n.nome}\t${n.pin}`).join('\n'));
   $$('[data-i]', c).forEach((b) => (b.onclick = () => { const n = novos[+b.dataset.i]; copiar(msgAcesso(n, n.pin)); }));
 }
 

@@ -91,6 +91,66 @@ function exigir(user, ...papeis) {
 const historico = (db, id, quem, acao, detalhe = '') =>
   db.prepare('INSERT INTO historico (solicitacao_id, quem, acao, detalhe) VALUES (?,?,?,?)').bind(id, quem, acao, detalhe);
 
+// ---------- atualização automática do banco (código do técnico opcional) ----------
+let esquemaOk = false;
+async function garantirEsquema(db) {
+  if (esquemaOk) return;
+  const cols = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
+  if (!cols.includes('id')) {
+    await db.batch([
+      db.prepare(`CREATE TABLE tecnicos_novo ( id INTEGER PRIMARY KEY AUTOINCREMENT, cod INTEGER UNIQUE, nome TEXT NOT NULL, gm TEXT, diretor TEXT, telefone TEXT, ativo INTEGER NOT NULL DEFAULT 1, pin_hash TEXT, pin_salt TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )`),
+      db.prepare('INSERT INTO tecnicos_novo (cod, nome, gm, diretor, telefone, ativo, pin_hash, pin_salt, criado_em) SELECT cod, nome, gm, diretor, telefone, ativo, pin_hash, pin_salt, criado_em FROM tecnicos'),
+      db.prepare('DROP TABLE tecnicos'),
+      db.prepare('ALTER TABLE tecnicos_novo RENAME TO tecnicos'),
+    ]);
+  }
+  const cs = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
+  if (!cs.includes('tecnico_id')) {
+    await db.batch([
+      db.prepare('ALTER TABLE solicitacoes ADD COLUMN tecnico_id INTEGER'),
+      db.prepare('UPDATE solicitacoes SET tecnico_id = (SELECT t.id FROM tecnicos t WHERE t.cod = solicitacoes.tecnico_cod)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS idx_sol_tec_id ON solicitacoes(tecnico_id)'),
+    ]);
+  }
+  const tc = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
+  const novasTec = { retira_local: 'INTEGER NOT NULL DEFAULT 0', papel: "TEXT NOT NULL DEFAULT 'Técnico'", cidade: 'TEXT', regiao: 'TEXT', plt_cod: 'INTEGER', plt_nome: 'TEXT', carga_dias: 'TEXT', carga_horario: 'TEXT' };
+  const alt = Object.entries(novasTec).filter(([c]) => !tc.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE tecnicos ADD COLUMN ${c} ${t}`));
+  const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
+  if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
+  if (alt.length) await db.batch(alt);
+  const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
+  if (!ic.includes('envio')) {
+    await db.prepare('ALTER TABLE sol_itens ADD COLUMN envio TEXT').run();
+    const its = (await db.prepare('SELECT id, unidade, descricao FROM sol_itens').all()).results;
+    for (let i = 0; i < its.length; i += 50)
+      await db.batch(its.slice(i, i + 50).map((x) => db.prepare('UPDATE sol_itens SET envio=? WHERE id=?').bind(envioDoItem(x.unidade, x.descricao), x.id)));
+  }
+  // produto com CX/CAIXA no nome é sempre caixa fechada (CIF)
+  await db.prepare(`UPDATE sol_itens SET envio='CIF' WHERE envio='FOLDER' AND ((' ' || UPPER(descricao) || ' ') LIKE '% CX %' OR UPPER(descricao) LIKE '%CAIXA%')`).run();
+  esquemaOk = true;
+}
+// regra de envio: caixa fechada OU item de 10L ou mais => CIF; o resto (avulso) => FOLDER
+function volumeLitros(desc) {
+  const m = [...String(desc || '').toUpperCase().matchAll(/(?:\d+\s*X\s*)?(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G)\b/g)].pop();
+  if (!m) return 0;
+  const v = parseFloat(m[1].replace(',', '.'));
+  return m[2] === 'ML' ? v / 1000 : m[2] === 'L' || m[2] === 'LT' ? v : 0;
+}
+const ehCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || ''));
+const envioDoItem = (unidade, desc) => (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10 ? 'CIF' : 'FOLDER');
+const CAMPOS_TEC = ['retira_local', 'papel', 'cidade', 'regiao', 'plt_cod', 'plt_nome', 'carga_dias', 'carga_horario'];
+function camposTec(l) { // normaliza os campos de cadastro vindos do painel/planilha
+  return {
+    papel: /^gm$/i.test(String(l.papel || '').trim()) ? 'GM' : 'Técnico',
+    retira_local: l.retira_local === undefined || l.retira_local === '' ? null : (l.retira_local === true || l.retira_local === 1 || l.retira_local === '1' ? 1 : 0),
+    cidade: txt(l.cidade, 80), regiao: txt(l.regiao, 80),
+    plt_cod: parseInt(l.plt_cod, 10) || null, plt_nome: txt(l.plt_nome, 120),
+    carga_dias: txt(l.carga_dias, 60), carga_horario: txt(l.carga_horario, 10),
+  };
+}
+const nomeNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+const pinValido = (p) => /^\d{4}$/.test(String(p || ''));
+
 // ---------- rotas ----------
 async function rota(req, env, partes) {
   const db = env.DB;
@@ -99,6 +159,7 @@ async function rota(req, env, partes) {
   const url = new URL(req.url);
   const user = await lerToken(env, req);
   const [r0, r1, r2] = partes;
+  await garantirEsquema(db);
 
   // --- configuração inicial ---
   if (r0 === 'status' && m === 'GET') {
@@ -116,19 +177,23 @@ async function rota(req, env, partes) {
   }
 
   // --- logins ---
+  if (r0 === 'tecnicos-login' && m === 'GET') {
+    const r = await db.prepare('SELECT id, nome, papel FROM tecnicos WHERE ativo=1 AND pin_hash IS NOT NULL ORDER BY nome').all();
+    return json(r.results);
+  }
   if (r0 === 'login' && r1 === 'tecnico' && m === 'POST') {
-    const cod = parseInt(corpo.cod, 10), pin = String(corpo.pin || '');
-    const chave = 'tec:' + cod;
-    if (!cod || !/^\d{4}$/.test(pin)) falha('Informe seu código e o PIN de 4 números.');
-    if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos ou peça um novo PIN à equipe.', 429);
-    const t = await db.prepare('SELECT * FROM tecnicos WHERE cod=? AND ativo=1').bind(cod).first();
+    const id = parseInt(corpo.id, 10), pin = String(corpo.pin || '');
+    const chave = 'tec:' + id;
+    if (!id || !pinValido(pin)) falha('Escolha seu nome e digite a senha de 4 números.');
+    if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos ou peça uma nova senha à equipe.', 429);
+    const t = await db.prepare('SELECT * FROM tecnicos WHERE id=? AND ativo=1').bind(id).first();
     if (!t || !t.pin_hash || !igual((await hashSenha(pin, t.pin_salt)).hash, t.pin_hash)) {
       await registrarFalha(db, chave);
-      falha('Código ou PIN incorretos.', 401);
+      falha('Senha incorreta.', 401);
     }
     await limparFalhas(db, chave);
-    const token = await criarToken(env, { t: 'tec', id: t.cod, nome: t.nome }, 24 * 60);
-    return json({ token, usuario: { cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor } });
+    const token = await criarToken(env, { t: 'tec', id: t.id, cod: t.cod, nome: t.nome }, 24 * 60);
+    return json({ token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor } });
   }
   if (r0 === 'login' && r1 === 'painel' && m === 'POST') {
     const login = txt(corpo.login, 40).toLowerCase(), senha = String(corpo.senha || '');
@@ -143,23 +208,31 @@ async function rota(req, env, partes) {
     const dados = { t: 'usr', id: u.id, nome: u.nome, papel: u.papel, diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
-  if (r0 === 'me' && m === 'GET') { exigir(user); return json({ usuario: user }); }
+  if (r0 === 'me' && m === 'GET') {
+    exigir(user);
+    if (user.t === 'tec') { // devolve o código atualizado (pode ter sido cadastrado depois)
+      const t = await db.prepare('SELECT id, cod, nome FROM tecnicos WHERE id=? AND ativo=1').bind(user.id).first();
+      if (!t) falha('Acesso desativado. Fale com a equipe.', 401);
+      return json({ usuario: { ...user, cod: t.cod, nome: t.nome } });
+    }
+    return json({ usuario: user });
+  }
 
   // --- técnico: trocar PIN e clientes recentes ---
   if (r0 === 'tecnico' && r1 === 'pin' && m === 'POST') {
     exigir(user, 'tecnico');
-    const t = await db.prepare('SELECT * FROM tecnicos WHERE cod=?').bind(user.id).first();
+    const t = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
     if (!igual((await hashSenha(String(corpo.pinAtual || ''), t.pin_salt)).hash, t.pin_hash)) falha('PIN atual incorreto.');
     if (!/^\d{4}$/.test(String(corpo.pinNovo || ''))) falha('O novo PIN precisa ter 4 números.');
     const { hash, salt } = await hashSenha(String(corpo.pinNovo));
-    await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE cod=?').bind(hash, salt, user.id).run();
+    await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(hash, salt, user.id).run();
     return json({ ok: true });
   }
   if (r0 === 'clientes-recentes' && m === 'GET') {
     const papel = exigir(user);
-    const cod = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10);
+    const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10);
     const r = await db.prepare(`SELECT c.cod_cliente, c.nome_cliente, c.cidade, MAX(s.criado_em) ult FROM sol_clientes c
-      JOIN solicitacoes s ON s.id=c.solicitacao_id WHERE s.tecnico_cod=? GROUP BY c.cod_cliente, c.nome_cliente ORDER BY ult DESC LIMIT 50`).bind(cod || 0).all();
+      JOIN solicitacoes s ON s.id=c.solicitacao_id WHERE s.tecnico_id=? GROUP BY c.cod_cliente, c.nome_cliente ORDER BY ult DESC LIMIT 50`).bind(tid || 0).all();
     return json(r.results);
   }
 
@@ -167,8 +240,8 @@ async function rota(req, env, partes) {
   if (r0 === 'solicitacoes' && !r1 && m === 'POST') {
     const papel = exigir(user, 'tecnico', 'equipe', 'admin');
     let tec;
-    if (papel === 'tecnico') tec = await db.prepare('SELECT * FROM tecnicos WHERE cod=?').bind(user.id).first();
-    else tec = await db.prepare('SELECT * FROM tecnicos WHERE cod=?').bind(parseInt(corpo.tecnico_cod, 10) || 0).first();
+    if (papel === 'tecnico') tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
+    else tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(parseInt(corpo.tecnico_id, 10) || 0).first();
     if (!tec) falha('Técnico não encontrado.');
     const tipo = corpo.tipo === 'peca' ? 'peca' : 'amostra';
     const clientes = Array.isArray(corpo.clientes) ? corpo.clientes.slice(0, 20) : [];
@@ -189,16 +262,16 @@ async function rota(req, env, partes) {
       });
     });
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
-    const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?)`)
-      .bind(tec.cod, tec.nome, tec.diretor || null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
+    const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
+      .bind(tec.id, tec.cod || 0, tec.nome, tec.diretor || null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
     const id = ins.meta.last_row_id;
     try {
       for (const c of clientes) {
         const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo) VALUES (?,?,?,?,?,?,?)`)
           .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500)).run();
         const cid = rc.meta.last_row_id;
-        await db.batch(c.itens.slice(0, 40).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo) VALUES (?,?,?,?,?,?,?)`)
-          .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0)));
+        await db.batch(c.itens.slice(0, 40).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio) VALUES (?,?,?,?,?,?,?,?)`)
+          .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150), Number(it.qtd), ehCaixa(it.descricao) ? 'CX' : it.unidade, it.fora_catalogo ? 1 : 0, envioDoItem(it.unidade, it.descricao))));
       }
       await historico(db, id, quem, 'Solicitação criada').run();
     } catch (e) {
@@ -211,7 +284,7 @@ async function rota(req, env, partes) {
   if (r0 === 'solicitacoes' && !r1 && m === 'GET') {
     const papel = exigir(user);
     const where = [], args = [];
-    if (papel === 'tecnico') { where.push('s.tecnico_cod=?'); args.push(user.id); }
+    if (papel === 'tecnico') { where.push('s.tecnico_id=?'); args.push(user.id); }
     const st = url.searchParams.get('status');
     if (st === 'ativos') where.push(`s.status IN (${ATIVOS.map(() => '?').join(',')})`), args.push(...ATIVOS);
     else if (st && STATUS[st]) { where.push('s.status=?'); args.push(st); }
@@ -226,8 +299,11 @@ async function rota(req, env, partes) {
     const sql = `SELECT s.*,
         (SELECT GROUP_CONCAT(c.nome_cliente, ' • ') FROM sol_clientes c WHERE c.solicitacao_id=s.id) clientes,
         (SELECT MIN(c.data_teste) FROM sol_clientes c WHERE c.solicitacao_id=s.id) primeira_data_teste,
-        (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id) n_itens
-      FROM solicitacoes s ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`;
+        (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id) n_itens,
+        (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio, CASE i.unidade WHEN 'CX' THEN 'CIF' ELSE 'FOLDER' END)='CIF') n_cx,
+        (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio, CASE i.unidade WHEN 'CX' THEN 'CIF' ELSE 'FOLDER' END)='FOLDER') n_un,
+        t.regiao, t.plt_cod, t.papel, t.retira_local
+      FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`;
     const r = await db.prepare(sql).bind(...args).all();
     return json(r.results);
   }
@@ -236,12 +312,12 @@ async function rota(req, env, partes) {
     const papel = exigir(user);
     const id = parseInt(r1, 10);
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
-    if (!s || (papel === 'tecnico' && s.tecnico_cod !== user.id)) falha('Solicitação não encontrada.', 404);
+    if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
     const [cl, it, hi, tec] = await db.batch([
       db.prepare('SELECT * FROM sol_clientes WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM sol_itens WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
-      db.prepare('SELECT cod, nome, gm, diretor, telefone FROM tecnicos WHERE cod=?').bind(s.tecnico_cod),
+      db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
     ]);
     const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
     return json({ ...s, clientes, historico: hi.results, tecnico: tec.results[0] || null });
@@ -256,7 +332,7 @@ async function rota(req, env, partes) {
     const [origens, destino, papeis] = regra;
     if (!papeis.includes(papel)) falha('Você não tem permissão para essa ação.', 403);
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
-    if (!s || (papel === 'tecnico' && s.tecnico_cod !== user.id)) falha('Solicitação não encontrada.', 404);
+    if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
     if (papel === 'tecnico' && acao === 'cancelar' && s.status !== 'aguardando_aprovacao') falha('Só é possível cancelar antes da aprovação. Fale com a equipe.');
     if (papel === 'diretor' && s.diretor && user.diretor_de && s.diretor !== user.diretor_de) falha(`Esta solicitação é aprovada por ${s.diretor}.`, 403);
     if (!origens.includes(s.status)) falha(`Não é possível "${acao}" com a solicitação em "${STATUS[s.status]}".`);
@@ -288,51 +364,95 @@ async function rota(req, env, partes) {
     return json({ ok: true });
   }
 
+  if (r0 === 'solicitacoes' && r1 && r2 === 'folder' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10), cx = parseInt(corpo.caixas, 10);
+    if (!(cx >= 0 && cx <= 99)) falha('Informe um número de caixas entre 0 e 99.');
+    const r = await db.prepare("UPDATE solicitacoes SET folder_caixas=?, atualizado_em=datetime('now') WHERE id=?").bind(cx, id).run();
+    if (!r.meta.changes) falha('Solicitação não encontrada.', 404);
+    await historico(db, id, user.nome, 'Definiu o folder', `${cx} caixa${cx === 1 ? '' : 's'}`).run();
+    return json({ ok: true });
+  }
+
   // --- técnicos (cadastro) ---
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin', 'diretor');
-    const r = await db.prepare(`SELECT cod, nome, gm, diretor, telefone, ativo, (pin_hash IS NOT NULL) tem_pin,
-      (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_cod=t.cod) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
+    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, (pin_hash IS NOT NULL) tem_pin,
+      (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
   }
+  // importa/cadastra: [{nome, pin?, cod?, gm?, diretor?, telefone?}] — sem pin, gera uma senha aleatória
   if (r0 === 'tecnicos' && r1 === 'importar' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
     const linhas = Array.isArray(corpo.linhas) ? corpo.linhas.slice(0, 2000) : [];
-    const novos = [], atualizados = [];
-    const existentes = new Set((await db.prepare('SELECT cod FROM tecnicos').all()).results.map((r) => r.cod));
-    const stmts = [];
+    const todos = (await db.prepare('SELECT id, cod, nome, papel FROM tecnicos').all()).results;
+    const porCod = new Map(todos.filter((t) => t.cod).map((t) => [t.cod, t]));
+    const porNome = new Map(todos.map((t) => [nomeNorm(t.nome), t]));
+    const novos = [], erros = [];
+    let atualizados = 0;
     for (const l of linhas) {
-      const cod = parseInt(l.cod, 10), nome = txt(l.nome, 120).toUpperCase();
-      if (!cod || !nome) continue;
+      const nome = txt(l.nome, 120).toUpperCase();
+      const cod = parseInt(l.cod, 10) || null;
+      if (!nome) continue;
+      if (l.pin && !pinValido(l.pin)) { erros.push(`${nome}: a senha precisa ter 4 números`); continue; }
       const diretor = /neid/i.test(l.diretor || '') ? 'Neidson' : /spin/i.test(l.diretor || '') ? 'Spini' : null;
-      if (existentes.has(cod)) {
-        stmts.push(db.prepare('UPDATE tecnicos SET nome=?, gm=COALESCE(NULLIF(?,\'\'),gm), diretor=COALESCE(?,diretor), telefone=COALESCE(NULLIF(?,\'\'),telefone), ativo=1 WHERE cod=?')
-          .bind(nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), cod));
-        atualizados.push(cod);
+      const existe = (cod && porCod.get(cod)) || porNome.get(nomeNorm(nome));
+      if (l.ativo === false) { // ex.: saiu da empresa — desativa se existir, não cria
+        if (existe) { await db.prepare('UPDATE tecnicos SET ativo=0 WHERE id=?').bind(existe.id).run(); atualizados++; }
+        continue;
+      }
+      if (existe) {
+        if (cod && porCod.get(cod) && porCod.get(cod).id !== existe.id) { erros.push(`${nome}: o código ${cod} já é de outro técnico`); continue; }
+        await db.prepare(`UPDATE tecnicos SET nome=?, cod=COALESCE(?,cod), gm=COALESCE(NULLIF(?,''),gm), diretor=COALESCE(?,diretor), telefone=COALESCE(NULLIF(?,''),telefone), ativo=1 WHERE id=?`)
+          .bind(nome, cod, txt(l.gm, 80), diretor, txt(l.telefone, 30), existe.id).run();
+        if (CAMPOS_TEC.some((c) => l[c] !== undefined && l[c] !== '')) {
+          const c = camposTec(l);
+          await db.prepare(`UPDATE tecnicos SET retira_local=COALESCE(?,retira_local), papel=?, cidade=COALESCE(NULLIF(?,''),cidade), regiao=COALESCE(NULLIF(?,''),regiao), plt_cod=COALESCE(?,plt_cod), plt_nome=COALESCE(NULLIF(?,''),plt_nome),
+            carga_dias=COALESCE(NULLIF(?,''),carga_dias), carga_horario=COALESCE(NULLIF(?,''),carga_horario) WHERE id=?`)
+            .bind(c.retira_local, l.papel ? c.papel : (existe.papel || 'Técnico'), c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, existe.id).run();
+        }
+        if (l.pin) { const h = await hashSenha(String(l.pin)); await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(h.hash, h.salt, existe.id).run(); }
+        if (cod) await db.prepare('UPDATE solicitacoes SET tecnico_cod=? WHERE tecnico_id=?').bind(cod, existe.id).run();
+        atualizados++;
       } else {
-        const pin = gerarPin(); const { hash, salt } = await hashSenha(pin);
-        stmts.push(db.prepare('INSERT INTO tecnicos (cod, nome, gm, diretor, telefone, pin_hash, pin_salt) VALUES (?,?,?,?,?,?,?)')
-          .bind(cod, nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), hash, salt));
-        novos.push({ cod, nome, pin }); existentes.add(cod);
+        const pin = l.pin ? String(l.pin) : (l.sem_senha ? null : gerarPin());
+        const { hash, salt } = pin ? await hashSenha(pin) : { hash: null, salt: null };
+        const c = camposTec(l);
+        const r = await db.prepare(`INSERT INTO tecnicos (cod, nome, gm, diretor, telefone, pin_hash, pin_salt, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(cod, nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
+        const novo = { id: r.meta.last_row_id, cod, nome, pin };
+        novos.push(novo); porNome.set(nomeNorm(nome), novo); if (cod) porCod.set(cod, novo);
       }
     }
-    for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
-    return json({ novos, atualizados: atualizados.length });
+    return json({ novos, atualizados, erros });
   }
+  // define a senha do técnico (a equipe digita) ou gera uma aleatória
   if (r0 === 'tecnicos' && r1 && r2 === 'pin' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
-    const pin = gerarPin(); const { hash, salt } = await hashSenha(pin);
-    const r = await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE cod=?').bind(hash, salt, parseInt(r1, 10)).run();
+    if (corpo.pin && !pinValido(corpo.pin)) falha('A senha precisa ter exatamente 4 números.');
+    const pin = corpo.pin ? String(corpo.pin) : gerarPin(); const { hash, salt } = await hashSenha(pin);
+    const id = parseInt(r1, 10);
+    const r = await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(hash, salt, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
-    await limparFalhas(db, 'tec:' + parseInt(r1, 10));
+    await limparFalhas(db, 'tec:' + id);
     return json({ pin });
   }
   if (r0 === 'tecnicos' && r1 && !r2 && m === 'POST') {
     exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
     const diretor = ['Spini', 'Neidson'].includes(corpo.diretor) ? corpo.diretor : null;
-    const r = await db.prepare('UPDATE tecnicos SET nome=?, gm=?, diretor=?, telefone=?, ativo=? WHERE cod=?')
-      .bind(txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0, parseInt(r1, 10)).run();
+    const cod = parseInt(corpo.cod, 10) || null;
+    if (cod) {
+      const outro = await db.prepare('SELECT id, nome FROM tecnicos WHERE cod=? AND id<>?').bind(cod, id).first();
+      if (outro) falha(`O código ${cod} já está cadastrado para ${outro.nome}.`);
+    }
+    const c = camposTec(corpo);
+    const r = await db.prepare(`UPDATE tecnicos SET retira_local=?, cod=?, nome=?, gm=?, diretor=?, telefone=?, ativo=?, papel=?, cidade=?, regiao=?, plt_cod=?, plt_nome=?, carga_dias=?, carga_horario=? WHERE id=?`)
+      .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
+        c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
+    if (cod) await db.prepare('UPDATE solicitacoes SET tecnico_cod=? WHERE tecnico_id=?').bind(cod, id).run();
     return json({ ok: true });
   }
 
@@ -380,12 +500,12 @@ async function rota(req, env, partes) {
   // --- exportar (planilha) ---
   if (r0 === 'exportar' && m === 'GET') {
     exigir(user, 'equipe', 'admin', 'diretor');
-    const r = await db.prepare(`SELECT s.id, s.criado_em, s.status, s.tecnico_cod, s.tecnico_nome, s.diretor, s.aprovado_por, s.responsavel_nome,
+    const r = await db.prepare(`SELECT s.id, s.criado_em, s.status, s.tecnico_cod, s.tecnico_nome, t.papel, t.regiao, t.plt_cod, t.plt_nome, s.folder_caixas, s.diretor, s.aprovado_por, s.responsavel_nome,
         s.num_orcamento, s.num_nota, c.cod_cliente, c.nome_cliente, c.cidade, c.finalidade, c.data_teste, c.motivo,
         i.cod_produto, i.descricao, i.qtd, i.unidade
-      FROM solicitacoes s JOIN sol_clientes c ON c.solicitacao_id=s.id JOIN sol_itens i ON i.cliente_id=c.id
+      FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id JOIN sol_clientes c ON c.solicitacao_id=s.id JOIN sol_itens i ON i.cliente_id=c.id
       ORDER BY s.id DESC, c.id, i.id LIMIT 20000`).all();
-    const cols = ['id', 'criado_em', 'status', 'tecnico_cod', 'tecnico_nome', 'diretor', 'aprovado_por', 'responsavel_nome', 'num_orcamento', 'num_nota',
+    const cols = ['id', 'criado_em', 'status', 'tecnico_cod', 'tecnico_nome', 'papel', 'regiao', 'plt_cod', 'plt_nome', 'folder_caixas', 'diretor', 'aprovado_por', 'responsavel_nome', 'num_orcamento', 'num_nota',
       'cod_cliente', 'nome_cliente', 'cidade', 'finalidade', 'data_teste', 'motivo', 'cod_produto', 'descricao', 'qtd', 'unidade'];
     const esc = (v) => { const s = v == null ? '' : String(v); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const linhas = r.results.map((x) => cols.map((c) => esc(c === 'status' ? STATUS[x.status] : x[c])).join(';'));

@@ -33,7 +33,7 @@ function carteiraDe(nome) {
   const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
   return k ? CARTEIRAS[k] : [];
 }
-const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.cod == form?.tecnico_cod) || {}).nome : eu?.nome);
+const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : eu?.nome);
 
 function sair() {
   guardar(CH_TOKEN, null); guardar(CH_TOKEN + '_user', null); token = null; eu = null;
@@ -47,7 +47,7 @@ function tratarErro(e) {
 // itens do menu / cabeçalho
 const ITENS = () => MODO_EQUIPE
   ? [{ id: 'nova', rot: 'Nova solicitação' }, { id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair', soMenu: true }]
-  : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, { id: 'pin', rot: 'Trocar PIN', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
+  : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, { id: 'pin', rot: 'Trocar senha', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
 function ir(id) {
   if (id === '__inicio' || id === 'inicio') return MODO_EQUIPE ? novaSolicitacao(false) : telaInicio();
   if (id === 'nova') return novaSolicitacao(!!ler(CH_RASCUNHO));
@@ -87,27 +87,35 @@ function telaLogin() {
         <form class="cartao-login" id="f-login" data-r style="--y:16px;--s:.96;--d:400ms">
           <span class="sobr">Acesso do técnico</span>
           <h2>Bem-vindo!</h2>
-          <p class="intro">Entre com seu código e o PIN que a equipe de amostras te enviou.</p>
-          <label for="cod">Código do técnico</label>
-          <input id="cod" type="tel" inputmode="numeric" autocomplete="username" placeholder="Ex.: 19386" required>
-          <label for="pin">PIN</label>
+          <p class="intro">Escolha o seu nome na lista e digite a senha de 4 números que a equipe de amostras te passou.</p>
+          <label for="tec-login">Seu nome</label>
+          <select id="tec-login" required><option value="">Carregando a lista…</option></select>
+          <label for="pin">Senha (4 números)</label>
           <div class="campo-senha"><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••" required><button type="button" class="mostrar">Mostrar</button></div>
           ${pilula('Entrar', { tipo: 'submit', cls: 'escura cheia btn' })}
-          <div class="rodape-l"><span>Esqueceu o PIN? Peça um novo para a equipe de amostras.</span></div>
+          <div class="rodape-l"><span>Seu nome não aparece ou esqueceu a senha? Fale com a equipe de amostras.</span></div>
         </form>
       </div>
     </div>
     <div class="shell barra-status" data-r style="--y:0;--d:900ms"><span>Pedido → Aprovação → Envio</span><span class="meio">Spini e Neidson aprovam</span><span>Start Química</span></div>
   </section>`;
   ligarMostrarSenha(app); atualizarRelogio(); revelar(app); iniciarBrilho($('#hero'));
-  const ultimo = ler('ultimo_cod'); if (ultimo) $('#cod').value = ultimo;
+  api('tecnicos-login').then((lista) => {
+    const sel = $('#tec-login');
+    sel.innerHTML = lista.length
+      ? '<option value="">Selecione o seu nome</option>' + lista.map((t) => `<option value="${t.id}">${esc(t.nome)}${t.papel === "GM" ? " (GM)" : ""}</option>`).join('')
+      : '<option value="">Nenhum técnico liberado ainda</option>';
+    const ultimo = ler('ultimo_tec'); if (ultimo && lista.some((t) => t.id == ultimo)) { sel.value = ultimo; $('#pin').focus(); }
+  }).catch(() => { $('#tec-login').innerHTML = '<option value="">Não consegui carregar a lista</option>'; });
   $('#f-login').onsubmit = async (e) => {
     e.preventDefault();
+    const id = $('#tec-login').value;
+    if (!id) { toast('Selecione o seu nome na lista.', 'erro'); return; }
     const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
-      const r = await api('login/tecnico', { metodo: 'POST', corpo: { cod: $('#cod').value.trim(), pin: $('#pin').value.trim() } });
+      const r = await api('login/tecnico', { metodo: 'POST', corpo: { id, pin: $('#pin').value.trim() } });
       token = r.token; eu = r.usuario;
-      guardar(CH_TOKEN, token); guardar(CH_TOKEN + '_user', eu); guardar('ultimo_cod', $('#cod').value.trim());
+      guardar(CH_TOKEN, token); guardar(CH_TOKEN + '_user', eu); guardar('ultimo_tec', id);
       telaInicio();
     } catch (err) { toast(err.message, 'erro'); b.disabled = false; }
   };
@@ -130,7 +138,7 @@ async function telaInicio() {
     ${montarCab('inicio')}
     <div class="shell conteudo">
       <div class="esq">
-        <span class="sobr" data-r style="--d:200ms">Área do técnico · ${eu.cod}</span>
+        <span class="sobr" data-r style="--d:200ms">Área do técnico${eu.cod ? ' · ' + eu.cod : ''}</span>
         <h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que vamos', '<em>testar hoje?</em>'], 250)}</h1>
         <p class="texto-hero" data-r style="--d:650ms" id="resumo-txt">Carregando suas solicitações…</p>
         <div class="acoes" data-r style="--d:750ms;margin-top:0">
@@ -163,12 +171,12 @@ async function telaInicio() {
 
   <section class="shell secao" id="minhas">
     <div class="cab-secao"><div><span class="sobr" data-r>Acompanhamento</span><h2 class="h2 rev">${linhas(['Minhas solicitações'], 120)}</h2></div>
-      <button class="pilula contorno peq" id="trocar-pin">Trocar PIN</button></div>
+      <button class="pilula contorno peq" id="trocar-pin">Trocar senha</button></div>
     <ul class="linhas" id="lista"><li class="vazio">Carregando…</li></ul>
   </section>
 
   ${rodapeHTML({ titulo: linhas(['Precisa de amostras?', 'Faça um pedido agora.'], 0, 100), botao: pilula('Nova solicitação', { id: 'nova2', cls: 'clara', seta: 'diag' }),
-    colunas: [{ t: 'Pedidos', l: [{ id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }] }, { t: 'Conta', l: [{ id: 'pin', rot: 'Trocar PIN' }, { id: 'sair', rot: 'Sair' }] }, { t: 'Ajuda', l: [{ id: 'inicio', rot: 'Como funciona' }] }] })}`;
+    colunas: [{ t: 'Pedidos', l: [{ id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }] }, { t: 'Conta', l: [{ id: 'pin', rot: 'Trocar senha' }, { id: 'sair', rot: 'Sair' }] }, { t: 'Ajuda', l: [{ id: 'inicio', rot: 'Como funciona' }] }] })}`;
   finalizar('inicio'); iniciarBrilho($('#hero'));
   $('#nova').onclick = () => novaSolicitacao(false);
   $('#nova2').onclick = () => novaSolicitacao(false);
@@ -249,13 +257,13 @@ async function verSolicitacao(id) {
   } catch (e) { tratarErro(e); }
 }
 function trocarPin() {
-  const corpo = abrirModal('Trocar PIN', `
-    <form id="f-pin"><label>PIN atual</label><input class="pin" type="password" inputmode="numeric" maxlength="4" id="pa" required>
-    <label>Novo PIN (4 números)</label><input class="pin" type="password" inputmode="numeric" maxlength="4" id="pn" required>
-    <div class="acoes">${pilula('Salvar novo PIN', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Segurança' });
+  const corpo = abrirModal('Trocar senha', `
+    <form id="f-pin"><label>Senha atual</label><input class="pin" type="password" inputmode="numeric" maxlength="4" id="pa" required>
+    <label>Nova senha (4 números)</label><input class="pin" type="password" inputmode="numeric" maxlength="4" id="pn" required>
+    <div class="acoes">${pilula('Salvar nova senha', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Segurança' });
   $('#f-pin', corpo).onsubmit = async (e) => {
     e.preventDefault();
-    try { await api('tecnico/pin', { metodo: 'POST', token, corpo: { pinAtual: $('#pa').value, pinNovo: $('#pn').value } }); fecharModal(); toast('PIN alterado!', 'ok'); }
+    try { await api('tecnico/pin', { metodo: 'POST', token, corpo: { pinAtual: $('#pa').value, pinNovo: $('#pn').value } }); fecharModal(); toast('Senha alterada!', 'ok'); }
     catch (er) { tratarErro(er); }
   };
 }
@@ -264,7 +272,7 @@ function trocarPin() {
 const clienteVazio = () => ({ cod_cliente: '', nome_cliente: '', cidade: '', sem_cadastro: false, finalidade: 'teste', data_teste: '', motivo: '', itens: [] });
 async function novaSolicitacao(continuar, base) {
   await Promise.all([carregarProdutos(), carregarCarteiras()]);
-  form = base || (continuar && ler(CH_RASCUNHO)) || { tecnico_cod: '', tipo: 'amostra', data_necessaria: '', observacao: '', clientes: [clienteVazio()] };
+  form = base || (continuar && ler(CH_RASCUNHO)) || { tecnico_id: '', tipo: 'amostra', data_necessaria: '', observacao: '', clientes: [clienteVazio()] };
   if (MODO_EQUIPE && !tecnicos.length) { try { tecnicos = await api('tecnicos', { token }); } catch (e) { return tratarErro(e); } }
   if (!MODO_EQUIPE) api('clientes-recentes', { token }).then((r) => { clientesRecentes = r; atualizarListasClientes(); }).catch(() => {});
   desenharForm();
@@ -272,7 +280,6 @@ async function novaSolicitacao(continuar, base) {
 const salvarRascunho = () => guardar(CH_RASCUNHO, form);
 
 function desenharForm() {
-  const tecSel = tecnicos.find((t) => t.cod == form.tecnico_cod);
   app.innerHTML = `
   ${montarCab('nova', true)}
   <div class="shell" style="max-width:52rem;padding-top:2rem;padding-bottom:3rem">
@@ -283,9 +290,8 @@ function desenharForm() {
       <p class="sub" data-r style="--d:300ms;margin-top:.8rem;max-width:36rem">Preencha um bloco para cada cliente: código, data do teste e os itens. A maioria dos técnicos pede o produto em 5L (1 unidade).</p>
     </div>
     ${MODO_EQUIPE ? `<div class="bloco"><div class="topo-b"><h3><span class="num">${ICONES.ponto}</span>Técnico</h3></div>
-      <label for="tec">Código ou nome do técnico</label>
-      <input id="tec" type="text" list="lista-tec" placeholder="Digite para buscar" value="${esc(tecSel ? tecSel.cod + ' - ' + tecSel.nome : form.tecnico_cod || '')}">
-      <datalist id="lista-tec">${tecnicos.filter((t) => t.ativo).map((t) => `<option value="${t.cod} - ${esc(t.nome)}">`).join('')}</datalist>
+      <label for="tec">Nome do técnico</label>
+      <select id="tec"><option value="">Selecione o técnico</option>${tecnicos.filter((t) => t.ativo).map((t) => `<option value="${t.id}" ${t.id == form.tecnico_id ? 'selected' : ''}>${esc(t.nome)}${t.cod ? ' · ' + t.cod : ''}</option>`).join('')}</select>
       ${!tecnicos.length ? '<p class="ajuda">Nenhum técnico cadastrado ainda. Cadastre no painel, aba Técnicos.</p>' : ''}</div>` : ''}
     <div class="bloco"><div class="topo-b"><h3>Tipo do pedido</h3></div>
       <div class="seg" id="tipo" style="margin-top:.75rem">
@@ -310,7 +316,7 @@ function desenharForm() {
   $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
   $('#data-nec').onchange = (e) => { form.data_necessaria = e.target.value; salvarRascunho(); };
   $('#obs').oninput = (e) => { form.observacao = e.target.value; salvarRascunho(); };
-  if (MODO_EQUIPE) $('#tec').onchange = (e) => { form.tecnico_cod = parseInt(e.target.value, 10) || ''; salvarRascunho(); atualizarListasClientes(); };
+  if (MODO_EQUIPE) $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); desenharClientes(); };
   $('#revisar').onclick = revisar;
   desenharClientes();
 }
@@ -374,6 +380,7 @@ function desenharClientes() {
     form.clientes.splice(+b.dataset.remCli, 1); salvarRascunho(); desenharClientes();
   }));
 }
+const soCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || '')); // produto vendido só em caixa
 function itemHTML(it, j) {
   const multi = it.emb && it.emb.tipo === 'multi';
   return `<div class="it" data-j="${j}">
@@ -381,7 +388,7 @@ function itemHTML(it, j) {
     <div class="ctrl">
       <div class="qtd"><button type="button" data-q="-1" aria-label="Menos">−</button><input type="number" min="1" step="1" value="${fmtQtd(it.qtd)}" data-qv aria-label="Quantidade"><button type="button" data-q="1" aria-label="Mais">+</button></div>
       <div class="seg">
-        <button type="button" data-u="UN" class="${it.unidade === 'UN' ? 'ativo' : ''}">${multi ? 'Unid. ' + esc(it.emb.vol) : 'Unidade'}</button>
+        ${soCaixa(it.descricao) ? '' : `<button type="button" data-u="UN" class="${it.unidade === 'UN' ? 'ativo' : ''}">${multi ? 'Unid. ' + esc(it.emb.vol) : 'Unidade'}</button>`}
         <button type="button" data-u="CX" class="${it.unidade === 'CX' ? 'ativo' : ''}">${multi ? 'Caixa ' + it.emb.n + 'x' + esc(it.emb.vol) : 'Caixa'}</button>
       </div>
       <button type="button" class="rem" data-rem>Remover</button>
@@ -430,7 +437,7 @@ function ligarCliente(el, c) {
     const p = PRODUTOS.find((x) => x.c == r.dataset.c);
     const ja = c.itens.find((i) => i.cod_produto === p.c);
     if (ja) ja.qtd = Number(ja.qtd) + 1;
-    else c.itens.push({ cod_produto: p.c, descricao: p.d, qtd: 1, unidade: 'UN', fora_catalogo: false, emb: p.e });
+    else c.itens.push({ cod_produto: p.c, descricao: p.d, qtd: 1, unidade: soCaixa(p.d) ? 'CX' : 'UN', fora_catalogo: false, emb: p.e });
     salvarRascunho(); toast(ja ? 'Quantidade aumentada' : 'Item adicionado', 'ok');
     busca.value = ''; res.classList.add('oculto'); redesenharItens(el, c); busca.focus();
   });
@@ -468,13 +475,13 @@ function adicionarOutro(c, texto) {
     e.preventDefault();
     const cod = parseInt($('#o-cod').value, 10) || null;
     const p = cod && PRODUTOS.find((x) => x.c === cod);
-    c.itens.push(p ? { cod_produto: p.c, descricao: p.d, qtd: 1, unidade: 'UN', fora_catalogo: false, emb: p.e }
+    c.itens.push(p ? { cod_produto: p.c, descricao: p.d, qtd: 1, unidade: soCaixa(p.d) ? 'CX' : 'UN', fora_catalogo: false, emb: p.e }
       : { cod_produto: cod, descricao: $('#o-desc').value.trim().toUpperCase(), qtd: 1, unidade: 'UN', fora_catalogo: true });
     salvarRascunho(); fecharModal(); desenharClientes();
   };
 }
 function validar() {
-  if (MODO_EQUIPE && !form.tecnico_cod) return 'Escolha o técnico.';
+  if (MODO_EQUIPE && !form.tecnico_id) return 'Escolha o técnico.';
   for (const [i, c] of form.clientes.entries()) {
     const n = `Cliente ${i + 1}: `;
     if (!c.sem_cadastro && !/^\d+$/.test(String(c.cod_cliente).trim())) return n + 'informe o código do cliente (ou marque "ainda não tem cadastro").';
@@ -488,10 +495,10 @@ function validar() {
 function revisar() {
   const msg = validar();
   if (msg) { toast(msg, 'erro'); return; }
-  const tec = MODO_EQUIPE ? tecnicos.find((t) => t.cod == form.tecnico_cod) : null;
+  const tec = MODO_EQUIPE ? tecnicos.find((t) => t.id == form.tecnico_id) : null;
   const corpo = abrirModal('Confira antes de enviar', `
     <div class="grade">
-      ${tec ? `<div class="campo"><div class="rot">Técnico</div><div class="val">${tec.cod} - ${esc(tec.nome)}</div></div>` : ''}
+      ${tec ? `<div class="campo"><div class="rot">Técnico</div><div class="val">${esc(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}</div></div>` : ''}
       <div class="campo"><div class="rot">Tipo</div><div class="val">${form.tipo === 'peca' ? 'Peças / materiais' : 'Amostras'}</div></div>
       ${form.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(form.data_necessaria)}</div></div>` : ''}
     </div>
@@ -527,7 +534,7 @@ function telaOk(id) {
 // ---------------- iniciar ----------------
 iniciarAbertura(async () => {
   if (!token) return telaLogin();
-  try { const r = await api('me', { token }); eu = r.usuario; if (!MODO_EQUIPE) eu.cod = eu.id; guardar(CH_TOKEN + '_user', eu); }
+  try { const r = await api('me', { token }); eu = r.usuario; guardar(CH_TOKEN + '_user', eu); }
   catch (e) { if (e.status === 401) return sair(); }
   if (MODO_EQUIPE && eu.papel !== 'equipe' && eu.papel !== 'admin') { toast('Só a equipe pode lançar em nome do técnico.', 'erro'); location.href = '/painel.html'; return; }
   carregarProdutos();
