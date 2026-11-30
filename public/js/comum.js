@@ -193,56 +193,8 @@ function contar(raiz = document) {
   setTimeout(atualizar, 900);
 }
 
-// ---------- brilho que segue o cursor no hero (substitui a foto) ----------
-function iniciarBrilho(hero) {
-  if (!hero || matchMedia('(prefers-reduced-motion: reduce)').matches || matchMedia('(hover: none)').matches) return;
-  const cv = document.createElement('canvas'); cv.setAttribute('aria-hidden', 'true');
-  hero.prepend(cv);
-  const ctx = cv.getContext('2d');
-  const dpr = Math.min(devicePixelRatio || 1, 2), RAIO = 150, DECAI = 0.016;
-  let W, H, cor, pincel, r, pontos = [], ultimo = null, ocioso = 999;
-  function medir() {
-    const b = hero.getBoundingClientRect();
-    W = cv.width = Math.round(b.width * dpr); H = cv.height = Math.round(b.height * dpr);
-    r = RAIO * dpr;
-    cor = document.createElement('canvas'); cor.width = W; cor.height = H;
-    const c = cor.getContext('2d'); const g = c.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, 'rgba(47,102,208,.95)'); g.addColorStop(0.55, 'rgba(29,79,174,.9)'); g.addColorStop(1, 'rgba(245,197,24,.95)');
-    c.fillStyle = g; c.fillRect(0, 0, W, H);
-    pincel = document.createElement('canvas'); pincel.width = pincel.height = Math.ceil(r * 2);
-  }
-  medir();
-  if ('ResizeObserver' in window) new ResizeObserver(medir).observe(hero);
-  addEventListener('pointermove', (e) => {
-    const b = cv.getBoundingClientRect();
-    const x = (e.clientX - b.left) * dpr, y = (e.clientY - b.top) * dpr;
-    if (x < -r || y < -r || x > W + r || y > H + r) { ultimo = null; return; }
-    if (ultimo) {
-      const dx = x - ultimo.x, dy = y - ultimo.y, dist = Math.hypot(dx, dy);
-      const n = Math.min(Math.ceil(dist / Math.max(r * 0.3, 1)), 60);
-      for (let i = 1; i <= n; i++) pontos.push({ x: ultimo.x + (dx * i) / n, y: ultimo.y + (dy * i) / n });
-    } else pontos.push({ x, y });
-    ultimo = { x, y };
-  }, { passive: true });
-  function carimbo(x, y) {
-    const p = pincel.getContext('2d'), d = pincel.width, c = d / 2;
-    p.globalCompositeOperation = 'source-over'; p.clearRect(0, 0, d, d);
-    const g = p.createRadialGradient(c, c, 0, c, c, c);
-    g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(0.55, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-    p.fillStyle = g; p.fillRect(0, 0, d, d);
-    p.globalCompositeOperation = 'source-in'; p.drawImage(cor, x - c, y - c, d, d, 0, 0, d, d);
-    ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(pincel, x - c, y - c);
-  }
-  (function tick() {
-    requestAnimationFrame(tick);
-    const desenhando = pontos.length > 0;
-    if (desenhando) ocioso = 0; else if (++ocioso > 120) return;
-    const fade = desenhando ? DECAI : Math.min(DECAI + ocioso * 0.004, 0.5);
-    ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H);
-    if (desenhando) { pontos.forEach((p) => carimbo(p.x, p.y)); pontos = []; }
-    if (ocioso === 120) ctx.clearRect(0, 0, W, H);
-  })();
-}
+// efeito que seguia o cursor foi removido (a pedido); a função fica vazia para não quebrar as chamadas
+function iniciarBrilho() {}
 
 // ---------- cabeçalho + menu em tela cheia ----------
 // itens: [{id, rot, cont}] — onIr(id) é chamado ao clicar
