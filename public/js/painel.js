@@ -485,12 +485,15 @@ function desenharTecnicos() {
     <div class="acoes">${pilula('Carregar cadastro da planilha', { id: 'carregar-equipe' })}</div></div>` : '';
   const ce = $('#carregar-equipe');
   if (ce) ce.onclick = async () => {
+    if (ce.disabled) return;
+    ce.disabled = true; $('span', ce).textContent = 'Carregando… aguarde';
     try {
       const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: pendPlan.map((p) => ({ ...p, diretor: 'Spini', sem_senha: true })) } });
       toast(`${r.novos.length} cadastrados e ${r.atualizados} atualizados.${r.erros.length ? ' ' + r.erros.length + ' com erro.' : ''}`, r.erros.length ? 'erro' : 'ok');
       if (r.erros.length) console.warn(r.erros);
       await recarregarTecnicos();
-    } catch (e) { tratarErro(e); }
+    } catch (e) { tratarErro(e); await recarregarTecnicos().catch(() => {}); }
+    finally { ce.disabled = false; }
   };
   // filtro de região
   const regs = [...new Set(tecs.map((t) => t.regiao).filter(Boolean))].sort();

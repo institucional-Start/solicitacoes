@@ -418,9 +418,25 @@ async function rota(req, env, partes) {
         const pin = l.pin ? String(l.pin) : (l.sem_senha ? null : gerarPin());
         const { hash, salt } = pin ? await hashSenha(pin) : { hash: null, salt: null };
         const c = camposTec(l);
-        const r = await db.prepare(`INSERT INTO tecnicos (cod, nome, gm, diretor, telefone, pin_hash, pin_salt, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .bind(cod, nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
+        // se outro envio simultâneo já gravou esse código/nome, só atualiza (evita erro de código repetido)
+        const ja = cod ? await db.prepare('SELECT id FROM tecnicos WHERE cod=?').bind(cod).first()
+          : await db.prepare('SELECT id FROM tecnicos WHERE UPPER(nome)=?').bind(nome).first();
+        if (ja) {
+          await db.prepare(`UPDATE tecnicos SET nome=?, ativo=1, retira_local=COALESCE(?,retira_local), papel=?, cidade=COALESCE(NULLIF(?,''),cidade), regiao=COALESCE(NULLIF(?,''),regiao),
+            plt_cod=COALESCE(?,plt_cod), plt_nome=COALESCE(NULLIF(?,''),plt_nome), carga_dias=COALESCE(NULLIF(?,''),carga_dias), carga_horario=COALESCE(NULLIF(?,''),carga_horario) WHERE id=?`)
+            .bind(nome, c.retira_local, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, ja.id).run();
+          if (l.pin) { const h = await hashSenha(String(l.pin)); await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(h.hash, h.salt, ja.id).run(); }
+          atualizados++; continue;
+        }
+        let r;
+        try {
+          r = await db.prepare(`INSERT INTO tecnicos (cod, nome, gm, diretor, telefone, pin_hash, pin_salt, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(cod, nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
+        } catch (e) {
+          if (/UNIQUE/i.test(String(e.message))) { atualizados++; continue; } // gravado por outro envio no mesmo instante
+          throw e;
+        }
         const novo = { id: r.meta.last_row_id, cod, nome, pin };
         novos.push(novo); porNome.set(nomeNorm(nome), novo); if (cod) porCod.set(cod, novo);
       }
