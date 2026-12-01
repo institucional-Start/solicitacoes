@@ -758,10 +758,11 @@ async function telaUsuarios() {
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
     <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="diretor">Diretor (aprova)</option><option value="admin">Administrador</option></select></div>
 
-      <div><label>Senha inicial (mín. 6)</label><input type="text" id="u-senha" required minlength="6"></div></div>
+      <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
   desenharCfgEmail();
+  ligarMostrarSenha($('#f-u'));
   $('#f-u').onsubmit = async (e) => {
     e.preventDefault();
     try {
