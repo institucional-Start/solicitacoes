@@ -539,7 +539,7 @@ function separacaoHTML(s) {
         </div>
         ${falta.length ? `<div class="aviso" style="margin-bottom:.75rem">Falta cadastrar ${falta.join(' e ')} de ${esc(s.tecnico_nome)} (Painel → Técnicos → Editar).</div>` : ''}
         <div class="linha" style="align-items:flex-end">
-          <div style="flex:0 0 9rem"><label for="f-cx">Caixas (volumes)</label><input type="number" min="0" max="99" id="f-cx" value="${f.caixas}" ${ehEquipe() ? '' : 'disabled'}></div>
+          <div style="flex:0 0 9rem"><label for="f-cx">Caixas (volumes)</label><input type="number" min="0" max="99" inputmode="numeric" data-num="int" id="f-cx" value="${f.caixas}" ${ehEquipe() ? '' : 'disabled'}></div>
           <div class="acoes" style="margin-top:0;flex:3">
             ${ehEquipe() ? '<button class="pilula clara peq" id="f-salvar">Salvar caixas</button>' : ''}
             <button class="pilula clara peq" id="cp-plt" ${t.plt_cod ? '' : 'disabled'}>Copiar linha do PLT</button>
@@ -701,18 +701,18 @@ function editarTecnico(t) {
   const novo = !t; t = t || { id: 0, cod: '', nome: '', gm: '', diretor: '', telefone: '', ativo: 1, papel: 'Técnico' };
   const c = abrirModal(novo ? 'Adicionar pessoa' : 'Editar cadastro', `<form id="f-t">
     <label>Nome</label><input type="text" id="t-nome" value="${esc(t.nome)}" required>
-    <div class="linha"><div style="flex:0 0 10rem"><label>Cód. Sankhya (opcional)</label><input type="tel" inputmode="numeric" id="t-cod" value="${t.cod || ''}" placeholder="Ex.: 19386"></div>
+    <div class="linha"><div style="flex:0 0 10rem"><label>Cód. Sankhya (opcional)</label><input type="tel" inputmode="numeric" data-num="int" id="t-cod" value="${t.cod || ''}" placeholder="Ex.: 19386"></div>
       ${novo ? '<div style="flex:0 0 12rem"><label>Senha</label><input type="text" id="t-pin" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Senha"></div>' : ''}</div>
     <div class="linha"><div><label>GM</label><input type="text" id="t-gm" value="${esc(t.gm || '')}"></div>
 </div>
     <div class="linha"><div><label>Papel</label><select id="t-papel"><option ${t.papel !== 'GM' ? 'selected' : ''}>Técnico</option><option ${t.papel === 'GM' ? 'selected' : ''}>GM</option></select></div>
-      <div><label>Telefone</label><input type="tel" id="t-tel" value="${esc(t.telefone || '')}"></div></div>
+      <div><label>Telefone</label><input type="tel" data-num="tel" id="t-tel" value="${esc(t.telefone || '')}"></div></div>
     <div class="linha"><div><label>Cidade</label><input type="text" id="t-cid" value="${esc(t.cidade || '')}" placeholder="Ex.: GOIANIA - GO"></div>
       <div><label>Região</label><input type="text" id="t-reg" value="${esc(t.regiao || '')}" placeholder="Ex.: YGO-GOIANIA-LC"></div></div>
-    <div class="linha"><div style="flex:0 0 8rem"><label>Cód. PLT</label><input type="tel" inputmode="numeric" id="t-plt" value="${t.plt_cod || ''}"></div>
+    <div class="linha"><div style="flex:0 0 8rem"><label>Cód. PLT</label><input type="tel" inputmode="numeric" data-num="int" id="t-plt" value="${t.plt_cod || ''}"></div>
       <div><label>Nome do PLT</label><input type="text" id="t-pltn" value="${esc(t.plt_nome || '')}" placeholder="PLT MATERIAL PDV - …"></div></div>
     <div class="linha"><div><label>Fechamento de carga (dias)</label><input type="text" id="t-dias" value="${esc(t.carga_dias || '')}" placeholder="Ex.: SEG - QUA - SEX"></div>
-      <div style="flex:0 0 8rem"><label>Horário</label><input type="text" id="t-hora" value="${esc(t.carga_horario || '')}" placeholder="12:00"></div></div>
+      <div style="flex:0 0 8rem"><label>Horário</label><input type="text" inputmode="numeric" data-num="hora" id="t-hora" value="${esc(t.carga_horario || '')}" placeholder="12:00"></div></div>
     <label class="check"><input type="checkbox" id="t-ret" ${t.retira_local ? 'checked' : ''}> Retira os itens na empresa (não precisa de envio, PLT nem etiqueta)</label>
     ${novo ? '<p class="ajuda">Se deixar a senha em branco, o sistema gera uma aleatória.</p>' : `<label class="check"><input type="checkbox" id="t-at" ${t.ativo ? 'checked' : ''}> Ativo (aparece na lista de login e pode pedir)</label>`}
     <div class="acoes">${pilula('Salvar', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Técnico' });

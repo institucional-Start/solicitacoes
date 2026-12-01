@@ -549,7 +549,7 @@ function desenharClientes() {
       ${form.clientes.length > 1 ? `<button class="remover" data-rem-cli="${i}">Remover</button>` : ''}</div>
     ${c.sem_cadastro ? '' : `<div class="linha">
       <div style="flex:0 0 9rem;min-width:8rem"><label>Cód. do cliente</label>
-        <input type="tel" inputmode="numeric" data-f="cod_cliente" value="${esc(c.cod_cliente)}" placeholder="Ex.: 442072" autocomplete="off"></div>
+        <input type="tel" inputmode="numeric" data-num="int" data-f="cod_cliente" value="${esc(c.cod_cliente)}" placeholder="Ex.: 442072" autocomplete="off"></div>
       <div><label>Nome do cliente</label><input type="text" data-f="nome_cliente" value="${esc(c.nome_cliente)}" placeholder="Ex.: Tocantins Sup" autocomplete="off"></div>
     </div>
     <div class="sug-cli oculto" data-sug></div>
@@ -558,10 +558,10 @@ function desenharClientes() {
     ${c.sem_cadastro ? `<div class="novo-cli"><span class="sub">Cliente novo: o nome da empresa é obrigatório, o resto é opcional e ajuda a equipe. Os dados ficam salvos para os próximos pedidos.</span>
       <label>Nome da empresa <span class="obrig">*</span></label><input type="text" data-f="nome_cliente" value="${esc(c.nome_cliente)}" placeholder="Ex.: Padaria Pão Quente" autocomplete="off">
       <div class="sug-cli oculto" data-sug></div><div class="dica-cli" data-dica></div>
-      <div class="linha"><div><label>CNPJ (opcional)</label><input type="text" inputmode="numeric" data-f="cnpj" value="${esc(c.cnpj || '')}" placeholder="00.000.000/0000-00"></div>
+      <div class="linha"><div><label>CNPJ (opcional)</label><input type="text" inputmode="numeric" data-num="cnpj" data-f="cnpj" value="${esc(c.cnpj || '')}" placeholder="00.000.000/0000-00"></div>
         <div><label>Cidade / UF (opcional)</label><input type="text" data-f="cidade" value="${esc(c.cidade)}" placeholder="Ex.: Goiânia - GO"></div></div>
       <div class="linha"><div><label>Contato (opcional)</label><input type="text" data-f="contato" value="${esc(c.contato || '')}" placeholder="Quem atende"></div>
-        <div><label>Telefone (opcional)</label><input type="tel" data-f="telefone" value="${esc(c.telefone || '')}" placeholder="(34) 99999-9999"></div></div></div>` : ''}
+        <div><label>Telefone (opcional)</label><input type="tel" data-num="tel" data-f="telefone" value="${esc(c.telefone || '')}" placeholder="(34) 99999-9999"></div></div></div>` : ''}
     ${tp === 'amostra' ? `<span class="rot-campo">Para quê?</span>
     <div class="chips" data-fin>${Object.entries(FINALIDADE).map(([k, v]) => `<button type="button" class="chip ${c.finalidade === k ? 'ativo' : ''}" data-v="${k}">${v}</button>`).join('')}</div>` : ''}
     <div class="linha">
@@ -598,7 +598,7 @@ function itemHTML(it, j) {
   return `<div class="it" data-j="${j}">
     <div class="desc">${TIPOS[form.tipo].cats.length > 1 ? tagCat(cat) : ''}${esc(nome)}<small>${meta}</small></div>
     <div class="ctrl">
-      <div class="qtd"><button type="button" data-q="-1" aria-label="Menos">−</button><input type="number" min="1" step="1" value="${fmtQtd(it.qtd)}" data-qv aria-label="Quantidade"><button type="button" data-q="1" aria-label="Mais">+</button></div>
+      <div class="qtd"><button type="button" data-q="-1" aria-label="Menos">−</button><input type="number" min="1" step="1" inputmode="numeric" data-num="int" value="${fmtQtd(it.qtd)}" data-qv aria-label="Quantidade"><button type="button" data-q="1" aria-label="Mais">+</button></div>
       ${seg}
       <button type="button" class="rem" data-rem>Remover</button>
     </div><div class="conv" data-conv>${textoConversao(it)}</div></div>`;
@@ -717,16 +717,16 @@ function desenharSeletor(el, c) {
     corpo = `<p class="sub" style="margin:0">Camiseta polo Start/Qualifood azul</p>
       <span class="rot-mini">Tamanho</span>
       <div class="chips" data-tams>${TAMANHOS.map((t) => `<button type="button" class="chip tam ${pk.tam === t ? 'ativo' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
-      <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" class="qtd-livre"></div>
+      <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
         <div>${pilula('Adicionar camiseta', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
   } else if (pk.cat === 'adesivo') {
     corpo = `<label>O que precisa estar escrito no adesivo? <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: SABONETE ÁLCOOL" maxlength="120">
       <label>Onde vai colar? (opcional)</label><input type="text" class="txt-onde" placeholder="Ex.: dispenser de sabonete do banheiro" maxlength="120">
-      <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" class="qtd-livre"></div>
+      <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
         <div>${pilula('Adicionar adesivo', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
   } else {
     corpo = `<label>O que você precisa?</label><input type="text" class="txt-livre" placeholder="${PLACEHOLDER[pk.cat]}" maxlength="140">
-      <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" class="qtd-livre"></div>
+      <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
         <div>${pilula('Adicionar', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
   }
   area.innerHTML = `<div class="seletor">
@@ -811,7 +811,7 @@ function adicionarOutro(el, c, texto) {
   const cat = el._pk.cat;
   const corpo = abrirModal('Item fora da lista', `
     <form id="f-outro"><p class="sub">Use para ${cat === 'peca' ? 'peças' : 'produtos'} novos ou que não aparecem na busca.</p>
-    <label>Código (se souber)</label><input type="tel" inputmode="numeric" id="o-cod">
+    <label>Código (se souber)</label><input type="tel" inputmode="numeric" data-num="int" id="o-cod">
     <label>Descrição</label><input type="text" id="o-desc" value="${esc(texto)}" required placeholder="${cat === 'peca' ? 'Ex.: Mangueira de sucção 1/4' : 'Ex.: Sabão querosene Azulim 2L'}">
     <div class="acoes">${pilula('Adicionar item', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Novo item' });
   $('#o-desc', corpo).focus();

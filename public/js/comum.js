@@ -453,3 +453,17 @@ function linhaItem(i, extra = '') {
 function historicoHTML(h) {
   return `<ul class="hist">${h.map((x) => `<li><b style="font-weight:500">${esc(x.acao)}</b>${x.detalhe ? ' — ' + esc(x.detalhe) : ''}<br><span class="q">${esc(x.quem)} · ${fmtDataHora(x.quando)}</span></li>`).join('')}</ul>`;
 }
+
+// ---------- campos só de números (data-num): letras não entram, nem digitando nem colando ----------
+// int = só dígitos · cnpj = dígitos . / - · tel = dígitos ( ) - espaço + · hora = dígitos e :
+const NUM_PERMITIDO = { int: /[0-9]/, cnpj: /[0-9./-]/, tel: /[0-9()+\- ]/, hora: /[0-9:]/ };
+const filtrarNum = (tipo, v) => [...String(v)].filter((ch) => (NUM_PERMITIDO[tipo] || NUM_PERMITIDO.int).test(ch)).join('');
+document.addEventListener('beforeinput', (e) => {
+  const el = e.target; if (!el || !el.dataset || !el.dataset.num || e.data == null) return;
+  if (filtrarNum(el.dataset.num, e.data) !== e.data) e.preventDefault();
+}, true);
+document.addEventListener('input', (e) => {
+  const el = e.target; if (!el || !el.dataset || !el.dataset.num || el.type === 'number') return;
+  const limpo = filtrarNum(el.dataset.num, el.value);
+  if (limpo !== el.value) { const pos = Math.max(0, (el.selectionStart || 0) - (el.value.length - limpo.length)); el.value = limpo; try { el.setSelectionRange(pos, pos); } catch {} }
+}, true);
