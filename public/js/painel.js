@@ -458,7 +458,7 @@ function paginaInterna(sobr, titulo, sub, extra, corpo) {
 let tecs = [], equipePlan = null, filtroRegTec = '';
 async function telaTecnicos() {
   paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CIF e folder) e na etiqueta da caixa.',
-    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
+    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="base-cli">Base de clientes</button><button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
     `<div id="aviso-equipe"></div>
     <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem">
       <input type="search" id="bt" placeholder="Buscar por nome, código, cidade ou região…" style="border-radius:9999px;max-width:28rem">
@@ -468,6 +468,7 @@ async function telaTecnicos() {
     <div id="pendentes"></div>`);
   $('#importar').onclick = importarTecnicos;
   $('#aplicar-senhas').onclick = aplicarListaSenhas;
+  $('#base-cli').onclick = baseClientes;
   $('#add').onclick = () => editarTecnico(null);
   $('#bt').oninput = desenharTecnicos;
   $('#f-reg-tec').onchange = (e) => { filtroRegTec = e.target.value; desenharTecnicos(); };
@@ -742,5 +743,72 @@ function aplicarListaSenhas() {
         await recarregarTecnicos();
       } catch (er) { tratarErro(er); b.disabled = false; }
     };
+  };
+}
+
+
+// ---------- base de clientes (sugestões no pedido do técnico) ----------
+// aceita a planilha de parceiros do Sankhya (.xlsx) ou o arquivo .json já preparado; entram só os que compraram de 2026 em diante
+const ANO_MIN_CLIENTES = 2026;
+function carregarSheetJS() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok, falhou) => {
+    const sc = document.createElement('script'); sc.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    sc.onload = () => ok(window.XLSX); sc.onerror = () => falhou(new Error('Não consegui abrir a planilha neste computador. Use o arquivo .json.')); document.head.appendChild(sc);
+  });
+}
+async function lerArquivoClientes(arq) {
+  if (/\.json$/i.test(arq.name)) {
+    const l = JSON.parse(await arq.text());
+    if (!Array.isArray(l)) throw new Error('Arquivo .json inválido.');
+    return l.filter((x) => x && x[0] && x[1]).map((x) => [parseInt(x[0], 10), String(x[1]).trim().toUpperCase()]).filter((x) => x[0]);
+  }
+  const XLSX = await carregarSheetJS();
+  const wb = XLSX.read(await arq.arrayBuffer(), { type: 'array', cellDates: true });
+  const linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null });
+  if (!linhas.length || !('Cód. Parceiro' in linhas[0]) || !('Razão social' in linhas[0])) throw new Error('A planilha precisa ter as colunas "Cód. Parceiro" e "Razão social".');
+  const temData = 'Data Ult. Venda' in linhas[0];
+  const ano = (d) => (d instanceof Date ? d.getFullYear() : parseInt(String(d || '').slice(-4), 10) || 0);
+  return linhas.filter((r) => r['Cód. Parceiro'] && r['Razão social'] && (!temData || ano(r['Data Ult. Venda']) >= ANO_MIN_CLIENTES))
+    .map((r) => [parseInt(r['Cód. Parceiro'], 10), String(r['Razão social']).replace(/\s+/g, ' ').trim().toUpperCase()]).filter((x) => x[0]);
+}
+async function baseClientes() {
+  const c = abrirModal('Base de clientes', `
+    <p class="sub">Quando o técnico digita o código ou o nome do cliente, o site sugere a partir desta base. Para atualizar, envie a planilha de parceiros exportada do Sankhya: entram só os clientes com última venda a partir de ${ANO_MIN_CLIENTES} (código e razão social). Clientes novos que os técnicos digitam nos pedidos entram sozinhos.</p>
+    <div class="grade" id="bc-info" style="margin:1rem 0"><div class="campo"><div class="rot">Carregando…</div></div></div>
+    <label>Arquivo (.xlsx do Sankhya ou .json)</label><input type="file" id="bc-arq" accept=".xlsx,.json">
+    <div class="acoes">${pilula('Atualizar base', { id: 'bc-ok', cls: 'escura' })}</div>
+    <div id="bc-prog" class="sub"></div>`, { peq: true, sobr: 'Clientes' });
+  const info = async () => {
+    try {
+      const r = await chamar('clientes/info');
+      $('#bc-info', c).innerHTML = `<div class="campo"><div class="rot">Clientes na base</div><div class="val">${r.qtd.toLocaleString('pt-BR')}</div></div>
+        <div class="campo"><div class="rot">Atualizada em</div><div class="val">${r.em ? fmtDataHora(r.em) : 'nunca'}</div></div>
+        <div class="campo"><div class="rot">Novos digitados nos pedidos</div><div class="val">${r.extra}</div></div>`;
+    } catch (e) { tratarErro(e); }
+  };
+  info();
+  $('#bc-ok', c).onclick = async (e) => {
+    const b = e.currentTarget, arq = $('#bc-arq', c).files[0];
+    if (!arq) return toast('Escolha o arquivo.', 'erro');
+    if (b.disabled) return; b.disabled = true;
+    const prog = (t) => ($('#bc-prog', c).textContent = t);
+    try {
+      prog('Lendo o arquivo…');
+      const lista = await lerArquivoClientes(arq);
+      if (lista.length < 100) throw new Error(`Só encontrei ${lista.length} clientes. Confira o arquivo.`);
+      const vistos = new Map(); lista.forEach(([cod, nome]) => vistos.set(cod, nome));
+      const tudo = [...vistos].sort((a, b) => a[1].localeCompare(b[1]));
+      if (!confirm(`Substituir a base por ${tudo.length.toLocaleString('pt-BR')} clientes?`)) { prog(''); b.disabled = false; return; }
+      const extra = (await chamar('clientes?so=extra')).extra || [];
+      const naBase = extra.filter(([cod]) => vistos.has(parseInt(cod, 10))).map(([cod]) => cod);
+      const tam = 8000, total = Math.ceil(tudo.length / tam);
+      for (let i = 0; i < total; i++) {
+        prog(`Enviando parte ${i + 1} de ${total}…`);
+        await chamar('clientes/base', { metodo: 'POST', corpo: { parte: i, total, qtd: tudo.length, dados: JSON.stringify(tudo.slice(i * tam, (i + 1) * tam)), cods_extra_na_base: i === total - 1 ? naBase : [] } });
+      }
+      prog(''); toast(`Base atualizada: ${tudo.length.toLocaleString('pt-BR')} clientes.`, 'ok'); info();
+    } catch (er) { prog(''); toast(er.message, 'erro'); }
+    b.disabled = false;
   };
 }

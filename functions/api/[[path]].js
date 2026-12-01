@@ -135,6 +135,12 @@ async function garantirEsquema(db) {
   }
   // produto com CX/CAIXA no nome é sempre caixa fechada (CIF)
   await db.prepare(`UPDATE sol_itens SET envio='CIF' WHERE envio='FOLDER' AND COALESCE(categoria,'amostra')='amostra' AND ((' ' || UPPER(descricao) || ' ') LIKE '% CX %' OR UPPER(descricao) LIKE '%CAIXA%')`).run();
+  // base de clientes: lista do Sankhya em pedaços (poucas linhas = poucas gravações) + clientes novos digitados pelos técnicos
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS clientes_base ( parte INTEGER PRIMARY KEY, dados TEXT NOT NULL )'),
+    db.prepare("CREATE TABLE IF NOT EXISTS clientes_extra ( cod TEXT PRIMARY KEY, nome TEXT NOT NULL, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+    db.prepare('CREATE TABLE IF NOT EXISTS config ( chave TEXT PRIMARY KEY, valor TEXT )'),
+  ]);
   // Spini e Neidson têm o mesmo poder: nenhum pedido fica preso a um diretor só
   await db.prepare('UPDATE solicitacoes SET diretor=NULL WHERE diretor IS NOT NULL').run();
   esquemaOk = true;
@@ -242,6 +248,49 @@ async function rota(req, env, partes) {
     await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(hash, salt, user.id).run();
     return json({ ok: true });
   }
+  // --- base de clientes (só para quem fez login) ---
+  if (r0 === 'clientes' && !r1 && m === 'GET') {
+    exigir(user);
+    const v = await db.prepare("SELECT valor FROM config WHERE chave='clientes_versao'").first();
+    if (url.searchParams.get('so') === 'versao') return json({ versao: v ? v.valor : '' });
+    if (url.searchParams.get('so') === 'extra')
+      return json({ extra: (await db.prepare('SELECT cod, nome FROM clientes_extra ORDER BY nome').all()).results.map((x) => [x.cod, x.nome]) });
+    const partes = (await db.prepare('SELECT dados FROM clientes_base ORDER BY parte').all()).results;
+    const extra = (await db.prepare('SELECT cod, nome FROM clientes_extra ORDER BY nome').all()).results.map((x) => [x.cod, x.nome]);
+    // monta o JSON juntando os pedaços já prontos (sem reprocessar 30 mil clientes a cada acesso)
+    const base = partes.map((x) => x.dados.trim().replace(/^\[|\]$/g, '')).filter(Boolean).join(',');
+    const corpoTxt = `{"versao":${JSON.stringify(v ? v.valor : '')},"base":[${base}],"extra":${JSON.stringify(extra)}}`;
+    return new Response(corpoTxt, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  // a equipe envia a base nova em pedaços: {parte, total, dados: "[[cod,\"NOME\"],...]", qtd}
+  if (r0 === 'clientes' && r1 === 'base' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const parte = parseInt(corpo.parte, 10), total = parseInt(corpo.total, 10), dados = String(corpo.dados || '');
+    if (!(parte >= 0) || !(total >= 1) || parte >= total || total > 20) falha('Envio inválido.');
+    if (dados.length > 1500000) falha('Pedaço grande demais.');
+    let lista; try { lista = JSON.parse(dados); } catch { falha('Arquivo de clientes inválido.'); }
+    if (!Array.isArray(lista) || lista.some((x) => !Array.isArray(x) || !x[0] || !x[1])) falha('Arquivo de clientes inválido.');
+    if (parte === 0) await db.prepare('DELETE FROM clientes_base').run();
+    await db.prepare('INSERT OR REPLACE INTO clientes_base (parte, dados) VALUES (?,?)').bind(parte, dados).run();
+    if (parte === total - 1) {
+      await db.prepare('DELETE FROM clientes_base WHERE parte >= ?').bind(total).run();
+      await db.batch([
+        db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('clientes_versao', ?)").bind(String(Date.now())),
+        db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('clientes_qtd', ?)").bind(String(parseInt(corpo.qtd, 10) || 0)),
+        db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('clientes_em', datetime('now'))"),
+      ]);
+      // quem entrou na base nova sai da lista de clientes digitados
+      if (Array.isArray(corpo.cods_extra_na_base) && corpo.cods_extra_na_base.length)
+        await db.batch(corpo.cods_extra_na_base.slice(0, 2000).map((c) => db.prepare('DELETE FROM clientes_extra WHERE cod=?').bind(String(c))));
+    }
+    return json({ ok: true });
+  }
+  if (r0 === 'clientes' && r1 === 'info' && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'diretor');
+    const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave LIKE 'clientes_%'").all()).results.map((x) => [x.chave, x.valor]));
+    const n = await db.prepare('SELECT COUNT(*) n FROM clientes_extra').first();
+    return json({ qtd: +(c.clientes_qtd || 0), em: c.clientes_em || null, extra: n.n });
+  }
   if (r0 === 'clientes-recentes' && m === 'GET') {
     const papel = exigir(user);
     const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10);
@@ -300,6 +349,8 @@ async function rota(req, env, partes) {
         const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo) VALUES (?,?,?,?,?,?,?)`)
           .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500)).run();
         const cid = rc.meta.last_row_id;
+        if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
+          await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
         await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
           .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
             envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra'), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));

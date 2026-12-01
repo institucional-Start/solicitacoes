@@ -308,7 +308,7 @@ function trocarPin() {
 const clienteVazio = () => ({ cod_cliente: '', nome_cliente: '', cidade: '', sem_cadastro: false, finalidade: 'teste', data_teste: '', motivo: '', itens: [] });
 const formVazio = (tipo, tecnico_id = '') => ({ tipo, tecnico_id, data_necessaria: '', observacao: '', clientes: [clienteVazio()] });
 async function novaSolicitacao(continuar, base, tipo) {
-  await Promise.all([carregarProdutos(), carregarCarteiras()]);
+  await Promise.all([carregarProdutos(), carregarCarteiras(), carregarClientes()]);
   const rasc = continuar && ler(chRasc());
   form = base || (rasc && TIPOS[rasc.tipo] ? rasc : null) || (tipo ? formVazio(tipo) : null);
   if (MODO_EQUIPE && !tecnicos.length) { try { tecnicos = await api('tecnicos', { token }); } catch (e) { return tratarErro(e); } }
@@ -401,14 +401,42 @@ function opcoesClientes() {
   clientesRecentes.forEach((c) => c.cod_cliente && !m.has(c.cod_cliente) && m.set(c.cod_cliente, c.nome_cliente));
   return m;
 }
-function atualizarListasClientes() {
-  const m = opcoesClientes();
-  let dl1 = $('#cli-cod'), dl2 = $('#cli-nome');
-  if (!dl1) { dl1 = document.createElement('datalist'); dl1.id = 'cli-cod'; document.body.appendChild(dl1); }
-  if (!dl2) { dl2 = document.createElement('datalist'); dl2.id = 'cli-nome'; document.body.appendChild(dl2); }
-  dl1.innerHTML = [...m].map(([c, n]) => `<option value="${esc(c)}">${esc(n)}</option>`).join('');
-  dl2.innerHTML = [...m].map(([c, n]) => `<option value="${esc(n)}">${esc(c)}</option>`).join('');
+function atualizarListasClientes() {} // as sugestões agora vêm da base de clientes (abaixo)
+
+// ---------- base de clientes (compraram em 2026 + clientes novos digitados nos pedidos) ----------
+let CLIENTES = { lista: [], mapa: new Map() };
+async function carregarClientes() {
+  let cache = null;
+  try { cache = JSON.parse(localStorage.getItem('clientes_cache') || 'null'); } catch {}
+  try {
+    const { versao } = await api('clientes?so=versao', { token });
+    if (!cache || cache.versao !== versao || !cache.base) {
+      cache = await api('clientes', { token });
+      try { localStorage.setItem('clientes_cache', JSON.stringify({ versao: cache.versao, base: cache.base, extra: cache.extra })); } catch {}
+    } else {
+      // os clientes novos mudam todo dia: busca de novo (é uma lista pequena)
+      const r = await api('clientes?so=extra', { token }).catch(() => null); if (r) cache.extra = r.extra;
+    }
+  } catch { if (!cache) return; }
+  const mapa = new Map();
+  for (const [c, n] of [...(cache.base || []), ...(cache.extra || [])]) mapa.set(String(c), n);
+  CLIENTES = { lista: [...mapa].map(([c, n]) => [c, n, norm(n)]), mapa };
 }
+// sugestões: carteira do técnico e clientes recentes primeiro, depois a base inteira
+function sugerirClientes(q, porCodigo) {
+  const pri = opcoesClientes();
+  const termo = norm(q), termos = termo.split(' ').filter(Boolean);
+  if (!termos.length) return [];
+  const bate = (c, n) => (porCodigo ? String(c).startsWith(termo) : termos.every((t) => norm(n).includes(t)));
+  const out = [], vistos = new Set();
+  for (const [c, n] of pri) if (bate(c, n) && !vistos.has(c)) { out.push([c, n, true]); vistos.add(c); if (out.length >= 8) return out; }
+  for (const [c, n, nn] of CLIENTES.lista) {
+    if (vistos.has(c)) continue;
+    if (porCodigo ? c.startsWith(termo) : termos.every((t) => nn.includes(t))) { out.push([c, n, false]); vistos.add(c); if (out.length >= 8) break; }
+  }
+  return out;
+}
+const nomeDoCliente = (cod) => opcoesClientes().get(String(cod)) || CLIENTES.mapa.get(String(cod));
 
 function desenharClientes() {
   const box = $('#clientes');
@@ -428,10 +456,11 @@ function desenharClientes() {
       ${form.clientes.length > 1 ? `<button class="remover" data-rem-cli="${i}">Remover</button>` : ''}</div>
     <div class="linha">
       <div style="flex:0 0 9rem;min-width:8rem"><label>Cód. do cliente</label>
-        <input type="tel" inputmode="numeric" data-f="cod_cliente" value="${esc(c.cod_cliente)}" ${c.sem_cadastro ? 'disabled placeholder="—"' : 'placeholder="Ex.: 442072"'} list="cli-cod"></div>
-      <div><label>Nome do cliente</label><input type="text" data-f="nome_cliente" value="${esc(c.nome_cliente)}" placeholder="Ex.: Tocantins Sup" list="cli-nome"></div>
+        <input type="tel" inputmode="numeric" data-f="cod_cliente" value="${esc(c.cod_cliente)}" ${c.sem_cadastro ? 'disabled placeholder="—"' : 'placeholder="Ex.: 442072"'} autocomplete="off"></div>
+      <div><label>Nome do cliente</label><input type="text" data-f="nome_cliente" value="${esc(c.nome_cliente)}" placeholder="Ex.: Tocantins Sup" autocomplete="off"></div>
     </div>
-    <div class="dica-cli" data-dica>${temCarteira && !c.sem_cadastro ? 'Digite o código ou o nome: os clientes da sua carteira aparecem para escolher.' : ''}</div>
+    <div class="sug-cli oculto" data-sug></div>
+    <div class="dica-cli" data-dica>${!c.sem_cadastro ? 'Digite o código ou o nome: os clientes cadastrados aparecem para escolher.' : ''}</div>
     <label class="check"><input type="checkbox" data-f="sem_cadastro" ${c.sem_cadastro ? 'checked' : ''}> Cliente ainda não tem cadastro (prospecção)</label>
     ${c.sem_cadastro ? `<label>Cidade / UF</label><input type="text" data-f="cidade" value="${esc(c.cidade)}" placeholder="Ex.: Goiânia - GO">` : ''}
     ${tp === 'amostra' ? `<span class="rot-campo">Para quê?</span>
@@ -481,20 +510,18 @@ function ligarCliente(el, c) {
     const ev = inp.type === 'checkbox' || inp.type === 'date' ? 'change' : 'input';
     inp.addEventListener(ev, () => {
       c[f] = inp.type === 'checkbox' ? inp.checked : inp.value;
-      const m = opcoesClientes();
-      if (f === 'cod_cliente' && m.has(inp.value.trim())) {
-        c.nome_cliente = m.get(inp.value.trim()); $('[data-f=nome_cliente]', el).value = c.nome_cliente;
-        $('[data-dica]', el).textContent = '✓ Cliente encontrado na sua carteira.';
-      }
-      if (f === 'nome_cliente') {
-        const achado = [...m].find(([, n]) => n === inp.value);
-        if (achado) { c.cod_cliente = achado[0]; $('[data-f=cod_cliente]', el).value = achado[0]; $('[data-dica]', el).textContent = '✓ Cliente encontrado na sua carteira.'; }
+      if (f === 'cod_cliente' || f === 'nome_cliente') mostrarSugestoes(el, c, inp, f === 'cod_cliente');
+      if (f === 'cod_cliente') {
+        const n = nomeDoCliente(inp.value.trim());
+        if (n) { c.nome_cliente = n; $('[data-f=nome_cliente]', el).value = n; $('[data-dica]', el).textContent = '✓ Cliente encontrado.'; $('[data-sug]', el).classList.add('oculto'); }
+        else avisoClienteNovo(el, c);
       }
       if (f === 'motivo') inp.classList.remove('erro');
       salvarRascunho();
       if (f === 'sem_cadastro') { if (c.sem_cadastro) c.cod_cliente = ''; desenharClientes(); }
     });
   });
+  $$('[data-f=cod_cliente], [data-f=nome_cliente]', el).forEach((inp) => inp.addEventListener('blur', () => setTimeout(() => { const s = $('[data-sug]', el); if (s) s.classList.add('oculto'); }, 200)));
   $$('[data-fin] .chip', el).forEach((b) => (b.onclick = () => { c.finalidade = b.dataset.v; salvarRascunho(); $$('[data-fin] .chip', el).forEach((x) => x.classList.toggle('ativo', x === b)); }));
   const cp = $('[data-copiar]', el);
   if (cp) cp.onclick = () => {
@@ -504,6 +531,26 @@ function ligarCliente(el, c) {
   };
   el._pk = { aberto: !c.itens.length, cat: TIPOS[form.tipo].cats[0], filtro: '', forn: '', tam: '' };
   redesenharItens(el, c);
+}
+function mostrarSugestoes(el, c, inp, porCodigo) {
+  const box = $('[data-sug]', el); if (!box) return;
+  const q = inp.value.trim();
+  const lista = q.length >= (porCodigo ? 2 : 3) ? sugerirClientes(q, porCodigo) : [];
+  if (!lista.length) { box.classList.add('oculto'); return; }
+  box.innerHTML = lista.map(([cod, nome, meu]) => `<button type="button" class="sug" data-c="${esc(cod)}"><span class="cod tab">${esc(cod)}</span><span class="nm">${esc(nome)}</span>${meu ? '<span class="meu">sua carteira</span>' : ''}</button>`).join('');
+  box.classList.remove('oculto');
+  $$('.sug', box).forEach((b) => (b.onmousedown = (e) => {
+    e.preventDefault();
+    c.cod_cliente = b.dataset.c; c.nome_cliente = nomeDoCliente(b.dataset.c) || '';
+    $('[data-f=cod_cliente]', el).value = c.cod_cliente; $('[data-f=nome_cliente]', el).value = c.nome_cliente;
+    $('[data-dica]', el).textContent = '✓ Cliente encontrado.'; box.classList.add('oculto'); salvarRascunho();
+  }));
+}
+function avisoClienteNovo(el, c) {
+  const cod = String(c.cod_cliente || '').trim();
+  $('[data-dica]', el).textContent = /^\d{3,}$/.test(cod) && CLIENTES.lista.length
+    ? 'Código não encontrado na base. Confira o número e escreva o nome do cliente: ele entra na base quando você enviar o pedido.'
+    : 'Digite o código ou o nome: os clientes cadastrados aparecem para escolher.';
 }
 const mesmoItem = (a, b) => (a.categoria || 'amostra') === (b.categoria || 'amostra') && (a.cod_produto ? a.cod_produto === b.cod_produto : a.descricao === b.descricao) && (a.tamanho || '') === (b.tamanho || '') && (a.detalhe || '') === (b.detalhe || '');
 function incluirItem(el, c, novo) {
@@ -691,6 +738,7 @@ function revisar() {
   $('#enviar', corpo).onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true; $('span', b).textContent = 'Enviando…';
     try {
+      form.clientes.forEach((c) => { c.cliente_novo = !c.sem_cadastro && !!String(c.cod_cliente || '').trim() && !CLIENTES.mapa.has(String(c.cod_cliente).trim()); });
       const r = await api('solicitacoes', { metodo: 'POST', token, corpo: form });
       guardar(chRasc(), null); fecharModal(); telaOk(r.id);
     } catch (er) { tratarErro(er); b.disabled = false; $('span', b).textContent = 'Enviar solicitação'; }

@@ -12,3 +12,6 @@ CREATE TABLE IF NOT EXISTS historico ( id INTEGER PRIMARY KEY AUTOINCREMENT, sol
 CREATE INDEX IF NOT EXISTS idx_hist_sol ON historico(solicitacao_id);
 CREATE TABLE IF NOT EXISTS tentativas_login ( chave TEXT NOT NULL, quando TEXT NOT NULL DEFAULT (datetime('now')) );
 CREATE INDEX IF NOT EXISTS idx_tent ON tentativas_login(chave, quando);
+CREATE TABLE IF NOT EXISTS clientes_base ( parte INTEGER PRIMARY KEY, dados TEXT NOT NULL );
+CREATE TABLE IF NOT EXISTS clientes_extra ( cod TEXT PRIMARY KEY, nome TEXT NOT NULL, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) );
+CREATE TABLE IF NOT EXISTS config ( chave TEXT PRIMARY KEY, valor TEXT );

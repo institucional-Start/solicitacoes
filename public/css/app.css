@@ -506,3 +506,11 @@ input.erro{border-color:#c0392b !important;background:#fff5f4 !important}
 tr.ls-ok td:first-child{box-shadow:inset 3px 0 0 #2e9e5b}
 tr.ls-conf td:first-child{box-shadow:inset 3px 0 0 #e0a800}
 tr.ls-nao td:first-child{box-shadow:inset 3px 0 0 #c0392b}
+/* sugestões de cliente */
+.sug-cli{margin-top:.4rem;border:1px solid var(--line);border-radius:1rem;background:#fff;box-shadow:0 12px 30px rgba(11,22,51,.08);overflow:hidden;max-height:20rem;overflow-y:auto}
+.sug-cli .sug{display:flex;align-items:center;gap:.75rem;width:100%;text-align:left;padding:.7rem 1rem;border-bottom:1px solid var(--line);font-size:.88rem;transition:background .15s}
+.sug-cli .sug:last-child{border-bottom:0}
+.sug-cli .sug:hover{background:rgba(29,79,174,.05)}
+.sug-cli .cod{font-size:.75rem;color:rgba(17,17,17,.45);min-width:3.6rem}
+.sug-cli .nm{flex:1}
+.sug-cli .meu{font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;color:#17693a;background:#e5f6ec;border-radius:9999px;padding:.1rem .5rem;font-weight:600}
