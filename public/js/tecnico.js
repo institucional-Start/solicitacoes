@@ -2,7 +2,9 @@
 // Com ?equipe=1 a equipe usa a mesma tela para lançar um pedido em nome de um técnico.
 const MODO_EQUIPE = new URLSearchParams(location.search).has('equipe');
 const CH_TOKEN = MODO_EQUIPE ? 'tok_painel' : 'tok_tec';
-const CH_RASCUNHO = MODO_EQUIPE ? 'rascunho_equipe' : 'rascunho_tec';
+// rascunho guardado por técnico: quem entra no mesmo aparelho não vê o rascunho de outra pessoa
+const chRasc = () => (MODO_EQUIPE ? 'rascunho_equipe' : 'rascunho_tec_' + ((eu && eu.id) || 0));
+try { localStorage.removeItem('rascunho_tec'); } catch {} // rascunho antigo, que era compartilhado
 let token = ler(CH_TOKEN);
 let eu = ler(CH_TOKEN + '_user');
 let PRODUTOS = [], LINHAS = [], PECAS = [], FORNECEDORES = [];
@@ -53,7 +55,7 @@ const ITENS = () => MODO_EQUIPE
   : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, { id: 'pin', rot: 'Trocar senha', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
 function ir(id) {
   if (id === '__inicio' || id === 'inicio') return MODO_EQUIPE ? novaSolicitacao(false) : telaInicio();
-  if (id === 'nova') return novaSolicitacao(!!ler(CH_RASCUNHO));
+  if (id === 'nova') return novaSolicitacao(!!ler(chRasc()));
   if (id === 'lista') { if ($('#minhas')) return rolarPara($('#minhas')); telaInicio().then(() => rolarPara($('#minhas'))); return; }
   if (id === 'pin') return trocarPin();
   if (id === 'painel') return (location.href = '/painel.html');
@@ -163,7 +165,7 @@ const DICAS = [
   { cap: 'Acompanhe', tt: 'Cada etapa aparece aqui.' },
 ];
 async function telaInicio() {
-  const rasc = ler(CH_RASCUNHO);
+  const rasc = ler(chRasc());
   const primeiro = eu && eu.nome ? eu.nome.split(' ')[0] : '';
   const nomeBonito = primeiro.charAt(0) + primeiro.slice(1).toLowerCase();
   app.innerHTML = `
@@ -307,7 +309,7 @@ const clienteVazio = () => ({ cod_cliente: '', nome_cliente: '', cidade: '', sem
 const formVazio = (tipo, tecnico_id = '') => ({ tipo, tecnico_id, data_necessaria: '', observacao: '', clientes: [clienteVazio()] });
 async function novaSolicitacao(continuar, base, tipo) {
   await Promise.all([carregarProdutos(), carregarCarteiras()]);
-  const rasc = continuar && ler(CH_RASCUNHO);
+  const rasc = continuar && ler(chRasc());
   form = base || (rasc && TIPOS[rasc.tipo] ? rasc : null) || (tipo ? formVazio(tipo) : null);
   if (MODO_EQUIPE && !tecnicos.length) { try { tecnicos = await api('tecnicos', { token }); } catch (e) { return tratarErro(e); } }
   if (!MODO_EQUIPE) api('clientes-recentes', { token }).then((r) => { clientesRecentes = r; atualizarListasClientes(); }).catch(() => {});
@@ -342,7 +344,7 @@ function telaTipo(tid = '') {
   const v = $('#voltar'); if (v) v.onclick = telaInicio;
   $$('[data-tipo]').forEach((b) => (b.onclick = () => { form = formVazio(b.dataset.tipo, tid); salvarRascunho(); desenharForm(); }));
 }
-const salvarRascunho = () => guardar(CH_RASCUNHO, form);
+const salvarRascunho = () => guardar(chRasc(), form);
 const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peças para', 'o seu cliente'], divulgacao: ['Banners e adesivos', 'para o cliente'], material: ["EPI's e camisetas", 'para você'] };
 const TEXTO_TIPO = {
   amostra: 'Preencha um bloco para cada cliente: código, data do teste, o motivo e os produtos.',
@@ -383,7 +385,7 @@ function desenharForm() {
   $('#trocar-tipo').onclick = () => {
     const tem = form.clientes.some((c) => c.itens.length || c.nome_cliente);
     if (tem && !confirm('Trocar o tipo apaga o que você preencheu neste pedido. Continuar?')) return;
-    const tid = form.tecnico_id; guardar(CH_RASCUNHO, null); telaTipo(tid);
+    const tid = form.tecnico_id; guardar(chRasc(), null); telaTipo(tid);
   };
   if ($('#add-cli')) $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
   $('#data-nec').onchange = (e) => { form.data_necessaria = e.target.value; salvarRascunho(); };
@@ -690,7 +692,7 @@ function revisar() {
     const b = e.currentTarget; b.disabled = true; $('span', b).textContent = 'Enviando…';
     try {
       const r = await api('solicitacoes', { metodo: 'POST', token, corpo: form });
-      guardar(CH_RASCUNHO, null); fecharModal(); telaOk(r.id);
+      guardar(chRasc(), null); fecharModal(); telaOk(r.id);
     } catch (er) { tratarErro(er); b.disabled = false; $('span', b).textContent = 'Enviar solicitação'; }
   };
 }
@@ -718,5 +720,5 @@ iniciarAbertura(async () => {
   catch (e) { if (e.status === 401) return sair(); }
   if (MODO_EQUIPE && eu.papel !== 'equipe' && eu.papel !== 'admin') { toast('Só a equipe pode lançar em nome do técnico.', 'erro'); location.href = '/painel.html'; return; }
   carregarProdutos();
-  if (MODO_EQUIPE) novaSolicitacao(!!ler(CH_RASCUNHO)); else telaInicio();
+  if (MODO_EQUIPE) novaSolicitacao(!!ler(chRasc())); else telaInicio();
 });
