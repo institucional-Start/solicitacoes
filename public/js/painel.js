@@ -350,6 +350,10 @@ async function acao(id, nome) {
   if (nome === 'comentar') { corpo.obs = await pedirTexto('Comentário', 'Escreva o comentário', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'cancelar') { corpo.obs = await pedirTexto('Cancelar solicitação #' + id, 'Motivo do cancelamento', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'aprovar' && !confirm(`Aprovar a solicitação #${id}?`)) return;
+  if (nome === 'assumir') {
+    const s = todas.find((x) => x.id === id);
+    if (s && s.responsavel_id && s.responsavel_id !== eu.id && !confirm(`O pedido #${id} está com ${s.responsavel_nome}. Assumir no lugar e continuar daqui?`)) return;
+  }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
     toast({ aprovar: 'Aprovada!', recusar: 'Recusada.', assumir: 'Agora é com você!', lancar: 'Marcada como lançada.', separar: 'Marcada como separada.', faturar: 'Faturada!', concluir: 'Concluída!', cancelar: 'Cancelada.', reabrir: 'Reaberta.', comentar: 'Comentário salvo.' }[nome], 'ok');
@@ -378,7 +382,8 @@ async function abrirDetalhe(id) {
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(s.observacao)}</p>` : ''}
       ${separacaoHTML(s)}
-      <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${BOTOES[a][0]}</button>`).join('')}</div>
+      ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && ['em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você na mesma etapa e fica registrado no histórico.</div>` : ''}
+      <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
       <div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}`, { sobr: ROT_TIPO(s.tipo) });

@@ -428,6 +428,7 @@ async function rota(req, env, partes) {
     if (acao === 'assumir' || ((acao === 'lancar' || acao === 'separar' || acao === 'faturar') && !s.responsavel_id)) {
       sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome);
       if (acao === 'assumir' && s.status === 'aprovado') { sets.push('status=?'); args.push('em_lancamento'); }
+      if (acao === 'assumir' && s.responsavel_id && s.responsavel_id !== user.id) detalhe = `No lugar de ${s.responsavel_nome} (etapa: ${STATUS[s.status]})` + (obs ? ` — ${obs}` : '');
     }
     if (acao === 'lancar') {
       const n = txt(corpo.num_orcamento, 20); if (!n) falha('Informe o nº do orçamento/pedido no Sankhya.');
