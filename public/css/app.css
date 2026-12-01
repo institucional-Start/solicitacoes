@@ -494,3 +494,10 @@ input.erro{border-color:#c0392b !important;background:#fff5f4 !important}
 .tag-tipo.t-peca{background:#fff4cc;color:#7a5a00}
 .tag-tipo.t-divulgacao{background:#f1e9fb;color:#5b2d91}
 .tag-tipo.t-material{background:#e5f6ec;color:#17693a}
+.cartao-login.equipe{margin-top:.75rem}
+.acesso-painel .bola{transition:transform .3s}
+.acesso-painel.aberto .bola{transform:rotate(180deg)}
+.acesso-equipe{width:100%}
+.acesso-painel{text-align:left;cursor:pointer}
+.hero .dir .acesso-equipe{max-width:27rem;margin-top:-1rem}
+.acesso-equipe .cartao-login.equipe{max-width:none}

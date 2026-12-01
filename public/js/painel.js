@@ -13,7 +13,7 @@ const ehDiretor = () => ['diretor', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
-function sair() { guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); telaLogin(); }
+function sair() { guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/#equipe'); }
 function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirada. Entre de novo.', 'erro'); sair(); } else toast(e.message, 'erro'); }
 
 function ITENS() {
@@ -101,6 +101,8 @@ function telaSetup() {
 }
 function telaLogin(login = '') {
   clearInterval(timerAtualiza);
+  // a tela de entrada é uma só: técnico em cima, equipe e diretoria embaixo (página inicial)
+  if (!login) { location.replace('/#equipe'); return; }
   telaAcesso('Bem-vindo!', 'Entre com seu login e sua senha para acessar o painel.',
     `<label>Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" value="${esc(login)}" placeholder="seu.login" required>
     <label>Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>

@@ -98,12 +98,35 @@ function telaLogin() {
           ${pilula('Entrar', { tipo: 'submit', cls: 'escura cheia btn' })}
           <div class="rodape-l"><span>Seu nome não aparece ou esqueceu a senha? Fale com a equipe Institucional.</span></div>
         </form>
-        <a class="acesso-painel" href="/painel.html" data-r style="--y:12px;--d:600ms"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></a>
+        <div class="acesso-equipe" id="acesso-equipe" data-r style="--y:12px;--d:600ms">
+          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.baixo}</span></button>
+          <form class="cartao-login equipe oculto" id="f-equipe">
+            <span class="sobr">Equipe e diretoria</span>
+            <label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required>
+            <label for="l-senha">Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
+            ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn' })}
+          </form>
+        </div>
       </div>
     </div>
     <div class="shell barra-status" data-r style="--y:0;--d:900ms"><span>Equipe Institucional</span><span class="selo-start">START</span><span>Start Química</span></div>
   </section>`;
   ligarMostrarSenha(app); atualizarRelogio(); revelar(app); iniciarBrilho($('#hero'));
+  const abrirEquipe = (focar) => {
+    const f = $('#f-equipe'), aberto = f.classList.toggle('oculto') === false;
+    $('#abrir-equipe').setAttribute('aria-expanded', aberto); $('#abrir-equipe').classList.toggle('aberto', aberto);
+    if (aberto && focar) { $('#acesso-equipe').classList.add('in'); rolarPara(f); setTimeout(() => $('#l-login').focus(), 300); }
+  };
+  $('#abrir-equipe').onclick = () => abrirEquipe(true);
+  if (location.hash === '#equipe') setTimeout(() => abrirEquipe(true), 400);
+  $('#f-equipe').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $('button[type=submit]', e.target); b.disabled = true;
+    try {
+      const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
+      guardar('tok_painel', r.token); guardar('tok_painel_user', r.usuario); location.href = '/painel.html';
+    } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
+  };
   api('tecnicos-login').then((lista) => {
     const sel = $('#tec-login');
     sel.innerHTML = lista.length
