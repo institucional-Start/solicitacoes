@@ -306,7 +306,8 @@ function linhaPainel(s, i) {
   const ativo = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado'].includes(s.status);
   const prazo = s.tipo === 'material' || !s.primeira_data_teste ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
   const podeAprovar = ehDiretor() && s.status === 'aguardando_aprovacao';
-  const etapas = EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '';
+  const contestado = s.contestacao ? '<span class="tag-etapa contestado">Espelho contestado</span>' : '';
+  const etapas = contestado + (EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '');
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
@@ -418,7 +419,7 @@ async function acao(id, nome, parte) {
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ aprovar: 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CIF marcado como lançado.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.' }[nome], 'ok');
+    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CIF marcado como lançado.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.' }[nome], 'ok');
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -441,6 +442,8 @@ async function abrirDetalhe(id) {
       </div>
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(s.observacao)}</p>` : ''}
+      ${s.contestacao ? `<div class="aviso contestado" style="margin-top:1.25rem"><b>O técnico contestou o espelho:</b> ${esc(s.contestacao.texto)}<br><span class="sub">${esc(s.contestacao.quem || '')} · ${fmtDataHora(s.contestacao.quando)}</span>
+        ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${espelhoHTML(s)}
       ${ehDiretor() && s.status === 'aguardando_aprovacao' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' : 'Pedido só de Folder (sem espelho).'}</span>
         <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar pedido</button><button class="pilula vermelha peq" data-a="recusar">Recusar</button></div></div>` : ''}

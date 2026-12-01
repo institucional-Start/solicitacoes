@@ -120,7 +120,7 @@ async function garantirEsquema(db) {
   const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
-  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
   for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
@@ -475,8 +475,8 @@ async function rota(req, env, partes) {
     ]).then((r) => r.length === 4 ? [...r, { results: [] }] : r).then((r) => { anx = r[4]; return r; });
     const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
     const parse = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
-    // o técnico não vê o espelho (tem preço); a equipe e a diretoria veem
-    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: papel === 'tecnico' ? [] : anx.results });
+    // o técnico vê o espelho do próprio pedido (pode contestar até a aprovação)
+    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
   }
 
   if (r0 === 'solicitacoes' && r1 && r2 === 'acao' && m === 'POST') {
@@ -539,11 +539,22 @@ async function rota(req, env, partes) {
       pode('admin'); if (!['recusado', 'cancelado', 'concluido'].includes(s.status)) falha('Só dá para reabrir pedido recusado, cancelado ou entregue.');
       for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
       nomeAcao = 'Reabriu';
+    } else if (acao === 'contestar') {
+      pode('tecnico', 'admin');
+      if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para contestar o espelho antes da aprovação. Depois, use "Teve problema" na entrega.');
+      const esp = await db.prepare("SELECT id FROM anexos WHERE solicitacao_id=? AND tipo='espelho' LIMIT 1").bind(id).first();
+      if (!esp) falha('Ainda não há espelho anexado.');
+      if (!obs) falha('Conte o que está errado no espelho.');
+      sets.push('contestacao=?'); args.push(JSON.stringify({ texto: obs, quem, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
+      nomeAcao = 'Contestou o espelho';
+    } else if (acao === 'resolver_contestacao') {
+      pode('equipe', 'admin'); if (!s.contestacao) falha('Não há contestação aberta.');
+      sets.push('contestacao=NULL'); nomeAcao = 'Resolveu a contestação do espelho';
     } else if (acao === 'comentar') {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
-    if (!['assumir', 'comentar', 'recusar', 'cancelar'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
-    const novo = statusFinal || (['assumir', 'comentar'].includes(acao) ? s.status : statusGeral(st.cif, st.folder));
+    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
+    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao'].includes(acao) ? s.status : statusGeral(st.cif, st.folder));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
     return json({ ok: true, status: novo });
@@ -562,14 +573,15 @@ async function rota(req, env, partes) {
     const nome = txt(decodeURIComponent(req.headers.get('x-nome') || 'espelho.pdf'), 120);
     await db.batch([
       db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'espelho', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
+      db.prepare('UPDATE solicitacoes SET contestacao=NULL WHERE id=?').bind(id), // espelho corrigido encerra a contestação
       historico(db, id, user.nome, 'Anexou o espelho do orçamento', nome),
     ]);
     return json({ ok: true });
   }
   if (r0 === 'anexos' && r1 && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'diretor');
-    const a = await db.prepare('SELECT nome, dados FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
-    if (!a) falha('Arquivo não encontrado.', 404);
+    const papelA = exigir(user);
+    const a = await db.prepare('SELECT a.nome, a.dados, s.tecnico_id FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10)).first();
+    if (!a || (papelA === 'tecnico' && a.tecnico_id !== user.id)) falha('Arquivo não encontrado.', 404);
     const bytes = a.dados instanceof ArrayBuffer ? new Uint8Array(a.dados) : new Uint8Array(a.dados);
     return new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${encodeURIComponent(a.nome || 'espelho.pdf')}"`, 'cache-control': 'no-store' } });
   }

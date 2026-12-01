@@ -265,6 +265,40 @@ function linhaSol(s, k) {
     <span class="bola-seta">${ICONES.diag}</span>
   </div></li>`;
 }
+// espelho do orçamento: o técnico confere o que a equipe lançou e pode contestar até a aprovação
+function espelhoTecHTML(s) {
+  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
+  if (!s.st_cif) return '';
+  const podeContestar = lista.length && ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status);
+  const ct = s.contestacao;
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CIF)</span>
+    <div class="espelho-box">
+      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${lista[0].id}">Ver</button></div>`
+        : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
+      ${ct ? `<div class="aviso" style="margin-top:.75rem"><b>Você contestou:</b> ${esc(ct.texto)}<br><span class="sub">${fmtDataHora(ct.quando)} · a equipe foi avisada</span></div>` : ''}
+      ${podeContestar ? `<div class="acoes" style="margin-top:.75rem"><button class="pilula contorno peq" id="contestar">${ct ? 'Contestar de novo' : 'Algo errado? Contestar o espelho'}</button></div>` : ''}
+      <div id="esp-visor"></div>
+    </div>`;
+}
+function ligarEspelhoTec(s, raiz) {
+  const v = $('[data-ver-esp]', raiz);
+  if (v) v.onclick = async () => {
+    const alvo = $('#esp-visor', raiz); alvo.innerHTML = '<p class="sub">Abrindo o PDF…</p>';
+    try {
+      const r = await fetch('/api/anexos/' + v.dataset.verEsp, { headers: { authorization: 'Bearer ' + token } });
+      if (!r.ok) throw Object.assign(new Error('Não consegui abrir o PDF.'), { status: r.status });
+      const url = URL.createObjectURL(await r.blob());
+      alvo.innerHTML = `<iframe class="visor-pdf" src="${url}" title="Espelho do orçamento"></iframe><a class="pilula clara peq" style="margin-top:.6rem" href="${url}" target="_blank" rel="noopener">Abrir o PDF em tela cheia</a>`;
+    } catch (e) { alvo.innerHTML = ''; tratarErro(e); }
+  };
+  const c = $('#contestar', raiz);
+  if (c) c.onclick = async () => {
+    const texto = await pedirNaTela({ titulo: 'Contestar o espelho', texto: 'Conte o que está diferente do que você pediu. A equipe e a diretoria veem o aviso no pedido.', rotulo: 'O que está errado?', longo: true, ok: 'Enviar' });
+    if (texto == null) return;
+    try { await api(`solicitacoes/${s.id}/acao`, { metodo: 'POST', token, corpo: { acao: 'contestar', obs: texto } }); toast('Contestação enviada para a equipe.', 'ok'); verSolicitacao(s.id); }
+    catch (e) { tratarErro(e); }
+  };
+}
 // o técnico confirma a entrega de cada parte (CIF / Folder) e conta se faltou algo ou veio errado
 function entregaHTML(s) {
   const ps = partesDe(s); if (!ps.length || ['recusado', 'cancelado'].includes(s.status)) return '';
@@ -313,6 +347,7 @@ async function verSolicitacao(id) {
       </div>` : '<div style="height:1rem"></div>'}
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação:</b> ${esc(s.observacao)}</p>` : ''}
+      ${espelhoTecHTML(s)}
       ${entregaHTML(s)}
       <span class="rot-campo" style="margin-top:1.5rem">Andamento</span>
       ${historicoHTML(s.historico)}
@@ -320,7 +355,7 @@ async function verSolicitacao(id) {
         ${pilula('Repetir este pedido', { id: 'repetir', cls: 'escura' })}
         ${['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status) ? '<button class="pilula vermelha peq" id="cancelar">Cancelar solicitação</button>' : ''}
       </div>`, { sobr: ROT_TIPO(s.tipo) });
-    ligarEntrega(s, corpo);
+    ligarEntrega(s, corpo); ligarEspelhoTec(s, corpo);
     const c = $('#cancelar', corpo);
     if (c) c.onclick = async () => {
       if (!(await confirmar('Cancelar esta solicitação? A equipe deixa de preparar o envio.', { titulo: 'Cancelar solicitação', ok: 'Cancelar solicitação', perigo: true }))) return;
