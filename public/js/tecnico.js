@@ -90,21 +90,24 @@ function telaLogin() {
         <form class="cartao-login" id="f-login" data-r style="--y:16px;--s:.96;--d:400ms">
           <span class="sobr">Acesso do técnico</span>
           <h2>Bem-vindo!</h2>
-          <p class="intro">Escolha o seu nome na lista e digite a senha de 4 números que a equipe Institucional te passou.</p>
+          <p class="intro">Escolha o seu nome na lista e digite a mesma senha que você já usa no painel de monitorados.</p>
           <label for="tec-login">Seu nome</label>
           <select id="tec-login" required><option value="">Carregando a lista…</option></select>
-          <label for="pin">Senha (4 números)</label>
-          <div class="campo-senha"><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••" required><button type="button" class="mostrar">Mostrar</button></div>
+          <label for="pin">Senha</label>
+          <div class="campo-senha"><input id="pin" type="password" autocomplete="current-password" placeholder="Digite sua senha" autocapitalize="none" autocorrect="off" spellcheck="false" required><button type="button" class="mostrar">Mostrar</button></div>
           ${pilula('Entrar', { tipo: 'submit', cls: 'escura cheia btn' })}
           <div class="rodape-l"><span>Seu nome não aparece ou esqueceu a senha? Fale com a equipe Institucional.</span></div>
         </form>
         <div class="acesso-equipe" id="acesso-equipe" data-r style="--y:12px;--d:600ms">
-          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.baixo}</span></button>
+          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
-            <span class="sobr">Equipe e diretoria</span>
+            <span class="sobr">Equipe Institucional e diretoria</span>
+            <h2>Bem-vindo!</h2>
+            <p class="intro">Entre com seu login e sua senha para acessar o painel.</p>
             <label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required>
             <label for="l-senha">Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
             ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn' })}
+            <div class="rodape-l"><button type="button" class="link-sub" id="voltar-tec" style="padding:0">Sou técnico: voltar para o acesso do técnico</button></div>
           </form>
         </div>
       </div>
@@ -112,13 +115,18 @@ function telaLogin() {
     <div class="shell barra-status" data-r style="--y:0;--d:900ms"><span>Equipe Institucional</span><span class="selo-start">START</span><span>Start Química</span></div>
   </section>`;
   ligarMostrarSenha(app); atualizarRelogio(); revelar(app); iniciarBrilho($('#hero'));
-  const abrirEquipe = (focar) => {
-    const f = $('#f-equipe'), aberto = f.classList.toggle('oculto') === false;
-    $('#abrir-equipe').setAttribute('aria-expanded', aberto); $('#abrir-equipe').classList.toggle('aberto', aberto);
-    if (aberto && focar) { $('#acesso-equipe').classList.add('in'); rolarPara(f); setTimeout(() => $('#l-login').focus(), 300); }
+  // troca de bloco: ou aparece o acesso do técnico, ou o da equipe — nunca os dois
+  const mostrarEquipe = (sim) => {
+    $('#f-login').classList.toggle('oculto', sim); $('#abrir-equipe').classList.toggle('oculto', sim);
+    $('#f-equipe').classList.toggle('oculto', !sim);
+    const box = $('#acesso-equipe'); box.classList.add('in'); box.classList.toggle('so-equipe', sim);
+    const sub = $('.cab .marca small'); if (sub) sub.textContent = sim ? 'Equipe e diretoria' : 'Área do técnico';
+    if (sim) setTimeout(() => $('#l-login').focus(), 100); else $('#tec-login').focus();
+    if (innerWidth < 1024) rolarPara(sim ? $('#f-equipe') : $('#f-login'));
   };
-  $('#abrir-equipe').onclick = () => abrirEquipe(true);
-  if (location.hash === '#equipe') setTimeout(() => abrirEquipe(true), 400);
+  $('#abrir-equipe').onclick = () => mostrarEquipe(true);
+  $('#voltar-tec').onclick = () => mostrarEquipe(false);
+  if (location.hash) history.replaceState(null, '', '/');
   $('#f-equipe').onsubmit = async (e) => {
     e.preventDefault();
     const b = $('button[type=submit]', e.target); b.disabled = true;
@@ -140,7 +148,7 @@ function telaLogin() {
     if (!id) { toast('Selecione o seu nome na lista.', 'erro'); return; }
     const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
-      const r = await api('login/tecnico', { metodo: 'POST', corpo: { id, pin: $('#pin').value.trim() } });
+      const r = await api('login/tecnico', { metodo: 'POST', corpo: { id, senha: $('#pin').value } });
       token = r.token; eu = r.usuario;
       guardar(CH_TOKEN, token); guardar(CH_TOKEN + '_user', eu); guardar('ultimo_tec', id);
       telaInicio();
@@ -284,8 +292,8 @@ async function verSolicitacao(id) {
 }
 function trocarPin() {
   const corpo = abrirModal('Trocar senha', `
-    <form id="f-pin"><label>Senha atual</label><input class="pin" type="password" inputmode="numeric" maxlength="4" id="pa" required>
-    <label>Nova senha (4 números)</label><input class="pin" type="password" inputmode="numeric" maxlength="4" id="pn" required>
+    <form id="f-pin"><label>Senha atual</label><input type="password" id="pa" autocomplete="current-password" required>
+    <label>Nova senha (mínimo 4 caracteres)</label><input type="password" id="pn" autocomplete="new-password" minlength="4" required>
     <div class="acoes">${pilula('Salvar nova senha', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Segurança' });
   $('#f-pin', corpo).onsubmit = async (e) => {
     e.preventDefault();

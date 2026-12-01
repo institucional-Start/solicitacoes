@@ -162,7 +162,8 @@ function camposTec(l) { // normaliza os campos de cadastro vindos do painel/plan
   };
 }
 const nomeNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-const pinValido = (p) => /^\d{4}$/.test(String(p || ''));
+// senha do técnico: a mesma que ele já usa no painel de monitorados (texto livre, 4 a 60 caracteres)
+const pinValido = (p) => { const v = String(p == null ? '' : p); return v.length >= 4 && v.length <= 60 && v.trim() === v; };
 
 // ---------- rotas ----------
 async function rota(req, env, partes) {
@@ -195,9 +196,9 @@ async function rota(req, env, partes) {
     return json(r.results);
   }
   if (r0 === 'login' && r1 === 'tecnico' && m === 'POST') {
-    const id = parseInt(corpo.id, 10), pin = String(corpo.pin || '');
+    const id = parseInt(corpo.id, 10), pin = String(corpo.senha ?? corpo.pin ?? '');
     const chave = 'tec:' + id;
-    if (!id || !pinValido(pin)) falha('Escolha seu nome e digite a senha de 4 números.');
+    if (!id || !pin) falha('Escolha seu nome e digite a sua senha.');
     if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos ou peça uma nova senha à equipe.', 429);
     const t = await db.prepare('SELECT * FROM tecnicos WHERE id=? AND ativo=1').bind(id).first();
     if (!t || !t.pin_hash || !igual((await hashSenha(pin, t.pin_salt)).hash, t.pin_hash)) {
@@ -235,8 +236,8 @@ async function rota(req, env, partes) {
   if (r0 === 'tecnico' && r1 === 'pin' && m === 'POST') {
     exigir(user, 'tecnico');
     const t = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
-    if (!igual((await hashSenha(String(corpo.pinAtual || ''), t.pin_salt)).hash, t.pin_hash)) falha('PIN atual incorreto.');
-    if (!/^\d{4}$/.test(String(corpo.pinNovo || ''))) falha('O novo PIN precisa ter 4 números.');
+    if (!igual((await hashSenha(String(corpo.pinAtual || ''), t.pin_salt)).hash, t.pin_hash)) falha('Senha atual incorreta.');
+    if (!pinValido(corpo.pinNovo)) falha('A nova senha precisa ter pelo menos 4 caracteres (sem espaço no começo ou no fim).');
     const { hash, salt } = await hashSenha(String(corpo.pinNovo));
     await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(hash, salt, user.id).run();
     return json({ ok: true });
@@ -424,7 +425,7 @@ async function rota(req, env, partes) {
       const nome = txt(l.nome, 120).toUpperCase();
       const cod = parseInt(l.cod, 10) || null;
       if (!nome) continue;
-      if (l.pin && !pinValido(l.pin)) { erros.push(`${nome}: a senha precisa ter 4 números`); continue; }
+      if (l.pin && !pinValido(l.pin)) { erros.push(`${nome}: a senha precisa ter pelo menos 4 caracteres`); continue; }
       const diretor = /neid/i.test(l.diretor || '') ? 'Neidson' : /spin/i.test(l.diretor || '') ? 'Spini' : null;
       const existe = (cod && porCod.get(cod)) || porNome.get(nomeNorm(nome));
       if (l.ativo === false) { // ex.: saiu da empresa — desativa se existir, não cria
@@ -473,10 +474,40 @@ async function rota(req, env, partes) {
     }
     return json({ novos, atualizados, erros });
   }
+  // aplica a lista de senhas (mesmas do painel de monitorados): [{id, senha}] e [{nome, senha}] para cadastrar
+  if (r0 === 'tecnicos' && r1 === 'senhas' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const linhas = Array.isArray(corpo.linhas) ? corpo.linhas.slice(0, 300) : [];
+    const novos = Array.isArray(corpo.novos) ? corpo.novos.slice(0, 100) : [];
+    for (const l of [...linhas, ...novos]) if (!pinValido(l.senha)) falha(`Senha inválida para ${txt(l.nome || 'id ' + l.id, 60)}.`);
+    const ids = [];
+    for (const l of linhas) {
+      const id = parseInt(l.id, 10); if (!id) continue;
+      const h = await hashSenha(String(l.senha));
+      const r = await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=?, ativo=1 WHERE id=?').bind(h.hash, h.salt, id).run();
+      if (r.meta.changes) { ids.push(id); await limparFalhas(db, 'tec:' + id); }
+    }
+    let criados = 0;
+    for (const l of novos) {
+      const nome = txt(l.nome, 120).toUpperCase(); if (!nome) continue;
+      const h = await hashSenha(String(l.senha));
+      const ex = await db.prepare('SELECT id FROM tecnicos WHERE UPPER(nome)=?').bind(nome).first();
+      if (ex) { await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=?, ativo=1 WHERE id=?').bind(h.hash, h.salt, ex.id).run(); ids.push(ex.id); continue; }
+      const r = await db.prepare(`INSERT INTO tecnicos (nome, pin_hash, pin_salt, papel) VALUES (?,?,?,?)`).bind(nome, h.hash, h.salt, l.papel === 'GM' ? 'GM' : 'Técnico').run();
+      ids.push(r.meta.last_row_id); criados++;
+    }
+    let apagados = 0;
+    if (corpo.apagarOutros) {
+      const ph = ids.length ? ids.map(() => '?').join(',') : '0';
+      const r = await db.prepare(`UPDATE tecnicos SET pin_hash=NULL, pin_salt=NULL WHERE pin_hash IS NOT NULL AND id NOT IN (${ph})`).bind(...ids).run();
+      apagados = r.meta.changes || 0;
+    }
+    return json({ ok: true, definidas: ids.length, criados, apagados });
+  }
   // define a senha do técnico (a equipe digita) ou gera uma aleatória
   if (r0 === 'tecnicos' && r1 && r2 === 'pin' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
-    if (corpo.pin && !pinValido(corpo.pin)) falha('A senha precisa ter exatamente 4 números.');
+    if (corpo.pin && !pinValido(corpo.pin)) falha('A senha precisa ter pelo menos 4 caracteres (sem espaço no começo ou no fim).');
     const pin = corpo.pin ? String(corpo.pin) : gerarPin(); const { hash, salt } = await hashSenha(pin);
     const id = parseInt(r1, 10);
     const r = await db.prepare('UPDATE tecnicos SET pin_hash=?, pin_salt=? WHERE id=?').bind(hash, salt, id).run();

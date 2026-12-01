@@ -13,7 +13,7 @@ const ehDiretor = () => ['diretor', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
-function sair() { guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/#equipe'); }
+function sair() { guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
 function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirada. Entre de novo.', 'erro'); sair(); } else toast(e.message, 'erro'); }
 
 function ITENS() {
@@ -102,7 +102,7 @@ function telaSetup() {
 function telaLogin(login = '') {
   clearInterval(timerAtualiza);
   // a tela de entrada é uma só: técnico em cima, equipe e diretoria embaixo (página inicial)
-  if (!login) { location.replace('/#equipe'); return; }
+  if (!login) { location.replace('/'); return; }
   telaAcesso('Bem-vindo!', 'Entre com seu login e sua senha para acessar o painel.',
     `<label>Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" value="${esc(login)}" placeholder="seu.login" required>
     <label>Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
@@ -458,7 +458,7 @@ function paginaInterna(sobr, titulo, sub, extra, corpo) {
 let tecs = [], equipePlan = null, filtroRegTec = '';
 async function telaTecnicos() {
   paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CIF e folder) e na etiqueta da caixa.',
-    `${pilula('Importar lista', { id: 'importar', cls: 'escura' })}<button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
+    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
     `<div id="aviso-equipe"></div>
     <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem">
       <input type="search" id="bt" placeholder="Buscar por nome, código, cidade ou região…" style="border-radius:9999px;max-width:28rem">
@@ -467,6 +467,7 @@ async function telaTecnicos() {
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Cód.</th><th>Região · PLT</th><th>Cidade</th><th class="num">Pedidos</th><th></th></tr></thead><tbody id="tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>
     <div id="pendentes"></div>`);
   $('#importar').onclick = importarTecnicos;
+  $('#aplicar-senhas').onclick = aplicarListaSenhas;
   $('#add').onclick = () => editarTecnico(null);
   $('#bt').oninput = desenharTecnicos;
   $('#f-reg-tec').onchange = (e) => { filtroRegTec = e.target.value; desenharTecnicos(); };
@@ -518,18 +519,17 @@ function desenharTecnicos() {
   $('#pendentes').innerHTML = semSenha.length ? `<div class="pendentes">
     <span class="sobr">Acesso ao site</span>
     <h3 style="margin-top:.5rem">${semSenha.length} sem senha</h3>
-    <p class="sub" style="margin-top:.3rem">Digite a senha de 4 números de cada pessoa e clique na seta (ou aperte Enter): o nome passa a aparecer na lista da tela de login.</p>
-    <div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="todos-aleatorio">Gerar senhas aleatórias para todos</button></div>
-    <div class="pend-lista">${semSenha.map((t) => `<div class="pend"><span title="${esc(t.nome)}">${esc(t.nome)}${t.papel === 'GM' ? ' · GM' : ''}</span><input type="tel" inputmode="numeric" maxlength="4" placeholder="Senha" data-id="${t.id}"><button aria-label="Salvar senha de ${esc(t.nome)}" data-ativar>${ICONES.seta}</button></div>`).join('')}</div>
+    <p class="sub" style="margin-top:.3rem">Digite a senha de cada pessoa (a mesma do painel de monitorados) e clique na seta ou aperte Enter: o nome passa a aparecer na lista da tela de login.</p>
+    <div class="pend-lista">${semSenha.map((t) => `<div class="pend"><span title="${esc(t.nome)}">${esc(t.nome)}${t.papel === 'GM' ? ' · GM' : ''}</span><input type="text" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Senha" data-id="${t.id}"><button aria-label="Salvar senha de ${esc(t.nome)}" data-ativar>${ICONES.seta}</button></div>`).join('')}</div>
   </div>` : '';
   $$('.pend input').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.nextElementSibling.click(); }));
   $$('[data-ativar]').forEach((b) => (b.onclick = async () => {
     const inp = b.previousElementSibling, pin = inp.value.trim();
-    if (!/^\d{4}$/.test(pin)) { toast('A senha precisa ter exatamente 4 números.', 'erro'); inp.focus(); return; }
+    if (pin.length < 4) { toast('A senha precisa ter pelo menos 4 caracteres.', 'erro'); inp.focus(); return; }
     try {
       await chamar(`tecnicos/${inp.dataset.id}/pin`, { metodo: 'POST', corpo: { pin } });
       const t = tecs.find((x) => x.id == inp.dataset.id);
-      toast(`${t.nome.split(' ')[0]}: senha ${pin} salva.`, 'ok');
+      toast(`${t.nome.split(' ')[0]}: senha salva.`, 'ok');
       await recarregarTecnicos();
       const prox = $('.pend input'); if (prox) prox.focus();
     } catch (e) { tratarErro(e); }
@@ -547,7 +547,7 @@ function desenharTecnicos() {
 const msgAcesso = (t, pin) => `Olá, ${t.nome.split(' ')[0]}! Agora os pedidos de amostras são feitos pelo site:\n${location.origin}\n\nNa tela de entrada, escolha o seu nome na lista e digite a senha: ${pin}\n\nDá para trocar a senha depois de entrar.`;
 function definirSenha(t) {
   const c = abrirModal('Senha do técnico', `<p class="sub">${esc(t.nome)}</p>
-    <form id="f-sen"><label>Nova senha (4 números)</label><input type="tel" inputmode="numeric" maxlength="4" id="s-pin" class="pin" placeholder="••••">
+    <form id="f-sen"><label>Nova senha</label><input type="text" id="s-pin" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="A mesma do painel de monitorados">
     <div class="acoes" style="justify-content:space-between"><button type="button" class="link-sub" id="s-aleat">Gerar uma aleatória</button>${pilula('Salvar senha', { tipo: 'submit' })}</div></form>
     <div id="s-ok"></div>`, { peq: true, sobr: 'Acesso do técnico' });
   const salvar = async (pin) => {
@@ -560,7 +560,7 @@ function definirSenha(t) {
     } catch (e) { tratarErro(e); }
   };
   $('#s-pin', c).focus();
-  $('#f-sen', c).onsubmit = (e) => { e.preventDefault(); const p = $('#s-pin').value.trim(); if (!/^\d{4}$/.test(p)) return toast('A senha precisa ter exatamente 4 números.', 'erro'); salvar(p); };
+  $('#f-sen', c).onsubmit = (e) => { e.preventDefault(); const p = $('#s-pin').value.trim(); if (p.length < 4) return toast('A senha precisa ter pelo menos 4 caracteres.', 'erro'); salvar(p); };
   $('#s-aleat', c).onclick = () => salvar(null);
 }
 function editarTecnico(t) {
@@ -568,7 +568,7 @@ function editarTecnico(t) {
   const c = abrirModal(novo ? 'Adicionar pessoa' : 'Editar cadastro', `<form id="f-t">
     <label>Nome</label><input type="text" id="t-nome" value="${esc(t.nome)}" required>
     <div class="linha"><div style="flex:0 0 10rem"><label>Cód. Sankhya (opcional)</label><input type="tel" inputmode="numeric" id="t-cod" value="${t.cod || ''}" placeholder="Ex.: 19386"></div>
-      ${novo ? '<div style="flex:0 0 10rem"><label>Senha (4 números)</label><input type="tel" inputmode="numeric" maxlength="4" id="t-pin" placeholder="••••"></div>' : ''}</div>
+      ${novo ? '<div style="flex:0 0 12rem"><label>Senha</label><input type="text" id="t-pin" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Senha"></div>' : ''}</div>
     <div class="linha"><div><label>GM</label><input type="text" id="t-gm" value="${esc(t.gm || '')}"></div>
 </div>
     <div class="linha"><div><label>Papel</label><select id="t-papel"><option ${t.papel !== 'GM' ? 'selected' : ''}>Técnico</option><option ${t.papel === 'GM' ? 'selected' : ''}>GM</option></select></div>
@@ -590,7 +590,7 @@ function editarTecnico(t) {
     try {
       if (novo) {
         const pin = $('#t-pin').value.trim();
-        if (pin && !/^\d{4}$/.test(pin)) return toast('A senha precisa ter exatamente 4 números.', 'erro');
+        if (pin && pin.length < 4) return toast('A senha precisa ter pelo menos 4 caracteres.', 'erro');
         const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: [{ ...d, pin: pin || undefined }] } });
         if (r.erros && r.erros.length) return toast(r.erros[0], 'erro');
         if (r.novos.length) mostrarPins(r.novos); else { fecharModal(); toast('Técnico já existia — dados atualizados.', 'ok'); }
@@ -602,7 +602,7 @@ function editarTecnico(t) {
 function importarTecnicos() {
   const c = abrirModal('Importar lista de técnicos', `
     <p class="sub">Copie as colunas da planilha (Excel) e cole abaixo, nesta ordem:</p>
-    <div class="grade" style="font-size:.85rem"><b style="font-weight:500">Nome · Senha (4 números) · Cód. Sankhya · GM · Telefone</b></div>
+    <div class="grade" style="font-size:.85rem"><b style="font-weight:500">Nome · Senha · Cód. Sankhya · GM · Telefone</b></div>
     <p class="ajuda">Só o Nome é obrigatório. Sem senha, o sistema gera uma. Quem já existe (mesmo nome ou mesmo código) é atualizado. Use esta tela também para colar os códigos quando chegarem.</p>
     <textarea id="imp" style="min-height:12rem;margin-top:.75rem" placeholder="GABRIEL VINICIUS MIZAEL DE OLIVEIRA	1234	19386	SS-FERNANDO DF	(64) 99999-0000"></textarea>
     <div class="ajuda" id="prev"></div>
@@ -675,3 +675,72 @@ iniciarAbertura(async () => {
   catch { return sair(); }
   irPara('solicitacoes');
 });
+
+
+// ---------- aplicar a lista de senhas (as mesmas que eles já usam no painel de monitorados) ----------
+// aceita o texto do arquivo de credenciais: NOME  usuario  senha (colunas separadas por 2+ espaços ou TAB)
+function lerListaSenhas(texto) {
+  const out = [];
+  for (const linha of String(texto).split(/\r?\n/)) {
+    const p = linha.trim().split(/\t+|\s{2,}/).map((x) => x.trim()).filter(Boolean);
+    if (p.length < 3 || /^[-=]+$/.test(p[0]) || /^TECNICO$/i.test(p[0]) || p[1].startsWith('--')) continue;
+    const senha = p[p.length - 1].replace(/^\((.*)\)$/, '$1');
+    out.push({ nome: p[0].replace(/\s*\(.*\)\s*$/, ''), usuario: p[1], senha });
+  }
+  return out;
+}
+function casarNome(nome) {
+  const n = normN(nome), pal = n.split(' ');
+  const tecs = window.tecsAtivos || [];
+  const ex = tecs.find((t) => normN(t.nome) === n); if (ex) return { t: ex, certo: true };
+  // mesmo começo (ex.: "ESTEVAO VIANA" -> "ESTEVAO VIANA FARIA") ou primeiro + último nome iguais
+  const cands = tecs.filter((t) => { const m = normN(t.nome), mp = m.split(' ');
+    return m.startsWith(n + ' ') || n.startsWith(m + ' ') || (mp[0] === pal[0] && mp.includes(pal[pal.length - 1]) && pal.length > 1); });
+  if (cands.length === 1) return { t: cands[0], certo: false };
+  // grafia parecida (SOUSA x SOUZA)
+  const sem = (x) => normN(x).replace(/Z/g, 'S');
+  const c2 = tecs.filter((t) => sem(t.nome) === sem(nome));
+  return c2.length === 1 ? { t: c2[0], certo: false } : { t: null, certo: false };
+}
+function aplicarListaSenhas() {
+  const c = abrirModal('Aplicar lista de senhas', `
+    <p class="sub">Cole aqui o conteúdo do arquivo de credenciais (nome, usuário e senha em cada linha). Cada pessoa passa a entrar no site com a <b>mesma senha</b> que já usa no painel de monitorados. O site guarda só a senha protegida, nunca o texto.</p>
+    <textarea id="ls-txt" style="min-height:12rem;margin-top:.75rem;font-family:ui-monospace,monospace;font-size:.8rem" placeholder="CAUA HENRIQUE OLIVEIRA DE SOUSA     caua.sousa     ********"></textarea>
+    <div class="acoes">${pilula('Conferir nomes', { id: 'ls-conf', cls: 'escura' })}</div>
+    <div id="ls-prev"></div>`, { sobr: 'Técnicos e GMs' });
+  $('#ls-conf', c).onclick = () => {
+    const lista = lerListaSenhas($('#ls-txt', c).value);
+    if (!lista.length) return toast('Não encontrei nenhuma linha com nome, usuário e senha.', 'erro');
+    const opcoes = (sel) => `<option value="">Ignorar (não mexer)</option><option value="novo">+ Cadastrar como novo técnico</option>` +
+      tecs.filter((t) => t.ativo).map((t) => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.nome)}${t.papel === 'GM' ? ' (GM)' : ''}</option>`).join('');
+    window.tecsAtivos = tecs.filter((t) => t.ativo); // quem saiu da empresa (inativo) nunca recebe senha automaticamente
+    const linhas = lista.map((l) => ({ ...l, ...casarNome(l.nome) }));
+    const usados = new Set(linhas.filter((l) => l.t).map((l) => l.t.id));
+    const fora = tecs.filter((t) => t.ativo && t.tem_pin && !usados.has(t.id));
+    $('#ls-prev', c).innerHTML = `
+      <span class="rot-campo" style="margin-top:1.5rem">Confira quem recebe cada senha</span>
+      <p class="sub">Verde: nome igual ao cadastro. Amarelo: nome parecido, confira. Vermelho: não achei, escolha a pessoa, cadastre como novo ou deixe "Ignorar".</p>
+      <div class="cartao-tab tabela-wrap" style="margin-top:.6rem"><table><thead><tr><th>Na lista</th><th>Pessoa no cadastro</th></tr></thead><tbody>
+      ${linhas.map((l, i) => `<tr class="ls-${l.t ? (l.certo ? 'ok' : 'conf') : 'nao'}"><td><b>${esc(l.nome)}</b><div class="sub">${esc(l.usuario)}</div></td>
+        <td><select data-ls="${i}">${opcoes(l.t ? l.t.id : null)}</select></td></tr>`).join('')}
+      </tbody></table></div>
+      ${fora.length ? `<label class="check" style="margin-top:1rem"><input type="checkbox" id="ls-apagar" checked> Apagar a senha de quem não está na lista (${fora.length}: ${esc(fora.map((t) => t.nome.split(' ').slice(0, 2).join(' ')).join(', '))}). Essas pessoas somem da tela de login até receberem uma senha.</label>` : ''}
+      <div class="acoes">${pilula('Aplicar senhas', { id: 'ls-ok', cls: 'escura', seta: 'diag' })}</div>`;
+    $('#ls-ok', c).onclick = async (e) => {
+      const b = e.currentTarget; if (b.disabled) return;
+      const sel = $$('[data-ls]', c).map((s) => ({ l: linhas[+s.dataset.ls], v: s.value }));
+      const dup = sel.filter((x) => x.v && x.v !== 'novo').map((x) => x.v).filter((v, i, a) => a.indexOf(v) !== i);
+      if (dup.length) return toast('A mesma pessoa foi escolhida para duas linhas: ' + tecs.find((t) => t.id == dup[0]).nome, 'erro');
+      const corpo = { linhas: sel.filter((x) => x.v && x.v !== 'novo').map((x) => ({ id: +x.v, senha: x.l.senha })),
+        novos: sel.filter((x) => x.v === 'novo').map((x) => ({ nome: x.l.nome, senha: x.l.senha })), apagarOutros: !!($('#ls-apagar', c) || {}).checked };
+      if (!corpo.linhas.length && !corpo.novos.length) return toast('Nenhuma linha escolhida.', 'erro');
+      if (!confirm(`Definir ${corpo.linhas.length + corpo.novos.length} senhas${corpo.apagarOutros ? ' e apagar a senha de quem não está na lista' : ''}?`)) return;
+      b.disabled = true;
+      try {
+        const r = await chamar('tecnicos/senhas', { metodo: 'POST', corpo });
+        fecharModal(); toast(`${r.definidas} senhas definidas${r.criados ? `, ${r.criados} cadastrados` : ''}${r.apagados ? `, ${r.apagados} apagadas` : ''}.`, 'ok');
+        await recarregarTecnicos();
+      } catch (er) { tratarErro(er); b.disabled = false; }
+    };
+  };
+}
