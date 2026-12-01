@@ -3,7 +3,7 @@
 O sistema tem duas telas:
 
 - **`/`**: tela do técnico, para celular ou notebook. O técnico escolhe o nome dele numa lista e digita a senha de 4 números definida pela equipe, faz o pedido (clientes, itens e data do teste) e acompanha cada etapa.
-- **`/painel.html`**: painel da equipe e da diretoria. Spini e Neidson aprovam ou recusam. A equipe assume o envio, informa o nº do orçamento no Sankhya, marca como separado, informa a NF e conclui. Tudo fica registrado no histórico: quem fez e quando.
+- **`/painel.html`**: painel da equipe e da diretoria. A diretoria (Spini e Neidson, com o mesmo poder) aprova ou recusa. A equipe assume o envio, informa o nº do orçamento no Sankhya, marca como separado, informa a NF e conclui. Tudo fica registrado no histórico: quem fez e quando.
 
 Tudo roda no **Cloudflare Pages + D1** (plano gratuito). Não precisa instalar nada no computador: dá para fazer tudo pelo navegador (GitHub e painel da Cloudflare).
 
@@ -37,12 +37,12 @@ No projeto do Pages, vá em **Settings**:
 
 ### 5. Primeiro acesso
 1. Abra `https://SEU-SITE.pages.dev/painel.html`. Na primeira vez, aparece a tela **Configuração inicial**: crie o seu usuário administrador.
-2. Na aba **Usuários**, crie a equipe (José Nelson, Helena, Fabiana etc.) como **Equipe**, e o Spini e o Neidson como **Diretor**, escolhendo o nome de cada um.
+2. Na aba **Usuários**, crie a equipe (José Nelson, Helena, Fabiana etc.) como **Equipe**, e o Spini e o Neidson como **Diretor**.
 3. Na aba **Técnicos**, os 30 técnicos da planilha aparecem embaixo. Digite a senha de 4 números de cada um e clique na seta: o nome passa a aparecer na lista da tela de login. Também dá para colar uma planilha em **Importar lista**, nesta ordem:
-   `Nome · Senha · Cód. Sankhya · GM · Quem aprova (Spini/Neidson) · Telefone` (só o nome é obrigatório)
+   `Nome · Senha · Cód. Sankhya · GM · Telefone` (só o nome é obrigatório)
    O código Sankhya é opcional. Quando chegar, preencha em **Editar** ou cole a lista em **Importar lista**; os pedidos já feitos recebem o código automaticamente.
 
-> Se a coluna "Quem aprova" ficar vazia, o Spini e o Neidson podem aprovar. Se estiver preenchida, só aquele diretor aprova.
+> Qualquer diretor aprova ou recusa qualquer pedido.
 
 ---
 
@@ -87,3 +87,16 @@ public/            telas (HTML, CSS, JS) e lista de produtos
 functions/api/     API (Cloudflare Pages Functions)
 schema.sql         criação das tabelas do banco D1
 ```
+
+## Tipos de pedido
+
+Ao tocar em **Nova solicitação**, o técnico escolhe o tipo. Cada pedido é de um tipo só; ao enviar, o botão **Fazer outro pedido** começa o próximo.
+
+| Tipo | Cliente | Campos | Itens |
+|---|---|---|---|
+| **Amostras** | sim | finalidade, data do teste, motivo | catálogo de produtos (`public/data/produtos.json`); nome sem informação de caixa, Unidade/Caixa no botão; 10L ou mais só Unidade |
+| **Peças** | sim | data da instalação/troca, motivo | catálogo de peças por fornecedor: Dover, Lepono, EMEC, NTI, SEKO e TRON (`public/data/pecas.json`) |
+| **Banners e adesivos** | sim | para quando, motivo | banner (descrição livre) e adesivo (texto que vai escrito + onde colar) |
+| **EPI's e camisetas** | não (uso do técnico) | — | camiseta polo Start/Qualifood azul P 34359, M 24646, G 24647, XG 24648; EPI com descrição livre |
+
+O motivo é obrigatório nos pedidos com cliente. Todos passam pela aprovação da diretoria. Na separação, o bloco **CIF · Envio direto** mostra separado o que é **caixa fechada** e o que é **bombona de 10L ou mais**; peças, banners, adesivos, EPI's e camisetas vão no **folder**.

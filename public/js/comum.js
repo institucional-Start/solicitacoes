@@ -13,6 +13,17 @@ const STATUS = {
 const FLUXO = ['aguardando_aprovacao', 'aprovado', 'lancado', 'separado', 'faturado', 'concluido'];
 const FLUXO_ROT = ['Pedido', 'Aprovado', 'Lançado', 'Separado', 'Faturado', 'Enviado'];
 const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste' };
+// rótulos internos dos outros tipos de pedido (não aparecem como escolha para o técnico)
+const FINALIDADE_TIPO = { pecas: 'Instalação/troca', divulgacao: 'Divulgação', uso_proprio: 'Uso próprio' };
+const ROT_FIN = (f) => FINALIDADE[f] || FINALIDADE_TIPO[f] || f || '';
+// tipos de pedido: escolhidos no início da solicitação, um tipo por pedido
+const TIPOS = {
+  amostra: { rot: 'Amostras', sub: 'Produtos para teste no cliente', cats: ['amostra'], cliente: true },
+  peca: { rot: 'Peças', sub: 'Dosadores, bombas e kits de reparo para o cliente', cats: ['peca'], cliente: true },
+  divulgacao: { rot: 'Banners e adesivos', sub: 'Material de divulgação para o cliente', cats: ['banner', 'adesivo'], cliente: true },
+  material: { rot: "EPI's e camisetas", sub: 'Para você usar no dia a dia', cats: ['camiseta', 'epi'], cliente: false },
+};
+const ROT_TIPO = (t) => (TIPOS[t] ? TIPOS[t].rot : t === 'misto' ? 'Vários tipos' : 'Amostras');
 const LOGO = '/img/logo-start.png';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -234,32 +245,78 @@ function rodapeHTML({ titulo, botao, colunas }) {
     <div class="cta"><h2 class="rev">${titulo}</h2>${botao}</div>
     <div class="cols"><div><img src="${LOGO}" alt="Start"><p>Solicitação e acompanhamento de amostras e peças para técnicos, GMs e RCAs da Start Química.</p></div>
       ${colunas.map((c) => `<div><h4>${c.t}</h4><ul>${c.l.map((l) => `<li><button data-m="${l.id}">${esc(l.rot)}</button></li>`).join('')}</ul></div>`).join('')}</div>
-    <div class="legal"><span>© ${new Date().getFullYear()} Start Química — Comercial Institucional.</span><span>Uso interno</span></div>
-  </div><div class="marca-dagua">START</div></footer>`;
+    <div class="legal"><span>© ${new Date().getFullYear()} Start Química · Equipe Institucional</span><span class="selo-start">START</span><span>Uso interno</span></div>
+  </div></footer>`;
 }
+
+// ---------- categorias e nomes de itens ----------
+const CATEGORIAS = { amostra: 'Amostras', peca: 'Peças', epi: "EPI's", banner: 'Banners', adesivo: 'Adesivos', camiseta: 'Camisetas' };
+// camisetas do estoque (código por tamanho)
+const CAMISETAS = [{ t: 'P', c: 34359, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)' }, { t: 'M', c: 24646, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)' },
+  { t: 'G', c: 24647, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)' }, { t: 'XG', c: 24648, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)' }];
+const CAT_ITEM = { amostra: 'Amostra', peca: 'Peça', epi: 'EPI', banner: 'Banner', adesivo: 'Adesivo', camiseta: 'Camiseta' };
+const TAMANHOS = ['P', 'M', 'G', 'XG'];
+// embalagem a partir do nome: "SH 5000 4X5L" -> {n:4, vol:'5L'}; "ACIDO 20L" -> {vol:'20L'}
+function embDe(desc) {
+  const d = String(desc || '').toUpperCase();
+  const m = d.match(/\b(\d+)\s*X\s*(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G|M)\b/);
+  if (m) return { tipo: 'multi', n: +m[1], vol: m[2] + (m[3] === 'LT' ? 'L' : m[3]) };
+  const v = [...d.matchAll(/(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G)\b/g)].pop();
+  return { tipo: 'single', vol: v ? v[1] + (v[2] === 'LT' ? 'L' : v[2]) : '' };
+}
+const litrosDe = (vol) => { const m = String(vol || '').match(/^([\d.,]+)(ML|L)$/); return !m ? 0 : parseFloat(m[1].replace(',', '.')) / (m[2] === 'ML' ? 1000 : 1); };
+// a informação de caixa sai do título: ela é escolhida no botão Unidade / Caixa
+function nomeLimpo(desc, cat) {
+  if (cat && cat !== 'amostra') return String(desc || '');
+  return String(desc || '').toUpperCase()
+    .replace(/\b\d+\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/g, ' ')
+    .replace(/\b(CX|CAIXA)\b/g, ' ')
+    .replace(/\(\s*\)/g, ' ').replace(/\s+-\s*$/, '').replace(/^\s*-\s+/, '').replace(/\s{2,}/g, ' ').trim();
+}
+const soCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || '')); // produto vendido só em caixa
+// item de 10L ou mais não tem caixa (não existe 4x10L, 2x20L...)
+const semCaixa = (desc) => { const e = embDe(desc); return e.tipo === 'single' && litrosDe(e.vol) >= 10; };
+function rotUnidade(i, qtd) {
+  const cat = i.categoria || 'amostra';
+  if (cat === 'camiseta') return 'un. · Tam. ' + (i.tamanho || '?');
+  if (cat === 'peca' || cat === 'epi' || cat === 'banner' || cat === 'adesivo') return 'un.';
+  if (cat !== 'amostra') return 'un.';
+  const e = embDe(i.descricao);
+  if (i.unidade === 'CX') return e.tipo === 'multi' ? `cx ${e.n}x${e.vol}` : 'cx';
+  return e.vol ? 'un. ' + e.vol : 'un.';
+}
+const tagCat = (cat) => cat && cat !== 'amostra' ? `<span class="tag-cat c-${cat}">${CAT_ITEM[cat] || cat}</span>` : '';
 
 // Texto pronto para colar no WhatsApp
 function textoWhatsApp(s) {
   const l = [];
-  l.push(`*Solicitação de ${s.tipo === 'peca' ? 'peças' : 'amostras'} #${s.id}*`);
+  l.push(`*Solicitação de ${ROT_TIPO(s.tipo).toLowerCase()} #${s.id}*`);
   l.push(`Téc. ${s.tecnico_nome}${s.tecnico_cod ? ' - ' + s.tecnico_cod : ''}`);
   if (s.data_necessaria) l.push(`Precisa receber até: ${fmtData(s.data_necessaria)}`);
   for (const c of s.clientes) {
     l.push('');
-    l.push(`*${c.nome_cliente}*${c.cod_cliente ? ' - Cód. ' + c.cod_cliente : ' (sem cadastro' + (c.cidade ? ', ' + c.cidade : '') + ')'}`);
-    l.push(`${FINALIDADE[c.finalidade] || c.finalidade} em ${fmtData(c.data_teste)}${c.motivo ? ' — ' + c.motivo : ''}`);
-    for (const i of c.itens) l.push(`• ${fmtQtd(i.qtd)} ${i.unidade === 'CX' ? 'CX' : 'UN'} - ${i.cod_produto ? i.cod_produto + ' ' : ''}${i.descricao}`);
+    if (c.finalidade === 'uso_proprio') l.push('*Para uso do próprio técnico*');
+    else {
+      l.push(`*${c.nome_cliente}*${c.cod_cliente ? ' - Cód. ' + c.cod_cliente : ' (sem cadastro' + (c.cidade ? ', ' + c.cidade : '') + ')'}`);
+      l.push(`${ROT_FIN(c.finalidade)} em ${fmtData(c.data_teste)}${c.motivo ? ' — ' + c.motivo : ''}`);
+    }
+    for (const i of c.itens) l.push(`• ${fmtQtd(i.qtd)} ${rotUnidade(i)} - ${i.cod_produto ? i.cod_produto + ' ' : ''}${nomeLimpo(i.descricao, i.categoria)}${i.categoria && i.categoria !== 'amostra' ? ' (' + CAT_ITEM[i.categoria] + (i.fornecedor ? ' ' + i.fornecedor : '') + ')' : ''}`);
   }
   if (s.observacao) { l.push(''); l.push(`Obs.: ${s.observacao}`); }
   l.push(''); l.push(`Status: ${STATUS[s.status]}`);
   return l.join('\n');
 }
 function blocoCliente(c) {
+  if (c.finalidade === 'uso_proprio') return `<div class="bloco-cli"><div class="cab-cli"><b>Para uso do próprio técnico</b><span>EPI's e camisetas</span></div>
+    <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
   return `<div class="bloco-cli"><div class="cab-cli"><b>${esc(c.nome_cliente)}</b>
     <span>${c.cod_cliente ? 'Cód. ' + esc(c.cod_cliente) : 'Sem cadastro'}${c.cidade ? ' · ' + esc(c.cidade) : ''}</span>
-    <span>${FINALIDADE[c.finalidade] || ''} em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b></span></div>
+    <span>${ROT_FIN(c.finalidade)} em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b></span></div>
     ${c.motivo ? `<div style="padding:.6rem 1rem 0" class="sub">Motivo: ${esc(c.motivo)}</div>` : ''}
-    <table><tbody>${c.itens.map((i) => `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${esc(i.descricao)}${i.fora_catalogo ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${i.unidade}</b></td></tr>`).join('')}</tbody></table></div>`;
+    <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
+}
+function linhaItem(i, extra = '') {
+  return `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
 }
 function historicoHTML(h) {
   return `<ul class="hist">${h.map((x) => `<li><b style="font-weight:500">${esc(x.acao)}</b>${x.detalhe ? ' — ' + esc(x.detalhe) : ''}<br><span class="q">${esc(x.quem)} · ${fmtDataHora(x.quando)}</span></li>`).join('')}</ul>`;

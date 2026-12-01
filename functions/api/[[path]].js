@@ -29,6 +29,11 @@ const ACOES = {
   comentar: [Object.keys(STATUS), null, ['equipe', 'admin', 'diretor', 'tecnico']],
 };
 const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
+// tipos de pedido (um tipo por pedido) e as categorias de item que cada um aceita
+const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner', 'adesivo'], material: ['camiseta', 'epi'] };
+const FIN_TIPO = { peca: 'pecas', divulgacao: 'divulgacao', material: 'uso_proprio' };
+const CAMISETAS = { P: [34359, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)'], M: [24646, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)'],
+  G: [24647, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)'], XG: [24648, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)'] };
 
 // ---------- utilidades ----------
 const json = (data, status = 200) =>
@@ -119,6 +124,9 @@ async function garantirEsquema(db) {
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
+  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT' };
+  const altIt = Object.entries(novasIt).filter(([c]) => !ic.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE sol_itens ADD COLUMN ${c} ${t}`));
+  if (altIt.length) await db.batch(altIt);
   if (!ic.includes('envio')) {
     await db.prepare('ALTER TABLE sol_itens ADD COLUMN envio TEXT').run();
     const its = (await db.prepare('SELECT id, unidade, descricao FROM sol_itens').all()).results;
@@ -126,7 +134,9 @@ async function garantirEsquema(db) {
       await db.batch(its.slice(i, i + 50).map((x) => db.prepare('UPDATE sol_itens SET envio=? WHERE id=?').bind(envioDoItem(x.unidade, x.descricao), x.id)));
   }
   // produto com CX/CAIXA no nome é sempre caixa fechada (CIF)
-  await db.prepare(`UPDATE sol_itens SET envio='CIF' WHERE envio='FOLDER' AND ((' ' || UPPER(descricao) || ' ') LIKE '% CX %' OR UPPER(descricao) LIKE '%CAIXA%')`).run();
+  await db.prepare(`UPDATE sol_itens SET envio='CIF' WHERE envio='FOLDER' AND COALESCE(categoria,'amostra')='amostra' AND ((' ' || UPPER(descricao) || ' ') LIKE '% CX %' OR UPPER(descricao) LIKE '%CAIXA%')`).run();
+  // Spini e Neidson têm o mesmo poder: nenhum pedido fica preso a um diretor só
+  await db.prepare('UPDATE solicitacoes SET diretor=NULL WHERE diretor IS NOT NULL').run();
   esquemaOk = true;
 }
 // regra de envio: caixa fechada OU item de 10L ou mais => CIF; o resto (avulso) => FOLDER
@@ -137,7 +147,10 @@ function volumeLitros(desc) {
   return m[2] === 'ML' ? v / 1000 : m[2] === 'L' || m[2] === 'LT' ? v : 0;
 }
 const ehCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || ''));
-const envioDoItem = (unidade, desc) => (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10 ? 'CIF' : 'FOLDER');
+// a regra de caixa/10L vale só para amostras (produtos); peças, EPIs, banners etc. vão avulsos (folder)
+const envioDoItem = (unidade, desc, cat = 'amostra') => (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10) ? 'CIF' : 'FOLDER');
+const CATEGORIAS = ['amostra', 'peca', 'epi', 'banner', 'adesivo', 'camiseta'];
+const TAMANHOS = Object.keys(CAMISETAS);
 const CAMPOS_TEC = ['retira_local', 'papel', 'cidade', 'regiao', 'plt_cod', 'plt_nome', 'carga_dias', 'carga_horario'];
 function camposTec(l) { // normaliza os campos de cadastro vindos do painel/planilha
   return {
@@ -232,7 +245,7 @@ async function rota(req, env, partes) {
     const papel = exigir(user);
     const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10);
     const r = await db.prepare(`SELECT c.cod_cliente, c.nome_cliente, c.cidade, MAX(s.criado_em) ult FROM sol_clientes c
-      JOIN solicitacoes s ON s.id=c.solicitacao_id WHERE s.tecnico_id=? GROUP BY c.cod_cliente, c.nome_cliente ORDER BY ult DESC LIMIT 50`).bind(tid || 0).all();
+      JOIN solicitacoes s ON s.id=c.solicitacao_id WHERE s.tecnico_id=? AND c.finalidade<>'uso_proprio' GROUP BY c.cod_cliente, c.nome_cliente ORDER BY ult DESC LIMIT 50`).bind(tid || 0).all();
     return json(r.results);
   }
 
@@ -243,35 +256,52 @@ async function rota(req, env, partes) {
     if (papel === 'tecnico') tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
     else tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(parseInt(corpo.tecnico_id, 10) || 0).first();
     if (!tec) falha('Técnico não encontrado.');
-    const tipo = corpo.tipo === 'peca' ? 'peca' : 'amostra';
-    const clientes = Array.isArray(corpo.clientes) ? corpo.clientes.slice(0, 20) : [];
+    const tipo = TIPOS_PED[corpo.tipo] ? corpo.tipo : 'amostra';
+    let clientes = Array.isArray(corpo.clientes) ? corpo.clientes.slice(0, 20) : [];
+    if (tipo === 'material') { // EPI's e camisetas são do próprio técnico: sem cliente
+      const itens = clientes.flatMap((c) => (Array.isArray(c.itens) ? c.itens : []));
+      clientes = [{ cod_cliente: '', nome_cliente: 'USO PRÓPRIO DO TÉCNICO', cidade: '', finalidade: 'uso_proprio', data_teste: new Date().toISOString().slice(0, 10), motivo: txt(corpo.motivo, 500), itens, sem_cadastro: true, proprio: true }];
+    } else if (FIN_TIPO[tipo]) clientes.forEach((c) => (c.finalidade = FIN_TIPO[tipo]));
     if (!clientes.length) falha('Adicione pelo menos um cliente.');
     clientes.forEach((c, i) => {
-      const n = `Cliente ${i + 1}: `;
+      const n = c.proprio ? '' : `Cliente ${i + 1}: `;
+      const itens0 = Array.isArray(c.itens) ? c.itens : [];
+      if (c.proprio) { if (!itens0.length) falha('Adicione pelo menos um item.'); }
+      else {
       if (!txt(c.nome_cliente)) falha(n + 'informe o nome do cliente.');
       if (!c.sem_cadastro && !/^\d+$/.test(txt(c.cod_cliente))) falha(n + 'informe o código do cliente (ou marque "cliente sem cadastro").');
       if (c.sem_cadastro && !txt(c.cidade)) falha(n + 'para cliente sem cadastro, informe a cidade.');
-      if (!FINALIDADES.includes(c.finalidade)) falha(n + 'escolha a finalidade.');
-      if (!dataValida(c.data_teste)) falha(n + 'informe a data do teste.');
+      if (![...FINALIDADES, 'pecas', 'divulgacao'].includes(c.finalidade)) falha(n + 'escolha a finalidade.');
+      if (!dataValida(c.data_teste)) falha(n + 'informe a data.');
+      if (!txt(c.motivo)) falha(n + (tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'));
+      }
       const itens = Array.isArray(c.itens) ? c.itens : [];
       if (!itens.length) falha(n + 'adicione pelo menos um item.');
       itens.forEach((it) => {
         if (!txt(it.descricao)) falha(n + 'item sem descrição.');
+        if (it.categoria === 'adesivo' && !txt(it.detalhe)) falha(n + 'informe o que precisa estar escrito no adesivo.');
         if (!(Number(it.qtd) > 0 && Number(it.qtd) <= 999)) falha(n + `quantidade inválida em "${txt(it.descricao, 40)}".`);
         if (!['UN', 'CX'].includes(it.unidade)) falha(n + 'unidade inválida.');
+        it.categoria = it.categoria || 'amostra';
+        if (!TIPOS_PED[tipo].includes(it.categoria)) falha(n + `"${txt(it.descricao, 40)}" não pode entrar num pedido de ${{ amostra: 'amostras', peca: 'peças', divulgacao: 'banners e adesivos', material: "EPI's e camisetas" }[tipo]}. Faça um pedido separado.`);
+        if (it.categoria === 'camiseta') { if (!TAMANHOS.includes(it.tamanho)) falha('Escolha o tamanho da camiseta.'); [it.cod_produto, it.descricao] = CAMISETAS[it.tamanho]; }
+        if ((it.categoria || 'amostra') !== 'amostra') it.unidade = 'UN';
+        else if (ehCaixa(it.descricao)) it.unidade = 'CX';
+        else if (volumeLitros(it.descricao) >= 10 && !/\d\s*X\s*\d/i.test(it.descricao)) it.unidade = 'UN'; // não existe caixa de 10L ou mais
       });
     });
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
     const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
-      .bind(tec.id, tec.cod || 0, tec.nome, tec.diretor || null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
+      .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
     const id = ins.meta.last_row_id;
     try {
       for (const c of clientes) {
         const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo) VALUES (?,?,?,?,?,?,?)`)
           .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500)).run();
         const cid = rc.meta.last_row_id;
-        await db.batch(c.itens.slice(0, 40).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio) VALUES (?,?,?,?,?,?,?,?)`)
-          .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150), Number(it.qtd), ehCaixa(it.descricao) ? 'CX' : it.unidade, it.fora_catalogo ? 1 : 0, envioDoItem(it.unidade, it.descricao))));
+        await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
+            envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra'), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));
       }
       await historico(db, id, quem, 'Solicitação criada').run();
     } catch (e) {
@@ -300,6 +330,7 @@ async function rota(req, env, partes) {
         (SELECT GROUP_CONCAT(c.nome_cliente, ' • ') FROM sol_clientes c WHERE c.solicitacao_id=s.id) clientes,
         (SELECT MIN(c.data_teste) FROM sol_clientes c WHERE c.solicitacao_id=s.id) primeira_data_teste,
         (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id) n_itens,
+        (SELECT GROUP_CONCAT(DISTINCT COALESCE(i.categoria,'amostra')) FROM sol_itens i WHERE i.solicitacao_id=s.id) categorias,
         (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio, CASE i.unidade WHEN 'CX' THEN 'CIF' ELSE 'FOLDER' END)='CIF') n_cx,
         (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio, CASE i.unidade WHEN 'CX' THEN 'CIF' ELSE 'FOLDER' END)='FOLDER') n_un,
         t.regiao, t.plt_cod, t.papel, t.retira_local
@@ -334,7 +365,6 @@ async function rota(req, env, partes) {
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
     if (papel === 'tecnico' && acao === 'cancelar' && s.status !== 'aguardando_aprovacao') falha('Só é possível cancelar antes da aprovação. Fale com a equipe.');
-    if (papel === 'diretor' && s.diretor && user.diretor_de && s.diretor !== user.diretor_de) falha(`Esta solicitação é aprovada por ${s.diretor}.`, 403);
     if (!origens.includes(s.status)) falha(`Não é possível "${acao}" com a solicitação em "${STATUS[s.status]}".`);
     const quem = papel === 'tecnico' ? `Téc. ${user.nome}` : user.nome;
     const obs = txt(corpo.obs, 500);
@@ -482,7 +512,7 @@ async function rota(req, env, partes) {
     const login = txt(corpo.login, 40).toLowerCase(), nome = txt(corpo.nome, 80), papel = corpo.papel, senha = String(corpo.senha || '');
     if (!/^[a-z0-9._-]{3,}$/.test(login)) falha('Login: use pelo menos 3 letras/números, sem espaço.');
     if (!nome || !['admin', 'equipe', 'diretor'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
-    const diretor_de = papel === 'diretor' && ['Spini', 'Neidson'].includes(corpo.diretor_de) ? corpo.diretor_de : null;
+    const diretor_de = null; // todos os diretores aprovam qualquer pedido
     const { hash, salt } = await hashSenha(senha);
     try {
       await db.prepare('INSERT INTO usuarios (login, nome, papel, diretor_de, senha_hash, senha_salt) VALUES (?,?,?,?,?,?)').bind(login, nome, papel, diretor_de, hash, salt).run();

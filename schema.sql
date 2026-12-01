@@ -6,7 +6,7 @@ CREATE INDEX IF NOT EXISTS idx_sol_status ON solicitacoes(status);
 CREATE INDEX IF NOT EXISTS idx_sol_tecnico ON solicitacoes(tecnico_cod);
 CREATE TABLE IF NOT EXISTS sol_clientes ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE, cod_cliente TEXT, nome_cliente TEXT NOT NULL, cidade TEXT, finalidade TEXT NOT NULL, data_teste TEXT NOT NULL, motivo TEXT );
 CREATE INDEX IF NOT EXISTS idx_cli_sol ON sol_clientes(solicitacao_id);
-CREATE TABLE IF NOT EXISTS sol_itens ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE, cliente_id INTEGER REFERENCES sol_clientes(id) ON DELETE CASCADE, cod_produto INTEGER, descricao TEXT NOT NULL, qtd REAL NOT NULL, unidade TEXT NOT NULL, fora_catalogo INTEGER NOT NULL DEFAULT 0, envio TEXT );
+CREATE TABLE IF NOT EXISTS sol_itens ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL REFERENCES solicitacoes(id) ON DELETE CASCADE, cliente_id INTEGER REFERENCES sol_clientes(id) ON DELETE CASCADE, cod_produto INTEGER, descricao TEXT NOT NULL, qtd REAL NOT NULL, unidade TEXT NOT NULL, fora_catalogo INTEGER NOT NULL DEFAULT 0, envio TEXT, categoria TEXT NOT NULL DEFAULT 'amostra', fornecedor TEXT, tamanho TEXT, detalhe TEXT );
 CREATE INDEX IF NOT EXISTS idx_item_sol ON sol_itens(solicitacao_id);
 CREATE TABLE IF NOT EXISTS historico ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, quando TEXT NOT NULL DEFAULT (datetime('now')), quem TEXT NOT NULL, acao TEXT NOT NULL, detalhe TEXT );
 CREATE INDEX IF NOT EXISTS idx_hist_sol ON historico(solicitacao_id);

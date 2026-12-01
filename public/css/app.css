@@ -425,3 +425,72 @@ td.num,th.num{text-align:right}
 .sep-cab b{font-weight:600}
 .sep-bloco .grade{grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr))}
 .tag-envio.retira{background:var(--ink);color:#fff}
+
+/* ---------- selo START (no meio da barra de baixo) ---------- */
+.selo-start{font-weight:600;font-size:1rem;letter-spacing:.5em;padding-left:.5em;color:var(--blue,#1d4fae);line-height:1}
+.barra-status .selo-start{display:block}
+.rodape .legal .selo-start{color:var(--yellow,#f5c518);font-size:.95rem}
+/* acesso ao painel embaixo do login do técnico */
+.acesso-painel{margin-top:1rem;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 1.25rem;border-radius:1.5rem;background:rgba(255,255,255,.55);box-shadow:0 0 0 1px rgba(11,22,51,.08);backdrop-filter:blur(10px);transition:background .25s}
+.acesso-painel:hover{background:rgba(255,255,255,.85)}
+.acesso-painel small{display:block;font-size:.72rem;color:rgba(17,17,17,.5)}
+.acesso-painel b{font-weight:500;font-size:.92rem}
+.acesso-painel .bola{width:2.1rem;height:2.1rem;border-radius:50%;display:grid;place-items:center;background:var(--ink,#0b1633);color:#fff;flex:none}
+.acesso-painel .bola svg{width:.9rem;height:.9rem}
+/* campo obrigatório */
+.obrig{color:#c0392b}
+input.erro{border-color:#c0392b !important;background:#fff5f4 !important}
+/* categorias */
+.tag-cat{display:inline-block;vertical-align:middle;margin-right:.45rem;padding:.15rem .55rem;border-radius:9999px;font-size:.66rem;font-weight:600;text-transform:uppercase;letter-spacing:.03em;background:#e8eefb;color:#1d4fae}
+.tag-cat.c-peca{background:#fff4cc;color:#7a5a00}
+.tag-cat.c-epi{background:#e5f6ec;color:#17693a}
+.tag-cat.c-banner,.tag-cat.c-adesivo{background:#f1e9fb;color:#5b2d91}
+.tag-cat.c-camiseta{background:#fde9ea;color:#a12a36}
+.tam-it{font-size:.85rem;color:rgba(17,17,17,.6)} .tam-it b{color:var(--ink,#0b1633);font-weight:600}
+/* botão de adicionar item */
+.btn-add-item{margin-top:.75rem;width:100%;display:flex;align-items:center;gap:.9rem;text-align:left;padding:1rem 1.1rem;border:1.5px dashed rgba(29,79,174,.35);border-radius:1.25rem;background:rgba(29,79,174,.03);transition:all .2s}
+.btn-add-item:hover{border-color:#1d4fae;background:rgba(29,79,174,.07)}
+.btn-add-item .mais{width:2.4rem;height:2.4rem;border-radius:50%;display:grid;place-items:center;background:#1d4fae;color:#fff;flex:none}
+.btn-add-item .mais svg{width:1rem;height:1rem}
+.btn-add-item b{display:block;font-weight:500;font-size:.95rem;color:var(--ink,#0b1633)}
+.btn-add-item small{display:block;font-size:.75rem;color:rgba(17,17,17,.5)}
+/* seletor de itens */
+.seletor{margin-top:.75rem;border:1px solid var(--line);border-radius:1.25rem;padding:1rem;background:#fff}
+.sel-topo{display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem}
+.sel-topo b{font-weight:500;font-size:.95rem}
+.abas-cat{display:flex;gap:.25rem;overflow-x:auto;background:var(--surface);border-radius:9999px;padding:.25rem;margin-bottom:1rem;scrollbar-width:none}
+.abas-cat::-webkit-scrollbar{display:none}
+.abas-cat button{flex:none;border-radius:9999px;padding:.55rem 1rem;font-size:.82rem;font-weight:500;color:rgba(17,17,17,.6);white-space:nowrap;transition:all .2s}
+.abas-cat button.ativo{background:var(--ink,#0b1633);color:#fff}
+.rot-mini{display:block;margin-top:.8rem;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:rgba(17,17,17,.45);font-weight:500}
+.chip .n{font-size:.68rem;opacity:.55;margin-left:.2rem}
+.chip.tam{min-width:3rem;justify-content:center}
+.seletor .resultados{box-shadow:none;max-height:22rem}
+.res .emb{display:inline-block;margin-left:.35rem;font-size:.7rem;padding:.1rem .45rem;border-radius:9999px;background:var(--surface);color:rgba(17,17,17,.6);font-weight:500}
+.grade-forn{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.5rem;padding:.6rem}
+.forn{border:1px solid var(--line);border-radius:1rem;padding:.9rem;text-align:left;background:#fff;transition:all .2s}
+.forn:hover{border-color:#1d4fae;background:rgba(29,79,174,.04)}
+.forn b{display:block;font-weight:600;font-size:1rem;color:var(--ink,#0b1633)}
+.forn span{font-size:.75rem;color:rgba(17,17,17,.5)}
+.acesso-painel{width:100%}
+@media (max-width:639px){.barra-status>span:last-child:not(.selo-start){display:none}}
+/* escolha do tipo de pedido */
+.grade-tipos{display:grid;grid-template-columns:1fr;gap:.75rem}
+@media (min-width:640px){.grade-tipos{grid-template-columns:1fr 1fr}}
+.cartao-tipo{position:relative;display:flex;align-items:flex-start;gap:1rem;text-align:left;padding:1.4rem 1.25rem;border-radius:1.5rem;background:#fff;box-shadow:0 0 0 1px var(--line);transition:box-shadow .25s,transform .25s}
+.cartao-tipo:hover{box-shadow:0 0 0 2px #1d4fae,0 14px 30px rgba(11,22,51,.08);transform:translateY(-2px)}
+.cartao-tipo .ic{width:3rem;height:3rem;border-radius:1rem;display:grid;place-items:center;background:rgba(29,79,174,.08);color:#1d4fae;flex:none}
+.cartao-tipo .ic svg{width:1.5rem;height:1.5rem}
+.cartao-tipo .tx b{display:block;font-weight:500;font-size:1.1rem;color:var(--ink,#0b1633)}
+.cartao-tipo .tx small{display:block;font-size:.82rem;color:rgba(17,17,17,.55);margin-top:.2rem;padding-right:2rem}
+.cartao-tipo .tag-q{position:absolute;left:5.25rem;bottom:.9rem;font-size:.66rem;text-transform:uppercase;letter-spacing:.05em;color:rgba(17,17,17,.4);font-weight:500}
+.cartao-tipo{padding-bottom:2.2rem}
+.cartao-tipo .bola-seta{position:absolute;right:1rem;top:1rem}
+.tipo-atual{display:inline-flex;align-items:center;gap:.5rem;margin-left:.6rem;font-size:.85rem;font-weight:500;color:#1d4fae}
+.tipo-atual svg{width:1.1rem;height:1.1rem}
+.tipo-atual .link-sub{font-size:.78rem;margin-left:.25rem}
+.sep-sub{display:block;margin:.6rem 0 .2rem;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:rgba(17,17,17,.5);font-weight:600}
+.tag-tipo{display:inline-block;padding:.15rem .6rem;border-radius:9999px;font-size:.68rem;font-weight:600;text-transform:uppercase;letter-spacing:.03em;background:#e8eefb;color:#1d4fae}
+.tag-tipo.t-peca{background:#fff4cc;color:#7a5a00}
+.tag-tipo.t-divulgacao{background:#f1e9fb;color:#5b2d91}
+.tag-tipo.t-material{background:#e5f6ec;color:#17693a}
