@@ -105,7 +105,7 @@ function rolarPara(el) { if (!el) return; const y = el.getBoundingClientRect().t
 function abrirModal(titulo, html, { peq = false, sobr = '' } = {}) {
   fecharModal(true);
   const f = document.createElement('div');
-  f.className = 'fundo-modal'; f.id = 'modal'; f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
+  f.className = 'fundo-modal'; f.id = 'modal'; f.setAttribute('data-lenis-prevent', ''); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
   f.innerHTML = `<div class="modal ${peq ? 'peq' : ''}"><button class="fechar" aria-label="Fechar">${ICONES.x}</button>
     <div class="modal-cab">${sobr ? `<span class="sobr">${sobr}</span>` : ''}<h2>${titulo}</h2></div><div class="modal-corpo">${html}</div></div>`;
   f.addEventListener('click', (e) => { if (e.target === f || e.target.closest('.fechar')) fecharModal(); });
@@ -160,7 +160,9 @@ gradeAdaptativa(); addEventListener('resize', gradeAdaptativa);
 
 // ---------- rolagem suave (Lenis), com fallback se a CDN não carregar ----------
 import('https://unpkg.com/lenis@1.3.23/dist/lenis.mjs').then((m) => {
-  lenis = new m.default({ smoothWheel: true });
+  // janelas (modal), menu e listas com rolagem própria rolam com a rodinha do mouse normalmente
+  const ROLAGEM_PROPRIA = '#modal, .fundo-modal, #menu-cheio, .resultados, .sug-cli, .tabela-wrap, .rh-lista, textarea, select, [data-lenis-prevent]';
+  lenis = new m.default({ smoothWheel: true, prevent: (no) => !!(no && no.closest && no.closest(ROLAGEM_PROPRIA)) });
   if (document.documentElement.style.overflow === 'hidden') lenis.stop();
   const raf = (t) => { lenis.raf(t); requestAnimationFrame(raf); };
   requestAnimationFrame(raf);
