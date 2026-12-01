@@ -724,7 +724,7 @@ function aplicarListaSenhas() {
       ${linhas.map((l, i) => `<tr class="ls-${l.t ? (l.certo ? 'ok' : 'conf') : 'nao'}"><td><b>${esc(l.nome)}</b><div class="sub">${esc(l.usuario)}</div></td>
         <td><select data-ls="${i}">${opcoes(l.t ? l.t.id : null)}</select></td></tr>`).join('')}
       </tbody></table></div>
-      ${fora.length ? `<label class="check" style="margin-top:1rem"><input type="checkbox" id="ls-apagar" checked> Apagar a senha de quem não está na lista (${fora.length}: ${esc(fora.map((t) => t.nome.split(' ').slice(0, 2).join(' ')).join(', '))}). Essas pessoas somem da tela de login até receberem uma senha.</label>` : ''}
+      ${fora.length ? `<label class="check" style="margin-top:1rem"><input type="checkbox" id="ls-apagar"> Apagar a senha de quem não está na lista (${fora.length}: ${esc(fora.map((t) => t.nome.split(' ').slice(0, 2).join(' ')).join(', '))}). Essas pessoas somem da tela de login até receberem uma senha.</label>` : ''}
       <div class="acoes">${pilula('Aplicar senhas', { id: 'ls-ok', cls: 'escura', seta: 'diag' })}</div>`;
     $('#ls-ok', c).onclick = async (e) => {
       const b = e.currentTarget; if (b.disabled) return;
