@@ -327,10 +327,16 @@ function ligarEntrega(s, raiz) {
     };
   });
 }
+// abre na hora (com esqueleto) e completa no lugar; vários toques seguidos não abrem várias janelas
+let verPedido = 0;
 async function verSolicitacao(id) {
+  id = +id; const meu = ++verPedido;
+  const m = $('#modal');
+  if (!m || +m.dataset.sol !== id) { abrirModal(`Solicitação #${id}`, ESQUELETO); $('#modal').dataset.sol = id; }
   try {
     const s = await api('solicitacoes/' + id, { token });
-    const corpo = abrirModal(`Solicitação #${s.id}`, `
+    const ag = $('#modal'); if (meu !== verPedido || !ag || +ag.dataset.sol !== id) return;
+    const corpo = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">${badge(s.status)}<span class="sub">Feita em ${fmtDataHora(s.criado_em)}</span></div>
       ${passosHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
@@ -348,7 +354,7 @@ async function verSolicitacao(id) {
       <div class="acoes">
         ${pilula('Repetir este pedido', { id: 'repetir', cls: 'escura' })}
         ${['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status) ? '<button class="pilula vermelha peq" id="cancelar">Cancelar solicitação</button>' : ''}
-      </div>`, { sobr: ROT_TIPO(s.tipo) });
+      </div>`, ROT_TIPO(s.tipo));
     ligarEntrega(s, corpo); ligarEspelhoTec(s, corpo);
     const c = $('#cancelar', corpo);
     if (c) c.onclick = async () => {
@@ -364,7 +370,7 @@ async function verSolicitacao(id) {
           itens: c.itens.filter((i) => (TIPOS[s.tipo] || TIPOS.amostra).cats.includes(i.categoria || 'amostra')).map((i) => ({ categoria: i.categoria || 'amostra', detalhe: i.detalhe || '', cod_produto: i.cod_produto, descricao: i.descricao, qtd: i.qtd, unidade: i.unidade, fora_catalogo: !!i.fora_catalogo, fornecedor: i.fornecedor || '', tamanho: i.tamanho || '', emb: (PRODUTOS.find((p) => p.c === i.cod_produto) || {}).e })) })),
       });
     };
-  } catch (e) { tratarErro(e); }
+  } catch (e) { if (meu === verPedido && $('#modal .esq')) fecharModal(); tratarErro(e); }
 }
 function trocarPin() {
   const corpo = abrirModal('Trocar senha', `

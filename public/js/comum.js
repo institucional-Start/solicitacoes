@@ -124,6 +124,21 @@ function abrirModal(titulo, html, { peq = false, sobr = '' } = {}) {
   travarRolagem();
   return $('.modal-corpo', f);
 }
+// se a janela desse pedido já está aberta, troca só o conteúdo (sem animar de novo e sem perder a rolagem)
+function colocarNoModal(id, titulo, html, sobr) {
+  const m = $('#modal');
+  if (m && +m.dataset.sol === +id) {
+    const caixa = $('.modal', m), rol = caixa.scrollTop, rolF = m.scrollTop;
+    $('.modal-cab', m).innerHTML = `${sobr ? `<span class="sobr">${sobr}</span>` : ''}<h2>${titulo}</h2>`;
+    const c = $('.modal-corpo', m); c.innerHTML = html;
+    caixa.scrollTop = rol; m.scrollTop = rolF;
+    return c;
+  }
+  const c = abrirModal(titulo, html, { sobr });
+  $('#modal').dataset.sol = id;
+  return c;
+}
+const ESQUELETO = '<div class="esq"><span></span><span></span><span class="curta"></span></div><div class="esq"><span></span><span class="curta"></span></div>';
 // confirmação dentro do site (no lugar dos avisos do navegador). Abre por cima de qualquer janela.
 // confirmar('texto') -> true/false;  pedirNaTela({ titulo, texto, rotulo, longo }) -> texto digitado ou null
 function pedirNaTela({ titulo = 'Confirmar', texto = '', rotulo = '', longo = false, obrigatorio = true, valor = '', ok = 'Confirmar', perigo = false } = {}) {

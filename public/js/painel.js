@@ -298,7 +298,11 @@ function desenharLista() {
   if (!GRUPOS.some((g) => g[0] === filtroSt)) filtroSt = 'ativos';
   const lista = base.filter(GRUPOS.find((g) => g[0] === filtroSt)[2]);
   $('#lista').innerHTML = lista.length ? lista.map(linhaPainel).join('') : '<li class="vazio">Nada por aqui neste filtro.</li>';
-  $$('#lista .item-sol').forEach((el) => (el.onclick = (e) => { if (!e.target.closest('button')) abrirDetalhe(el.dataset.id); }));
+  $$('#lista .item-sol').forEach((el) => {
+    el.onclick = (e) => { if (!e.target.closest('button')) abrirDetalhe(el.dataset.id); };
+    el.addEventListener('pointerenter', () => preCarregar(el.dataset.id), { once: true }); // passa o mouse: já vai buscando
+    el.addEventListener('pointerdown', () => preCarregar(el.dataset.id), { once: true });
+  });
   $$('#lista [data-rapido]').forEach((b) => (b.onclick = () => acao(+b.dataset.id, b.dataset.rapido)));
   $$('#lista [data-ver]').forEach((b) => (b.onclick = () => abrirDetalhe(+b.dataset.ver)));
   revelar($('#lista'));
@@ -445,11 +449,41 @@ async function acao(id, nome, parte) {
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
 }
+// ---------- detalhe do pedido: abre na hora e completa sem piscar ----------
+// cache dos detalhes já abertos; cliques repetidos não abrem várias janelas; atualização troca só o conteúdo
+const cacheDet = new Map();
+let detPedido = 0;
+async function buscarDetalhe(id) { const s = await chamar('solicitacoes/' + id); cacheDet.set(+id, s); return s; }
+function cacheValido(id) { // só usa o cache se o pedido não mudou desde então
+  const c = cacheDet.get(+id), l = todas.find((x) => x.id === +id);
+  return c && (!l || l.atualizado_em === c.atualizado_em) ? c : null;
+}
+function preCarregar(id) { if (!cacheValido(id)) buscarDetalhe(id).catch(() => {}); }
+function esqueletoDetalhe(id) {
+  const l = todas.find((x) => x.id === +id) || {};
+  return `<div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${l.status ? badge(l.status) : ''}<span class="sub">${l.tecnico_nome ? esc(l.tecnico_nome) : ''}</span></div>
+    <div class="esq"><span></span><span></span><span class="curta"></span></div><div class="esq"><span></span><span class="curta"></span></div>`;
+}
 async function abrirDetalhe(id) {
+  id = +id; const meu = ++detPedido;
+  const m = $('#modal'), jaAberto = m && +m.dataset.sol === id;
+  const c0 = cacheValido(id);
+  if (!jaAberto) {
+    if (c0) desenharDetalhe(c0);
+    else { const l = todas.find((x) => x.id === id); abrirModal(`Solicitação #${id}`, esqueletoDetalhe(id), { sobr: l ? ROT_TIPO(l.tipo) : '' }); $('#modal').dataset.sol = id; }
+  }
   try {
-    const s = await chamar('solicitacoes/' + id);
+    const s = await buscarDetalhe(id);
+    const agora = $('#modal');
+    if (meu !== detPedido || !agora || +agora.dataset.sol !== id) return; // outro pedido foi aberto ou a janela fechou
+    if (!jaAberto && c0 && JSON.stringify(c0) === JSON.stringify(s) && !agora.querySelector('.esq')) return; // nada mudou
+    desenharDetalhe(s);
+  } catch (e) { if (meu === detPedido && $('#modal .esq')) fecharModal(); tratarErro(e); }
+}
+function desenharDetalhe(s) {
+  {
     const t = s.tecnico || {};
-    const c = abrirModal(`Solicitação #${s.id}`, `
+    const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
       ${passosHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
@@ -474,13 +508,13 @@ async function abrirDetalhe(id) {
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
       ${veOperacional() ? '<div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>' : ''}
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
-      ${historicoHTML(s.historico)}`, { sobr: ROT_TIPO(s.tipo) });
+      ${historicoHTML(s.historico)}`, ROT_TIPO(s.tipo));
     $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
     ligarAndamento(s, c);
     if ($('#cp-zap', c)) $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
     ligarSeparacao(s, c);
     if ($('#cp-cod', c)) $('#cp-cod', c).onclick = () => copiar(s.clientes.map((cl) => `${cl.cod_cliente || 'SEM CAD.'} ${cl.nome_cliente}\n` + cl.itens.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n')).join('\n\n'));
-  } catch (e) { tratarErro(e); }
+  }
 }
 async function exportar() {
   try {
