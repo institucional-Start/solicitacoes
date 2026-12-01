@@ -627,3 +627,10 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .escolha-lista::-webkit-scrollbar{width:6px}.escolha-lista::-webkit-scrollbar-thumb{background:#d6d9e0;border-radius:9999px}
 .resultados:empty{display:none}
 .res-cab{padding:.55rem .9rem .3rem;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:rgba(17,17,17,.5);font-weight:600}
+/* chave liga/desliga */
+.cfg-linha{display:flex;align-items:center;gap:1rem;margin-top:1rem}
+.cfg-linha b{font-weight:500}
+.chave{position:relative;flex:none;width:3.2rem;height:1.85rem;border-radius:9999px;background:#d6d9e0;transition:background .25s}
+.chave span{position:absolute;top:.2rem;left:.2rem;width:1.45rem;height:1.45rem;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:transform .25s var(--mola)}
+.chave.ligada{background:#1f8a4c}
+.chave.ligada span{transform:translateX(1.35rem)}

@@ -749,7 +749,8 @@ function mostrarPins(novos, atualizados = 0) {
 
 async function telaUsuarios() {
   paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, diretoria e administradores do painel. Todos os diretores aprovam qualquer pedido.', '',
-    `<div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
+    `<div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
+    <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
     <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="diretor">Diretor (aprova)</option><option value="admin">Administrador</option></select></div>
@@ -757,6 +758,7 @@ async function telaUsuarios() {
       <div><label>Senha inicial (mín. 6)</label><input type="text" id="u-senha" required minlength="6"></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
+  desenharCfgEmail();
   $('#f-u').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -923,4 +925,32 @@ async function baseClientes() {
     } catch (er) { prog(''); toast(er.message, 'erro'); }
     b.disabled = false;
   };
+}
+
+
+// liga/desliga os avisos por e-mail (só administrador). Começa desligado, para os testes não irem para o e-mail.
+async function desenharCfgEmail() {
+  const box = $('#cfg-email'); if (!box) return;
+  try {
+    const c = await chamar('config/email');
+    box.innerHTML = `<div class="topo-b"><h3>Avisos por e-mail</h3></div>
+      <p class="sub">Solicitação nova, pedido aprovado ou recusado, espelho contestado e entrega com problema vão para <b>${esc(c.para)}</b>.</p>
+      ${c.chave ? '' : '<div class="aviso" style="margin:.75rem 0">A chave do Resend ainda não foi colocada no Cloudflare (RESEND_API_KEY). Sem ela, nenhum e-mail sai, mesmo ligado.</div>'}
+      <div class="cfg-linha">
+        <button type="button" class="chave ${c.ativo ? 'ligada' : ''}" id="cfg-chave" role="switch" aria-checked="${c.ativo}"><span></span></button>
+        <div><b>${c.ativo ? 'Avisos ligados' : 'Avisos desligados'}</b><div class="sub">${c.ativo ? 'Cada novidade manda um e-mail.' : 'Nenhum e-mail é enviado (bom para a fase de testes).'}</div></div>
+      </div>
+      <div class="acoes"><button class="pilula clara peq" id="cfg-teste" ${c.chave ? '' : 'disabled'}>Mandar um e-mail de teste</button></div>`;
+    $('#cfg-chave', box).onclick = async () => {
+      const novo = !c.ativo;
+      if (!(await confirmar(novo ? 'Ligar os avisos por e-mail? Cada solicitação nova e cada mudança importante vai mandar e-mail.' : 'Desligar os avisos por e-mail? Nenhum e-mail será enviado até ligar de novo.', { titulo: novo ? 'Ligar avisos' : 'Desligar avisos', ok: novo ? 'Ligar' : 'Desligar' }))) return;
+      try { await chamar('config/email', { metodo: 'POST', corpo: { ativo: novo } }); toast(novo ? 'Avisos por e-mail ligados.' : 'Avisos por e-mail desligados.', 'ok'); desenharCfgEmail(); } catch (e) { tratarErro(e); }
+    };
+    $('#cfg-teste', box).onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Enviando…';
+      try { await chamar('config/email/teste', { metodo: 'POST', corpo: {} }); toast('E-mail de teste enviado. Confira a caixa de entrada (e o spam).', 'ok'); }
+      catch (er) { tratarErro(er); }
+      b.disabled = false; b.textContent = 'Mandar um e-mail de teste';
+    };
+  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar a configuração de e-mail.</p>'; }
 }

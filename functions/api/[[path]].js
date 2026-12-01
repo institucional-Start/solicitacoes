@@ -221,8 +221,17 @@ const pinValido = (p) => { const v = String(p == null ? '' : p); return v.length
 // Precisa da variável secreta RESEND_API_KEY no Cloudflare. Sem ela, o site funciona normal e só não manda e-mail.
 const EMAIL_PARA = 'institucional@startquimica.com.br';
 const escH = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-function avisarEmail(env, assunto, linhas, link) {
-  if (!env.RESEND_API_KEY) return;
+// o administrador liga/desliga os avisos no painel (Usuários → Avisos por e-mail); começa desligado
+async function emailLigado(env) {
+  try { const r = await env.DB.prepare("SELECT valor FROM config WHERE chave='email_ativo'").first(); return !!r && r.valor === '1'; } catch { return false; }
+}
+function avisarEmail(env, assunto, linhas, link, forcar = false) {
+  if (!env.RESEND_API_KEY) return Promise.resolve({ ok: false, erro: 'sem chave' });
+  const p = (forcar ? Promise.resolve(true) : emailLigado(env)).then((ligado) => (ligado ? enviarEmail(env, assunto, linhas, link) : { ok: false, erro: 'desligado' }));
+  if (env.ctx && !forcar) env.ctx.esperar(p);
+  return p;
+}
+function enviarEmail(env, assunto, linhas, link) {
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0b1633;max-width:560px">
     <p style="font-size:16px;font-weight:bold;margin:0 0 12px">${escH(assunto)}</p>
     ${linhas.map((l) => `<p style="margin:4px 0">${l}</p>`).join('')}
@@ -231,8 +240,9 @@ function avisarEmail(env, assunto, linhas, link) {
   const envio = fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ from: env.EMAIL_DE || 'Amostras Start <onboarding@resend.dev>', to: [env.EMAIL_PARA || EMAIL_PARA], subject: assunto, html }),
-  }).then((r) => { if (!r.ok) return r.text().then((t) => console.error('e-mail não enviado:', t)); }).catch((e) => console.error('e-mail não enviado:', e.message));
-  if (env.ctx) env.ctx.esperar(envio);
+  }).then((r) => (r.ok ? { ok: true } : r.text().then((t) => { console.error('e-mail não enviado:', t); return { ok: false, erro: t }; })))
+    .catch((e) => { console.error('e-mail não enviado:', e.message); return { ok: false, erro: e.message }; });
+  return envio;
 }
 const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners e adesivos', material: "EPI's e camisetas" };
 
@@ -364,6 +374,24 @@ async function rota(req, env, partes) {
     const n = nomeNorm(user.nome);
     const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
     return json(k ? { [k]: CARTEIRAS[k] } : {});
+  }
+  // avisos por e-mail: só o administrador liga/desliga e testa
+  if (r0 === 'config' && r1 === 'email' && !r2 && m === 'GET') {
+    exigir(user, 'admin');
+    return json({ ativo: await emailLigado(env), chave: !!env.RESEND_API_KEY, para: env.EMAIL_PARA || EMAIL_PARA });
+  }
+  if (r0 === 'config' && r1 === 'email' && !r2 && m === 'POST') {
+    exigir(user, 'admin');
+    const ativo = corpo.ativo ? '1' : '0';
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('email_ativo', ?)").bind(ativo).run();
+    return json({ ok: true, ativo: ativo === '1' });
+  }
+  if (r0 === 'config' && r1 === 'email' && r2 === 'teste' && m === 'POST') {
+    exigir(user, 'admin');
+    if (!env.RESEND_API_KEY) falha('Falta a chave RESEND_API_KEY no Cloudflare (veja o passo a passo).');
+    const r = await avisarEmail(env, 'Teste de aviso · site de Amostras', [`E-mail de teste enviado por ${escH(user.nome)}.`, 'Se chegou, os avisos estão funcionando.'], new URL(req.url).origin + '/painel.html', true);
+    if (!r.ok) falha('O Resend não aceitou o envio: ' + String(r.erro || '').slice(0, 200));
+    return json({ ok: true });
   }
   // produtos/peças que o técnico mais pede (sugestões na busca)
   if (r0 === 'mais-pedidos' && m === 'GET') {
