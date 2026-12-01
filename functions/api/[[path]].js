@@ -217,6 +217,25 @@ const nomeNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f
 // senha do técnico: a mesma que ele já usa no painel de monitorados (texto livre, 4 a 60 caracteres)
 const pinValido = (p) => { const v = String(p == null ? '' : p); return v.length >= 4 && v.length <= 60 && v.trim() === v; };
 
+// ---------- aviso por e-mail (Resend) ----------
+// Precisa da variável secreta RESEND_API_KEY no Cloudflare. Sem ela, o site funciona normal e só não manda e-mail.
+const EMAIL_PARA = 'institucional@startquimica.com.br';
+const escH = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function avisarEmail(env, assunto, linhas, link) {
+  if (!env.RESEND_API_KEY) return;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0b1633;max-width:560px">
+    <p style="font-size:16px;font-weight:bold;margin:0 0 12px">${escH(assunto)}</p>
+    ${linhas.map((l) => `<p style="margin:4px 0">${l}</p>`).join('')}
+    ${link ? `<p style="margin:18px 0"><a href="${link}" style="background:#0b1633;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">Abrir no painel</a></p>` : ''}
+    <p style="color:#888;font-size:12px;margin-top:24px">Aviso automático do site de Amostras · Start Química · Equipe Institucional</p></div>`;
+  const envio = fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: env.EMAIL_DE || 'Amostras Start <onboarding@resend.dev>', to: [env.EMAIL_PARA || EMAIL_PARA], subject: assunto, html }),
+  }).then((r) => { if (!r.ok) return r.text().then((t) => console.error('e-mail não enviado:', t)); }).catch((e) => console.error('e-mail não enviado:', e.message));
+  if (env.ctx) env.ctx.esperar(envio);
+}
+const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners e adesivos', material: "EPI's e camisetas" };
+
 // ---------- rotas ----------
 async function rota(req, env, partes) {
   const db = env.DB;
@@ -346,6 +365,14 @@ async function rota(req, env, partes) {
     const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
     return json(k ? { [k]: CARTEIRAS[k] } : {});
   }
+  // produtos/peças que o técnico mais pede (sugestões na busca)
+  if (r0 === 'mais-pedidos' && m === 'GET') {
+    const papel = exigir(user);
+    const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10) || 0;
+    const r = await db.prepare(`SELECT i.cod_produto c, MAX(i.descricao) d, COALESCE(i.categoria,'amostra') cat, COUNT(*) n FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id
+      WHERE s.tecnico_id=? AND i.cod_produto IS NOT NULL AND COALESCE(i.categoria,'amostra') IN ('amostra','peca') GROUP BY i.cod_produto, cat ORDER BY n DESC, MAX(s.id) DESC LIMIT 16`).bind(tid).all();
+    return json(r.results);
+  }
   if (r0 === 'clientes-recentes' && m === 'GET') {
     const papel = exigir(user);
     const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10);
@@ -428,6 +455,16 @@ async function rota(req, env, partes) {
     } catch (e) {
       await db.batch([db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM solicitacoes WHERE id=?').bind(id)]);
       throw e;
+    }
+    {
+      const link = new URL(req.url).origin + '/painel.html';
+      const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
+      for (const c of clientes) {
+        linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
+        for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}`);
+      }
+      if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
+      avisarEmail(env, `Nova solicitação #${id} · ${ROT_TIPO_PED[tipo] || tipo} · ${tec.nome}`, linhas, link);
     }
     return json({ ok: true, id });
   }
@@ -557,6 +594,12 @@ async function rota(req, env, partes) {
     const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao'].includes(acao) ? s.status : statusGeral(st.cif, st.folder));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
+    // avisos por e-mail para a equipe Institucional
+    const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
+    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, 'As partes seguem para confirmar no sistema.'], link);
+    if (acao === 'recusar') avisarEmail(env, `Pedido #${id} recusado por ${user.nome}`, [...base, `<b>Motivo:</b> ${escH(obs)}`], link);
+    if (acao === 'contestar') avisarEmail(env, `Espelho contestado · pedido #${id}`, [...base, `<b>O técnico escreveu:</b> ${escH(obs)}`], link);
+    if (acao === 'entregar' && !corpo.completo) avisarEmail(env, `Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, [...base, corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : ''].filter(Boolean), link);
     return json({ ok: true, status: novo });
   }
 
@@ -802,7 +845,9 @@ export async function onRequest(context) {
   if (!env.AUTH_SECRET) return erro('Falta a variável AUTH_SECRET nas configurações do projeto.', 500);
   const partes = Array.isArray(params.path) ? params.path : params.path ? [params.path] : [];
   try {
-    return await rota(request, env, partes);
+    // e-mails saem em segundo plano (não atrasam a resposta do site)
+    const ctx = { esperar: (p) => (context.waitUntil ? context.waitUntil(p) : p) };
+    return await rota(request, { ...env, ctx }, partes);
   } catch (e) {
     if (e instanceof HttpErro) return erro(e.message, e.status);
     console.error(e);

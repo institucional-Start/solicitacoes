@@ -142,7 +142,9 @@ function telaLogin() {
     sel.innerHTML = lista.length
       ? '<option value="">Selecione o seu nome</option>' + lista.map((t) => `<option value="${t.id}">${esc(t.nome)}${t.papel === "GM" ? " (GM)" : ""}</option>`).join('')
       : '<option value="">Nenhum técnico liberado ainda</option>';
-    const ultimo = ler('ultimo_tec'); if (ultimo && lista.some((t) => t.id == ultimo)) { sel.value = ultimo; $('#pin').focus(); }
+    const ultimo = ler('ultimo_tec'); if (ultimo && lista.some((t) => t.id == ultimo)) sel.value = ultimo;
+    escolhaComBusca(sel, { busca: 'Digite seu nome…' });
+    sel.addEventListener('change', () => $('#pin').focus());
   }).catch(() => { $('#tec-login').innerHTML = '<option value="">Não consegui carregar a lista</option>'; });
   $('#f-login').onsubmit = async (e) => {
     e.preventDefault();
@@ -394,6 +396,7 @@ async function novaSolicitacao(continuar, base, tipo) {
   if (MODO_EQUIPE && !tecnicos.length) { try { tecnicos = await api('tecnicos', { token }); } catch (e) { return tratarErro(e); } }
   if (!MODO_EQUIPE) api('clientes-recentes', { token }).then((r) => { clientesRecentes = r; atualizarListasClientes(); }).catch(() => {});
   if (!form) return telaTipo();
+  await carregarMaisPedidos();
   desenharForm();
 }
 const ICONE_TIPO = {
@@ -422,7 +425,7 @@ function telaTipo(tid = '') {
   </div>`;
   finalizar('nova');
   const v = $('#voltar'); if (v) v.onclick = telaInicio;
-  $$('[data-tipo]').forEach((b) => (b.onclick = () => { form = formVazio(b.dataset.tipo, tid); salvarRascunho(); desenharForm(); }));
+  $$('[data-tipo]').forEach((b) => (b.onclick = async () => { form = formVazio(b.dataset.tipo, tid); salvarRascunho(); await carregarMaisPedidos(); desenharForm(); }));
 }
 const salvarRascunho = () => guardar(chRasc(), form);
 // apaga a solicitação que o técnico começou e não vai mais enviar
@@ -476,7 +479,10 @@ function desenharForm() {
   if ($('#add-cli')) $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
   $('#data-nec').onchange = (e) => { form.data_necessaria = e.target.value; salvarRascunho(); };
   $('#obs').oninput = (e) => { form.observacao = e.target.value; salvarRascunho(); };
-  if (MODO_EQUIPE) $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); desenharClientes(); };
+  if (MODO_EQUIPE) {
+    $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); carregarMaisPedidos(); desenharClientes(); };
+    escolhaComBusca($('#tec'), { busca: 'Digite o nome ou o código do técnico…' });
+  }
   $('#revisar').onclick = revisar;
   $('#descartar-form').onclick = descartarRascunho;
   desenharClientes();
@@ -492,7 +498,13 @@ function atualizarListasClientes() {} // as sugestões agora vêm da base de cli
 
 // ---------- base de clientes (compraram em 2026 + clientes novos digitados nos pedidos) ----------
 let CLIENTES = { lista: [], mapa: new Map() };
-let NOVOS = []; // clientes sem cadastro já digitados (nome, cnpj, cidade, contato, telefone)
+let NOVOS = [];
+let MAIS = []; // produtos e peças que o técnico mais pede
+function carregarMaisPedidos() {
+  const tid = MODO_EQUIPE ? form && form.tecnico_id : '';
+  if (MODO_EQUIPE && !tid) { MAIS = []; return Promise.resolve(); }
+  return api('mais-pedidos' + (tid ? '?tecnico=' + tid : ''), { token }).then((r) => (MAIS = r || [])).catch(() => (MAIS = []));
+} // clientes sem cadastro já digitados (nome, cnpj, cidade, contato, telefone)
 async function carregarClientes() {
   api('clientes-novos', { token }).then((r) => (NOVOS = r || [])).catch(() => {});
   let cache = null;
@@ -768,14 +780,19 @@ function ligarBusca(el, c, area) {
     const termos = norm(busca.value).split(/\s+/).filter(Boolean);
     let lista;
     if (ehPeca) {
-      if (!termos.length && !pk.forn) { // visão inicial: um cartão por fornecedor
-        res.innerHTML = `<div class="grade-forn">${FORNECEDORES.map((f) => `<button type="button" class="forn" data-ir-forn="${esc(f)}"><b>${esc(f)}</b><span>${PECAS.filter((p) => p.f === f).length} peças</span></button>`).join('')}</div>`;
+      if (!termos.length && !pk.forn) { // visão inicial: as que ele mais pede + um cartão por fornecedor
+        const minhas = MAIS.filter((x) => x.cat === 'peca').map((x) => PECAS.find((p) => p.c === x.c)).filter(Boolean).slice(0, 5);
+        res.innerHTML = (minhas.length ? `<div class="res-cab">Você mais pede</div>${minhas.map(linhaRes).join('')}<div class="res-cab">Fornecedores</div>` : '') + `<div class="grade-forn">${FORNECEDORES.map((f) => `<button type="button" class="forn" data-ir-forn="${esc(f)}"><b>${esc(f)}</b><span>${PECAS.filter((p) => p.f === f).length} peças</span></button>`).join('')}</div>`;
         $$('[data-ir-forn]', res).forEach((b) => (b.onclick = () => { pk.forn = b.dataset.irForn; desenharSeletor(el, c); }));
         return;
       }
       lista = PECAS.filter((p) => termos.every((t) => p.n.includes(t)) && (!pk.forn || p.f === pk.forn));
     } else {
-      if (!termos.length && !pk.filtro) { res.innerHTML = '<div class="res sub">Digite o nome ou o código, ou escolha uma linha acima.</div>'; return; }
+      if (!termos.length && !pk.filtro) { // sem busca: mostra os produtos que o técnico mais pede (se houver)
+        const meus = MAIS.filter((x) => x.cat === 'amostra').map((x) => PRODUTOS.find((p) => p.c === x.c)).filter(Boolean).slice(0, 6);
+        res.innerHTML = meus.length ? `<div class="res-cab">Você mais pede</div>${meus.map(linhaRes).join('')}` : '';
+        return;
+      }
       lista = PRODUTOS.filter((p) => termos.every((t) => p.n.includes(t)));
       if (pk.filtro === '5L') lista = lista.filter((p) => p.e && p.e.vol === '5L');
       else if (pk.filtro) lista = lista.filter((p) => p.l.includes(pk.filtro));

@@ -608,3 +608,22 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .rot-parte{min-width:3.6rem;text-align:center}
 .tag-etapa.contestado{background:#fbe8e6;color:#c0392b}
 .aviso.contestado{background:#fdeceb;border-color:#f3c2bd;color:#8a2a20}
+/* lista de escolha com busca (nome do técnico) */
+.escolha{position:relative;width:100%}
+.escolha-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:.5rem;text-align:left;border:1px solid var(--line);background:rgba(241,240,238,.5);border-radius:var(--r-ctrl);padding:.8rem 1rem;font-size:.95rem;transition:border .2s,background .2s}
+.escolha-btn:focus-visible,.escolha.aberta .escolha-btn{border-color:#f5c518;background:#fff;outline:none;box-shadow:0 0 0 3px rgba(245,197,24,.18)}
+.escolha.sem-valor .escolha-txt{color:rgba(17,17,17,.45)}
+.escolha-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.escolha-seta{display:grid;place-items:center;transition:transform .25s;color:rgba(17,17,17,.5)}
+.escolha-seta svg{width:1rem;height:1rem}
+.escolha.aberta .escolha-seta{transform:rotate(180deg)}
+.escolha-painel{position:absolute;left:0;right:0;top:calc(100% + .4rem);z-index:60;background:#fff;border-radius:1.1rem;box-shadow:0 20px 45px -12px rgba(11,22,51,.28),0 0 0 1px var(--line);padding:.5rem;animation:sobe .2s var(--suave)}
+.escolha-busca{width:100%;border:1px solid var(--line);border-radius:.8rem;padding:.6rem .8rem;font-size:.9rem;background:var(--surface);outline:none;margin-bottom:.35rem}
+.escolha-lista{list-style:none;margin:0;padding:0;max-height:15rem;overflow-y:auto;overscroll-behavior:contain}
+.escolha-lista li{padding:.6rem .75rem;border-radius:.7rem;font-size:.88rem;cursor:pointer;line-height:1.25}
+.escolha-lista li:hover,.escolha-lista li.marc{background:rgba(29,79,174,.07)}
+.escolha-lista li.sel{font-weight:600;color:#1d4fae}
+.escolha-lista li.nada{color:rgba(17,17,17,.5);cursor:default;text-align:center}
+.escolha-lista::-webkit-scrollbar{width:6px}.escolha-lista::-webkit-scrollbar-thumb{background:#d6d9e0;border-radius:9999px}
+.resultados:empty{display:none}
+.res-cab{padding:.55rem .9rem .3rem;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:rgba(17,17,17,.5);font-weight:600}

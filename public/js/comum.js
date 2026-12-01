@@ -149,6 +149,45 @@ function pedirNaTela({ titulo = 'Confirmar', texto = '', rotulo = '', longo = fa
     setTimeout(() => (rotulo ? $('#cf-v', f) : $('#cf-s', f)).focus(), 30);
   });
 }
+// lista de escolha com busca (no lugar da lista padrão do navegador): cantos arredondados, altura menor e filtro ao digitar.
+// Usa o <select> original por baixo (valor e evento "change" continuam funcionando).
+function escolhaComBusca(sel, { busca = 'Digite para buscar…' } = {}) {
+  if (!sel) return;
+  if (sel._escolha) sel._escolha.remove();
+  sel.classList.add('oculto');
+  const caixa = document.createElement('div'); caixa.className = 'escolha'; sel._escolha = caixa;
+  caixa.innerHTML = `<button type="button" class="escolha-btn"><span class="escolha-txt"></span><span class="escolha-seta">${ICONES.baixo}</span></button>
+    <div class="escolha-painel oculto" data-lenis-prevent><input type="search" class="escolha-busca" placeholder="${busca}" autocomplete="off"><ul class="escolha-lista" data-lenis-prevent></ul></div>`;
+  sel.after(caixa);
+  const btn = $('.escolha-btn', caixa), painel = $('.escolha-painel', caixa), inp = $('.escolha-busca', caixa), ul = $('.escolha-lista', caixa);
+  const opcoes = () => [...sel.options];
+  const nrm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+  const mostrarAtual = () => { const o = sel.options[sel.selectedIndex]; $('.escolha-txt', caixa).textContent = o ? o.textContent : ''; caixa.classList.toggle('sem-valor', !sel.value); };
+  let marcado = 0;
+  const desenhar = () => {
+    const termos = nrm(inp.value).split(/\s+/).filter(Boolean);
+    const lista = opcoes().filter((o) => o.value && termos.every((t) => nrm(o.textContent).includes(t)));
+    marcado = Math.min(marcado, Math.max(0, lista.length - 1));
+    ul.innerHTML = lista.map((o, i) => `<li data-v="${esc(o.value)}" class="${o.value === sel.value ? 'sel' : ''} ${i === marcado ? 'marc' : ''}">${esc(o.textContent)}</li>`).join('') || '<li class="nada">Nenhum nome encontrado</li>';
+  };
+  const abrir = () => { painel.classList.remove('oculto'); caixa.classList.add('aberta'); inp.value = ''; marcado = 0; desenhar(); inp.focus(); const s_ = $('li.sel', ul); if (s_) s_.scrollIntoView({ block: 'nearest' }); };
+  const fechar = () => { painel.classList.add('oculto'); caixa.classList.remove('aberta'); };
+  const escolher = (v) => { sel.value = v; mostrarAtual(); fechar(); sel.dispatchEvent(new Event('change', { bubbles: true })); btn.focus(); };
+  btn.onclick = () => (painel.classList.contains('oculto') ? abrir() : fechar());
+  inp.oninput = () => { marcado = 0; desenhar(); };
+  inp.onkeydown = (e) => {
+    const lis = $$('li[data-v]', ul);
+    if (e.key === 'ArrowDown') { e.preventDefault(); marcado = Math.min(marcado + 1, lis.length - 1); desenhar(); $('li.marc', ul)?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); marcado = Math.max(marcado - 1, 0); desenhar(); $('li.marc', ul)?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (lis[marcado]) escolher(lis[marcado].dataset.v); }
+    else if (e.key === 'Escape') { e.stopPropagation(); fechar(); btn.focus(); }
+  };
+  ul.onmousedown = (e) => { const li = e.target.closest('li[data-v]'); if (li) { e.preventDefault(); escolher(li.dataset.v); } };
+  document.addEventListener('mousedown', (e) => { if (!caixa.contains(e.target)) fechar(); });
+  document.addEventListener('touchstart', (e) => { if (!caixa.contains(e.target)) fechar(); }, { passive: true });
+  mostrarAtual();
+  return { atualizar: mostrarAtual };
+}
 const confirmar = (texto, opcoes = {}) => pedirNaTela({ titulo: opcoes.titulo || 'Confirmar', texto, ok: opcoes.ok || 'Confirmar', perigo: !!opcoes.perigo });
 function fecharModal(trocando) { const m = $('#modal'); if (m) m.remove(); if (!trocando) liberarRolagem(); }
 document.addEventListener('keydown', (e) => {
