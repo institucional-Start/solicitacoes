@@ -188,11 +188,37 @@ function escolhaComBusca(sel, { busca = 'Digite para buscar…' } = {}) {
   mostrarAtual();
   return { atualizar: mostrarAtual };
 }
+// visualizador de PDF em tela cheia, dentro do site (espelho do orçamento)
+const _pdfCache = {};
+async function urlDoPdf(id, token) {
+  if (_pdfCache[id]) return _pdfCache[id];
+  const r = await fetch('/api/anexos/' + id, { headers: { authorization: 'Bearer ' + token } });
+  if (!r.ok) throw Object.assign(new Error('Não consegui abrir o PDF.'), { status: r.status });
+  return (_pdfCache[id] = URL.createObjectURL(await r.blob()));
+}
+async function abrirVisorPdf(id, nome, token) {
+  const ant = $('#visor-pdf'); if (ant) ant.remove();
+  const f = document.createElement('div');
+  f.id = 'visor-pdf'; f.className = 'visor-cheio'; f.setAttribute('data-lenis-prevent', ''); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
+  f.innerHTML = `<div class="visor-barra"><span class="visor-nome">${esc(nome || 'Espelho do orçamento')}</span>
+    <div class="visor-acoes"><a class="pilula clara peq oculto" id="vp-nova" target="_blank" rel="noopener">Abrir em outra aba</a><button class="pilula escura peq" id="vp-fechar">Fechar</button></div></div>
+    <div class="visor-corpo"><p class="sub" style="color:#fff">Abrindo o PDF…</p></div>`;
+  document.body.appendChild(f); travarRolagem();
+  const fechar = () => { f.remove(); document.removeEventListener('keydown', tecla, true); if (!$('#modal')) liberarRolagem(); };
+  const tecla = (e) => { if (e.key === 'Escape') { e.stopPropagation(); fechar(); } };
+  document.addEventListener('keydown', tecla, true);
+  $('#vp-fechar', f).onclick = fechar;
+  try {
+    const url = await urlDoPdf(id, token);
+    $('.visor-corpo', f).innerHTML = `<iframe src="${url}#view=FitH&zoom=page-width" title="${esc(nome || 'Espelho')}"></iframe>`;
+    const a = $('#vp-nova', f); a.href = url; a.classList.remove('oculto');
+  } catch (e) { fechar(); toast(e.message, 'erro'); }
+}
 const confirmar = (texto, opcoes = {}) => pedirNaTela({ titulo: opcoes.titulo || 'Confirmar', texto, ok: opcoes.ok || 'Confirmar', perigo: !!opcoes.perigo });
 function fecharModal(trocando) { const m = $('#modal'); if (m) m.remove(); if (!trocando) liberarRolagem(); }
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if ($('#confirma')) return;
+  if ($('#confirma') || $('#visor-pdf')) return;
   if ($('#modal')) fecharModal(); else fecharMenu();
 });
 

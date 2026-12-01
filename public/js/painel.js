@@ -367,24 +367,25 @@ function espelhoHTML(s) {
   return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CIF)</span>
     <div class="espelho-box">
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
-        <button class="pilula clara peq" data-ver-esp="${x.id}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
+        <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
         : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
       ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
       <div id="esp-visor"></div>
     </div>`;
 }
-async function verEspelho(id, alvo) {
+// prévia grande dentro do pedido (diretoria) + botão de tela cheia
+async function verEspelho(id, alvo, nome) {
   try {
     alvo.innerHTML = '<p class="sub">Abrindo o PDF…</p>';
-    const r = await fetch('/api/anexos/' + id, { headers: { authorization: 'Bearer ' + token } });
-    if (!r.ok) throw Object.assign(new Error('Não consegui abrir o PDF.'), { status: r.status });
-    const url = URL.createObjectURL(await r.blob());
-    alvo.innerHTML = `<iframe class="visor-pdf" src="${url}" title="Espelho do orçamento"></iframe><a class="link-sub" href="${url}" target="_blank" rel="noopener">Abrir em outra aba</a>`;
+    const url = await urlDoPdf(id, token);
+    alvo.innerHTML = `<div class="acoes" style="margin:.75rem 0 0"><button class="pilula escura peq" data-cheio>Ver em tela cheia</button></div>
+      <iframe class="visor-pdf" src="${url}#view=FitH&zoom=page-width" title="Espelho do orçamento"></iframe>`;
+    $('[data-cheio]', alvo).onclick = () => abrirVisorPdf(id, nome, token);
   } catch (e) { alvo.innerHTML = ''; tratarErro(e); }
 }
 function ligarAndamento(s, c) {
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
-  $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => verEspelho(+b.dataset.verEsp, $('#esp-visor', c))));
+  $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
   $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
     if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
     try { await fetch('/api/anexos/' + b.dataset.remEsp, { method: 'DELETE', headers: { authorization: 'Bearer ' + token } }); toast('Espelho removido.', 'ok'); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
@@ -404,7 +405,7 @@ function ligarAndamento(s, c) {
   };
   // diretoria: já mostra o espelho mais recente para analisar
   const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
-  if (esp && ehDiretor() && s.status === 'aguardando_aprovacao') verEspelho(esp.id, $('#esp-visor', c));
+  if (esp && ehDiretor() && s.status === 'aguardando_aprovacao') verEspelho(esp.id, $('#esp-visor', c), esp.nome);
 }
 async function acao(id, nome, parte) {
   const doDetalhe = !!$('#modal');

@@ -634,3 +634,13 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .chave span{position:absolute;top:.2rem;left:.2rem;width:1.45rem;height:1.45rem;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:transform .25s var(--mola)}
 .chave.ligada{background:#1f8a4c}
 .chave.ligada span{transform:translateX(1.35rem)}
+/* visualizador de PDF em tela cheia */
+.visor-cheio{position:fixed;inset:0;z-index:300;background:rgba(11,22,51,.92);display:flex;flex-direction:column;animation:fade .2s}
+.visor-barra{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.75rem 1rem;color:#fff}
+.visor-nome{font-weight:500;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visor-acoes{display:flex;gap:.5rem;flex:none}
+.visor-acoes .pilula.escura{background:#fff;color:var(--ink)}
+.visor-corpo{flex:1;padding:0 1rem 1rem;display:flex;align-items:center;justify-content:center}
+.visor-corpo iframe{width:100%;height:100%;max-width:70rem;border:0;border-radius:1rem;background:#fff}
+@media (max-width:640px){.visor-corpo{padding:0 .4rem .4rem}.visor-acoes .pilula.clara{display:none}}
+.visor-pdf{height:80vh}
