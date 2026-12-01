@@ -162,7 +162,11 @@ async function telaSolicitacoes() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   const semDono = todas.filter((s) => s.status === 'aprovado').length;
   const fat = todas.filter((s) => s.status === 'faturado').length;
-  const foco = papel() === 'diretor' ? [pend, pend === 1 ? 'pedido esperando' : 'pedidos esperando', 'sua aprovação.'] : [semDono, semDono === 1 ? 'pedido aprovado' : 'pedidos aprovados', 'sem dono.'];
+  const andamento = todas.filter((s) => ['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status)).length;
+  // título: o que precisa da pessoa agora; quando não há nada, mostra o que segue em andamento (não parece que acabou tudo)
+  const foco = papel() === 'diretor'
+    ? (pend ? [pend, pend === 1 ? 'pedido esperando' : 'pedidos esperando', 'sua aprovação.'] : ['Nada', 'para aprovar agora.', `${andamento} em andamento.`])
+    : (semDono ? [semDono, semDono === 1 ? 'pedido aprovado' : 'pedidos aprovados', 'esperando dono.'] : ['Nenhum', 'pedido sem dono.', `${andamento} em andamento.`]);
   const DICAS = [
     { cap: 'Aguardando aprovação', tt: `${pend} pedido${pend === 1 ? '' : 's'}`, f: 'aguardando_aprovacao' },
     { cap: 'Aprovados sem dono', tt: `${semDono} para assumir`, f: 'aprovado' },
@@ -177,12 +181,13 @@ async function telaSolicitacoes() {
         <span class="sobr" data-r style="--d:200ms">Painel · ${esc({ admin: 'Administrador', equipe: 'Equipe de amostras', diretor: 'Diretoria' }[papel()])}</span>
         <h1 class="titulo-hero rev">${linhas([`Olá, ${esc(primeiro)}.`, `${foco[0]} ${foco[1]}`, `<em>${foco[2]}</em>`], 250)}</h1>
         <div class="acoes" data-r style="--d:750ms;margin-top:0">
-          ${papel() === 'diretor' ? pilula('Ver pendentes', { id: 'h-pend' }) : pilula('Lançar para técnico', { id: 'h-lancar' })}
+          ${papel() === 'diretor' ? pilula(pend ? 'Ver pendentes' : 'Ver em andamento', { id: 'h-pend' }) : pilula('Lançar para técnico', { id: 'h-lancar' })}
           <button class="pilula contorno" id="exportar">Exportar (Excel)</button>
         </div>
       </div>
       <div class="dir">
-        <div class="cartao-hero" data-r style="--y:16px;--s:.96;--d:400ms">
+        <div class="resumo-hero" id="resumo" data-r style="--y:16px;--s:.97;--d:400ms"></div>
+        <div class="cartao-hero oculto" data-r style="--y:16px;--s:.96;--d:400ms">
           <div class="linha-c" id="carrossel">
             <div class="tile"><img src="${LOGO}" alt=""></div>
             <div class="painel"><div class="slot">${DICAS.map((d, i) => `<div class="item ${i ? 'antes' : ''}" data-f="${d.f}"><div class="cap">${d.cap}</div><div class="tt">${d.tt}</div></div>`).join('')}</div>
@@ -190,8 +195,6 @@ async function telaSolicitacoes() {
                 <div class="setas"><button type="button" data-p="-1" aria-label="Anterior">${ICONES.voltar}</button><button type="button" data-p="1" aria-label="Próxima">${ICONES.seta}</button></div></div></div>
           </div>
         </div>
-        <div class="grade-linhas" data-r style="--d:550ms"><div class="r">Fluxo do pedido</div>
-          <ul>${FLUXO_ROT.map((l) => `<li>${ICONES.ponto}${l}</li>`).join('')}</ul></div>
       </div>
     </div>
     <div class="shell barra-status" data-r style="--y:0;--d:900ms"><span>${todas.length} solicitações registradas</span><span class="selo-start">START</span><span style="display:inline-flex;gap:.5rem;align-items:center">Role para ver ${ICONES.baixo}</span></div>
@@ -216,7 +219,7 @@ async function telaSolicitacoes() {
   ${rodape()}`;
   ligar(); ligarRodape(); iniciarBrilho($('#hero'));
   const hl = $('#h-lancar'); if (hl) hl.onclick = () => ir('__lancar');
-  const hp = $('#h-pend'); if (hp) hp.onclick = () => { filtroSt = 'aguardando_aprovacao'; desenharLista(); rolarPara($('#sec-lista')); };
+  const hp = $('#h-pend'); if (hp) hp.onclick = () => { filtroSt = pend ? 'aguardando_aprovacao' : 'ativos'; desenharLista(); rolarPara($('#sec-lista')); };
   $('#exportar').onclick = exportar;
   $('#busca').oninput = (e) => { filtroQ = e.target.value; desenharLista(); };
   const m = $('#meus'); if (m) m.onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
@@ -231,8 +234,44 @@ async function telaSolicitacoes() {
     its.forEach((el, k) => { el.classList.remove('fora', 'antes'); if (k === ant) el.classList.add('fora'); else if (k !== ci) el.classList.add('antes'); });
     pts.forEach((el, k) => el.classList.toggle('at', k === ci));
   };
-  desenharNums(); desenharLista();
+  desenharNums(); desenharLista(); desenharResumo();
   timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes') atualizarLista(true); }, 60000);
+}
+// resumo no topo: contadores + os pedidos que precisam de você agora (ou, se não houver, os que estão em andamento)
+function desenharResumo() {
+  const box = $('#resumo'); if (!box) return;
+  const k = (f) => todas.filter(f).length;
+  const andamento = (s) => ['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status);
+  const cont = [
+    ['aguardando_aprovacao', 'Aguardando aprovação', k((s) => s.status === 'aguardando_aprovacao')],
+    ['aprovado', 'Sem dono', k((s) => s.status === 'aprovado')],
+    ['ativos', 'Em andamento', k(andamento)],
+    ['faturado', 'Para enviar', k((s) => s.status === 'faturado')],
+  ];
+  let titulo, lista, vazio = '';
+  if (papel() === 'diretor') {
+    lista = todas.filter((s) => s.status === 'aguardando_aprovacao');
+    titulo = 'Esperando sua aprovação';
+    if (!lista.length) { titulo = 'Em andamento'; lista = todas.filter(andamento); vazio = 'Nenhum pedido em andamento.'; }
+  } else {
+    const semDono = todas.filter((s) => s.status === 'aprovado');
+    const meus = todas.filter((s) => s.responsavel_id === eu.id && ['em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status));
+    lista = [...semDono, ...meus]; titulo = semDono.length ? 'Para assumir' : meus.length ? 'Com você agora' : 'Em andamento';
+    if (!lista.length) { lista = todas.filter(andamento); vazio = 'Nenhum pedido em andamento.'; }
+  }
+  const mostrar = lista.slice(0, 4);
+  box.innerHTML = `
+    <div class="rh-cont">${cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && (f === 'aguardando_aprovacao' || f === 'aprovado') ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('')}</div>
+    <div class="rh-cab"><span>${titulo}</span>${lista.length > 4 ? `<button type="button" class="link-sub" data-rf="${papel() === 'diretor' && titulo.startsWith('Esperando') ? 'aguardando_aprovacao' : 'ativos'}">ver todos (${lista.length})</button>` : ''}</div>
+    <ul class="rh-lista">${mostrar.map((s) => `<li data-id="${s.id}">
+      <span class="idx tab">#${s.id}</span>
+      <span class="rh-t"><b>${esc(s.tecnico_nome.split(' ').slice(0, 2).join(' '))}</b><small>${esc(ROT_TIPO(s.tipo))} · ${esc((s.clientes || '').slice(0, 40))}</small></span>
+      ${papel() !== 'diretor' && s.status === 'aprovado' && ehEquipe() ? `<button class="pilula escura peq" data-rh-ac="assumir" data-id="${s.id}">Assumir</button>`
+        : papel() !== 'equipe' && s.status === 'aguardando_aprovacao' && ehDiretor() ? `<button class="pilula verde peq" data-rh-ac="aprovar" data-id="${s.id}">Aprovar</button>` : badge(s.status)}
+    </li>`).join('') || `<li class="vazio">${vazio || 'Nada por aqui.'}</li>`}</ul>`;
+  $$('[data-rf]', box).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); rolarPara($('#sec-lista')); }));
+  $$('[data-rh-ac]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); acao(+b.dataset.id, b.dataset.rhAc); }));
+  $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
 }
 function desenharNums() {
   const mes = new Date().toISOString().slice(0, 7);
@@ -247,7 +286,7 @@ function desenharNums() {
   revelar($('#nums')); contar($('#nums'));
 }
 async function atualizarLista(silencioso) {
-  try { todas = await chamar('solicitacoes'); desenharLista(); desenharNums(); }
+  try { todas = await chamar('solicitacoes'); desenharLista(); desenharNums(); if ($('#resumo')) desenharResumo(); }
   catch (e) { if (!silencioso) tratarErro(e); }
 }
 function desenharLista() {
@@ -437,7 +476,7 @@ function imprimirEtiqueta(s, t, caixas) {
   w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiqueta #${s.id}</title><style>
     @page{size:A4 landscape;margin:12mm} body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}
     section{min-height:calc(100vh - 2px);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;page-break-after:always;padding:0 4vw;box-sizing:border-box}
-    section:last-child{page-break-after:auto} p{font-size:34px;margin:6px 0;line-height:1.25} b{font-weight:700} small{margin-top:28px;font-size:13px;color:#666}
+    section:last-child{page-break-after:auto} p{font-size:50px;margin:8px 0;line-height:1.18} b{font-weight:700} small{margin-top:28px;font-size:16px;color:#666}
     .barra{position:fixed;top:10px;right:10px} .barra button{font-size:15px;padding:8px 16px;cursor:pointer} @media print{.barra{display:none}}
   </style></head><body><div class="barra"><button onclick="print()">Imprimir</button></div>${Array.from({ length: caixas }, (_, i) => pag(i + 1)).join('')}
   <script>setTimeout(()=>print(),400)<\/script></body></html>`);

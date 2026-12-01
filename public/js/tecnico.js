@@ -184,16 +184,7 @@ async function telaInicio() {
         ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button></div>` : ''}
       </div>
       <div class="dir">
-        <div class="cartao-hero" data-r style="--y:16px;--s:.96;--d:400ms">
-          <div class="linha-c" id="carrossel">
-            <div class="tile"><img src="${LOGO}" alt=""></div>
-            <div class="painel"><div class="slot">${DICAS.map((d, i) => `<div class="item ${i ? 'antes' : ''}"><div class="cap">${d.cap}</div><div class="tt">${d.tt}</div></div>`).join('')}</div>
-              <div class="rod"><div class="pontos">${DICAS.map((_, i) => `<span class="${i ? '' : 'at'}"></span>`).join('')}</div>
-                <div class="setas"><button type="button" data-p="-1" aria-label="Anterior">${ICONES.voltar}</button><button type="button" data-p="1" aria-label="Próxima">${ICONES.seta}</button></div></div></div>
-          </div>
-        </div>
-        <div class="grade-linhas" data-r style="--d:550ms"><div class="r">Linhas do catálogo</div>
-          <ul>${['Profissional', 'Pós-obra', 'Qualifood', 'Qualimilk', 'Automotivo', '419 itens'].map((l) => `<li>${ICONES.ponto}${l}</li>`).join('')}</ul></div>
+        <div class="resumo-hero" id="resumo" data-r style="--y:16px;--s:.97;--d:400ms"><div class="rh-cab"><span>Suas solicitações</span></div><ul class="rh-lista"><li class="vazio">Carregando…</li></ul></div>
       </div>
     </div>
     <div class="shell barra-status" data-r style="--y:0;--d:900ms"><span>Equipe Institucional</span><span class="selo-start">START</span><span style="display:inline-flex;gap:.5rem;align-items:center">Role para ver ${ICONES.baixo}</span></div>
@@ -219,11 +210,11 @@ async function telaInicio() {
   $('#ver-lista').onclick = () => rolarPara($('#minhas'));
   $('#trocar-pin').onclick = trocarPin;
   if (rasc) $('#continuar').onclick = () => novaSolicitacao(true);
-  ligarCarrossel();
   try {
     minhas = await api('solicitacoes', { token });
     const n = (f) => minhas.filter(f).length;
     const and = n((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
+    desenharResumoTec();
     $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
     $('#nums').innerHTML = [
       [n((s) => s.status === 'aguardando_aprovacao'), 'Aguardando aprovação', 'amarelo'],
@@ -244,6 +235,22 @@ function ligarCarrossel() {
     pts.forEach((el, k) => el.classList.toggle('at', k === i));
   };
   $('#carrossel').onclick = (e) => { const b = e.target.closest('[data-p]'); mover(b ? Number(b.dataset.p) : 1); };
+}
+// resumo no topo: contadores e as últimas solicitações com a etapa de cada uma
+function desenharResumoTec() {
+  const box = $('#resumo'); if (!box) return;
+  const n = (f) => minhas.filter(f).length;
+  const ativas = minhas.filter((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
+  const cont = [['Aguardando aprovação', n((s) => s.status === 'aguardando_aprovacao')], ['Em andamento', n((s) => ['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status))], ['Enviadas', n((s) => s.status === 'concluido')]];
+  const lista = (ativas.length ? ativas : minhas).slice(0, 4);
+  box.innerHTML = `
+    <div class="rh-cont tres">${cont.map(([r, v]) => `<div class="rh-n"><b class="tab">${v}</b><span>${r}</span></div>`).join('')}</div>
+    <div class="rh-cab"><span>${ativas.length ? 'Em andamento' : 'Últimas solicitações'}</span>${minhas.length > 4 ? '<button type="button" class="link-sub" id="rh-todas">ver todas</button>' : ''}</div>
+    <ul class="rh-lista">${lista.map((s) => `<li data-id="${s.id}"><span class="idx tab">#${s.id}</span>
+      <span class="rh-t"><b>${esc(ROT_TIPO(s.tipo))}</b><small>${s.tipo === 'material' ? 'Para você' : esc((s.clientes || '').slice(0, 42))}</small></span>${badge(s.status)}</li>`).join('')
+      || '<li class="vazio">Você ainda não fez nenhuma solicitação. Toque em <b>Nova solicitação</b> para começar.</li>'}</ul>`;
+  $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => verSolicitacao(+li.dataset.id)));
+  const t = $('#rh-todas', box); if (t) t.onclick = () => rolarPara($('#minhas'));
 }
 function linhaSol(s, k) {
   return `<li data-r style="--y:24px;--d:${Math.min(k, 8) * 80}ms"><div class="item-sol" data-id="${s.id}">
