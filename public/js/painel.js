@@ -326,7 +326,7 @@ function linhaPainel(s, i) {
 }
 
 const BOTOES = { aprovar: ['Aprovar pedido', 'verde'], recusar: ['Recusar', 'vermelha'], assumir: ['Assumir o pedido', 'escura'],
-  cancelar: ['Cancelar pedido', 'contorno'], reabrir: ['Reabrir', 'contorno'], comentar: ['Comentar', 'clara'] };
+  cancelar: ['Cancelar pedido', 'contorno'], reabrir: ['Reabrir', 'contorno'], comentar: ['Comentar', 'clara'], excluir: ['Excluir solicitação', 'vermelha'] };
 function acoesPossiveis(s) {
   const st = s.status, a = [];
   const ativo = EM_ANDAMENTO.includes(st);
@@ -334,6 +334,7 @@ function acoesPossiveis(s) {
   if (ehEquipe() && ativo) a.push('cancelar');
   if (papel() === 'admin' && ['recusado', 'cancelado', 'concluido'].includes(st)) a.push('reabrir');
   a.push('comentar');
+  if (papel() === 'admin') a.push('excluir'); // só o administrador apaga de vez
   return a;
 }
 // próximo passo de cada parte (CX / Folder); a CX fica lançada sozinha quando o espelho é anexado
@@ -409,7 +410,15 @@ function ligarAndamento(s, c) {
   const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
   if (esp && ehDiretor() && s.status === 'aguardando_aprovacao') verEspelho(esp.id, $('#esp-visor', c), esp.nome);
 }
+async function excluirSolicitacao(id) {
+  if (!(await confirmar(`Excluir a solicitação <b>#${id}</b> de vez? Somem os itens, os clientes, o histórico e o espelho anexado. Não dá para desfazer.<br><br>Se for só para parar o pedido e guardar o registro, use <b>Cancelar pedido</b>.`, { titulo: 'Excluir solicitação', ok: 'Excluir de vez', perigo: true }))) return;
+  try {
+    await chamar('solicitacoes/' + id, { metodo: 'DELETE' });
+    toast(`Solicitação #${id} excluída.`, 'ok'); fecharModal(); await atualizarLista(true);
+  } catch (e) { tratarErro(e); }
+}
 async function acao(id, nome, parte) {
+  if (nome === 'excluir') return excluirSolicitacao(id);
   const doDetalhe = !!$('#modal');
   const corpo = { acao: nome, parte };
   if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }

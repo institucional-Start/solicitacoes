@@ -556,6 +556,21 @@ async function rota(req, env, partes) {
     return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
   }
 
+  // excluir a solicitação de vez (testes, pedido lançado por engano): só administrador; apaga itens, clientes, histórico e espelhos
+  if (r0 === 'solicitacoes' && r1 && !r2 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const id = parseInt(r1, 10);
+    const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!s) falha('Solicitação não encontrada.', 404);
+    await db.batch([
+      db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id),
+      db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id),
+      db.prepare('DELETE FROM historico WHERE solicitacao_id=?').bind(id),
+      db.prepare('DELETE FROM anexos WHERE solicitacao_id=?').bind(id),
+      db.prepare('DELETE FROM solicitacoes WHERE id=?').bind(id),
+    ]);
+    return json({ ok: true });
+  }
   if (r0 === 'solicitacoes' && r1 && r2 === 'acao' && m === 'POST') {
     const papel = exigir(user);
     const id = parseInt(r1, 10), acao = corpo.acao, parte = corpo.parte === 'cif' ? 'cif' : corpo.parte === 'folder' ? 'folder' : null;
