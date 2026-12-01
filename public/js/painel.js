@@ -41,7 +41,7 @@ function irPara(aba) {
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
 }
-const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: { admin: 'Administrador', equipe: 'Equipe de amostras', diretor: 'Diretoria' }[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo });
+const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo });
 function ligar() {
   ligarCabecalho(app, ITENS(), ir);
   $$('.rodape [data-m]', app).forEach((b) => (b.onclick = () => ir(b.dataset.m)));
@@ -67,7 +67,7 @@ function telaAcesso(titulo, intro, form) {
   <section class="hero" id="hero">
     <div class="orbe a"></div><div class="orbe b"></div><div class="vinheta"></div>
     <header class="cab"><div class="shell in-cab">
-      <span class="marca"><img src="${LOGO}" alt="Start"><span>Amostras<small>Painel da equipe e diretoria</small></span></span>
+      <span class="marca"><img src="${LOGO}" alt="Start"><span>Amostras<small>Painel da equipe Institucional e diretoria</small></span></span>
       <div class="dir-cab"><div class="chip-vidro"><span class="r">Horário</span><b class="hora tab">--:--</b><span class="sep">•</span><b class="data">—</b></div></div>
     </div></header>
     <div class="shell conteudo">
@@ -167,7 +167,7 @@ async function telaSolicitacoes() {
     ${cab(false)}
     <div class="shell conteudo">
       <div class="esq">
-        <span class="sobr" data-r style="--d:200ms">Painel · ${esc({ admin: 'Administrador', equipe: 'Equipe de amostras', diretor: 'Diretoria' }[papel()])}</span>
+        <span class="sobr" data-r style="--d:200ms">Painel · ${esc({ admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[papel()])}</span>
         <h1 class="titulo-hero rev">${linhas([`Olá, ${esc(primeiro)}.`, `${foco[0]} ${foco[1]}`, `<em>${foco[2]}</em>`], 250)}</h1>
         <div class="acoes" data-r style="--d:750ms;margin-top:0">
           ${papel() === 'diretor' ? pilula(pend ? 'Ver pendentes' : 'Ver em andamento', { id: 'h-pend' }) : pilula('Lançar para técnico', { id: 'h-lancar' })}
@@ -752,7 +752,7 @@ async function telaUsuarios() {
     `<div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
-    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe de amostras</option><option value="diretor">Diretor (aprova)</option><option value="admin">Administrador</option></select></div>
+    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="diretor">Diretor (aprova)</option><option value="admin">Administrador</option></select></div>
 
       <div><label>Senha inicial (mín. 6)</label><input type="text" id="u-senha" required minlength="6"></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
@@ -767,7 +767,7 @@ async function telaUsuarios() {
   try {
     const us = await chamar('usuarios');
     $('#tu').innerHTML = us.map((u) => `<tr style="${u.ativo ? '' : 'opacity:.5'}"><td><b>${esc(u.nome)}</b></td><td class="mono">${esc(u.login)}</td>
-      <td>${{ admin: 'Administrador', equipe: 'Equipe', diretor: 'Diretor' }[u.papel]}${u.ativo ? '' : ' · inativo'}</td>
+      <td>${{ admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretor' }[u.papel]}${u.ativo ? '' : ' · inativo'}</td>
       <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-senha="${u.id}">Nova senha</button> <button class="pilula contorno peq" data-at="${u.id}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button></td></tr>`).join('');
     $$('[data-senha]').forEach((b) => (b.onclick = async () => {
       const s = await pedirTexto('Nova senha', 'Nova senha (mín. 6 caracteres)'); if (!s) return;

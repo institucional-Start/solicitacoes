@@ -62,7 +62,7 @@ function ir(id) {
   if (id === 'sair') return sair();
 }
 function montarCab(ativo, fixo) {
-  return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe' : 'Área do técnico', itens: ITENS(), ativo, fixo });
+  return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo });
 }
 function finalizar(ativo) {
   ligarCabecalho(app, ITENS(), ir);
@@ -408,7 +408,7 @@ function telaTipo(tid = '') {
   <div class="shell" style="max-width:52rem;padding-top:2rem;padding-bottom:3rem">
     ${MODO_EQUIPE ? '' : `<button class="link-sub" id="voltar" style="display:inline-flex;gap:.4rem;align-items:center;text-decoration:none">${ICONES.voltar} Voltar ao início</button>`}
     <div style="margin:1.25rem 0 2rem">
-      <span class="sobr borda" data-r>${MODO_EQUIPE ? 'Lançamento pela equipe' : 'Nova solicitação'}</span>
+      <span class="sobr borda" data-r>${MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Nova solicitação'}</span>
       <h1 class="h2 rev" style="margin-top:1rem">${linhas(['O que você', 'vai pedir?'], 100)}</h1>
       <p class="sub" data-r style="--d:300ms;margin-top:.8rem;max-width:36rem">Cada pedido é de um tipo só. Se precisar de mais de um tipo, ao enviar este você já começa o próximo.</p>
     </div>
@@ -445,7 +445,7 @@ function desenharForm() {
   <div class="shell" style="max-width:52rem;padding-top:2rem;padding-bottom:3rem">
     ${MODO_EQUIPE ? '' : `<button class="link-sub" id="voltar" style="display:inline-flex;gap:.4rem;align-items:center;text-decoration:none">${ICONES.voltar} Voltar ao início</button>`}
     <div style="margin:1.25rem 0 2rem">
-      <span class="sobr borda" data-r>${MODO_EQUIPE ? 'Lançamento pela equipe' : 'Nova solicitação'}</span>
+      <span class="sobr borda" data-r>${MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Nova solicitação'}</span>
       <span class="tipo-atual" data-r>${ICONE_TIPO[form.tipo]}${TIPOS[form.tipo].rot}<button class="link-sub" id="trocar-tipo">Trocar</button></span>
       <h1 class="h2 rev" style="margin-top:1rem">${linhas(TITULO_TIPO[form.tipo], 100)}</h1>
       <p class="sub" data-r style="--d:300ms;margin-top:.8rem;max-width:36rem">${TEXTO_TIPO[form.tipo]}</p>
