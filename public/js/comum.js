@@ -462,8 +462,28 @@ document.addEventListener('beforeinput', (e) => {
   const el = e.target; if (!el || !el.dataset || !el.dataset.num || e.data == null) return;
   if (filtrarNum(el.dataset.num, e.data) !== e.data) e.preventDefault();
 }, true);
+// CNPJ, telefone e horário: o técnico digita só os números e a pontuação entra sozinha
+const MASCARA = {
+  cnpj: (d) => { d = d.slice(0, 14); return d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2'); },
+  tel: (d) => { d = d.slice(0, 11); if (d.length <= 2) return d.length ? `(${d}` : '';
+    const n = d.slice(2), corte = n.length > 8 ? 5 : 4; return `(${d.slice(0, 2)}) ${n.length > corte ? n.slice(0, corte) + '-' + n.slice(corte) : n}`; },
+  hora: (d) => { d = d.slice(0, 4); return d.length > 2 ? d.slice(0, 2) + ':' + d.slice(2) : d; },
+};
+function aplicarMascara(el) {
+  const f = MASCARA[el.dataset.num]; if (!f) return false;
+  const pos = el.selectionStart == null ? el.value.length : el.selectionStart;
+  const digAntes = el.value.slice(0, pos).replace(/\D/g, '').length; // quantos números antes do cursor
+  const novo = f(el.value.replace(/\D/g, ''));
+  if (novo !== el.value) {
+    el.value = novo;
+    let i = 0, vistos = 0; while (i < novo.length && vistos < digAntes) { if (/\d/.test(novo[i])) vistos++; i++; }
+    try { el.setSelectionRange(i, i); } catch {}
+  }
+  return true;
+}
 document.addEventListener('input', (e) => {
   const el = e.target; if (!el || !el.dataset || !el.dataset.num || el.type === 'number') return;
+  if (aplicarMascara(el)) return;
   const limpo = filtrarNum(el.dataset.num, el.value);
   if (limpo !== el.value) { const pos = Math.max(0, (el.selectionStart || 0) - (el.value.length - limpo.length)); el.value = limpo; try { el.setSelectionRange(pos, pos); } catch {} }
 }, true);
