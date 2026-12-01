@@ -173,6 +173,28 @@ function volumeLitros(desc) {
 const ehCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || ''));
 // a regra de caixa/10L vale só para amostras (produtos); peças, EPIs, banners etc. vão avulsos (folder)
 const envioDoItem = (unidade, desc, cat = 'amostra') => (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10) ? 'CIF' : 'FOLDER');
+// unidades que completam caixa viram caixa (CIF); o que sobra fica avulso (Folder).
+// Ex.: SH 5000 4X5L — 6 unidades = 1 caixa + 2 unidades. Vale para qualquer embalagem NxV (4x5L, 6x2L, 12x1L…)
+const porCaixa = (desc) => { const m = String(desc || '').toUpperCase().match(/\b(\d+)\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/); return m ? parseInt(m[1], 10) : 0; };
+function dividirEmCaixas(itens) {
+  const out = [];
+  for (const it of itens) {
+    const n = porCaixa(it.descricao), q = Number(it.qtd);
+    if ((it.categoria || 'amostra') === 'amostra' && it.unidade === 'UN' && n >= 2 && q >= n && Number.isInteger(q)) {
+      const cx = Math.floor(q / n), resto = q % n;
+      out.push({ ...it, qtd: cx, unidade: 'CX' });
+      if (resto) out.push({ ...it, qtd: resto, unidade: 'UN' });
+    } else out.push(it);
+  }
+  // junta linhas repetidas do mesmo produto e unidade (ex.: 1 CX pedida + 1 CX convertida)
+  const mapa = new Map(), final = [];
+  for (const it of out) {
+    const k = it.cod_produto && (it.categoria || 'amostra') === 'amostra' ? `${it.cod_produto}|${it.unidade}` : null;
+    if (k && mapa.has(k)) mapa.get(k).qtd = Number(mapa.get(k).qtd) + Number(it.qtd);
+    else { const novo = { ...it }; if (k) mapa.set(k, novo); final.push(novo); }
+  }
+  return final;
+}
 const CATEGORIAS = ['amostra', 'peca', 'epi', 'banner', 'adesivo', 'camiseta'];
 const TAMANHOS = Object.keys(CAMISETAS);
 const CAMPOS_TEC = ['retira_local', 'papel', 'cidade', 'regiao', 'plt_cod', 'plt_nome', 'carga_dias', 'carga_horario'];
@@ -357,6 +379,7 @@ async function rota(req, env, partes) {
         else if (ehCaixa(it.descricao)) it.unidade = 'CX';
         else if (volumeLitros(it.descricao) >= 10 && !/\d\s*X\s*\d/i.test(it.descricao)) it.unidade = 'UN'; // não existe caixa de 10L ou mais
       });
+      c.itens = dividirEmCaixas(itens);
     });
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
     const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)

@@ -324,6 +324,31 @@ function rotUnidade(i, qtd) {
   if (i.unidade === 'CX') return e.tipo === 'multi' ? `cx ${e.n}x${e.vol}` : 'cx';
   return e.vol ? 'un. ' + e.vol : 'un.';
 }
+// unidades que completam caixa viram caixa (CIF); o resto fica avulso (Folder) — igual ao servidor
+const porCaixa = (desc) => { const e = embDe(desc); return e.tipo === 'multi' ? e.n : 0; };
+function dividirEmCaixas(itens) {
+  const out = [];
+  for (const it of itens) {
+    const n = porCaixa(it.descricao), q = Number(it.qtd);
+    if ((it.categoria || 'amostra') === 'amostra' && it.unidade === 'UN' && n >= 2 && q >= n && Number.isInteger(q)) {
+      const cx = Math.floor(q / n), resto = q % n;
+      out.push({ ...it, qtd: cx, unidade: 'CX' }); if (resto) out.push({ ...it, qtd: resto, unidade: 'UN' });
+    } else out.push(it);
+  }
+  const mapa = new Map(), final = [];
+  for (const it of out) {
+    const k = it.cod_produto && (it.categoria || 'amostra') === 'amostra' ? `${it.cod_produto}|${it.unidade}` : null;
+    if (k && mapa.has(k)) mapa.get(k).qtd = Number(mapa.get(k).qtd) + Number(it.qtd);
+    else { const novo = { ...it }; if (k) mapa.set(k, novo); final.push(novo); }
+  }
+  return final;
+}
+function textoConversao(it) {
+  const n = porCaixa(it.descricao), q = Number(it.qtd);
+  if ((it.categoria || 'amostra') !== 'amostra' || it.unidade !== 'UN' || n < 2 || q < n) return '';
+  const cx = Math.floor(q / n), resto = q % n;
+  return `${q} unidades = <b>${cx} caixa${cx > 1 ? 's' : ''}</b> (vai direto, CIF)${resto ? ` + <b>${resto} avulsa${resto > 1 ? 's' : ''}</b> (Folder)` : ''}`;
+}
 const tagCat = (cat) => cat && cat !== 'amostra' ? `<span class="tag-cat c-${cat}">${CAT_ITEM[cat] || cat}</span>` : '';
 
 // Texto pronto para colar no WhatsApp

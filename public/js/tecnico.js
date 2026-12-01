@@ -562,7 +562,7 @@ function itemHTML(it, j) {
       <div class="qtd"><button type="button" data-q="-1" aria-label="Menos">−</button><input type="number" min="1" step="1" value="${fmtQtd(it.qtd)}" data-qv aria-label="Quantidade"><button type="button" data-q="1" aria-label="Mais">+</button></div>
       ${seg}
       <button type="button" class="rem" data-rem>Remover</button>
-    </div></div>`;
+    </div><div class="conv" data-conv>${textoConversao(it)}</div></div>`;
 }
 function ligarCliente(el, c) {
   $$('[data-f]', el).forEach((inp) => {
@@ -644,9 +644,10 @@ function ligarItens(el, c) {
   $$('.it', el).forEach((row) => {
     const it = c.itens[+row.dataset.j];
     const inp = $('[data-qv]', row);
-    $$('[data-q]', row).forEach((b) => (b.onclick = () => { it.qtd = Math.max(1, Number(it.qtd) + Number(b.dataset.q)); inp.value = fmtQtd(it.qtd); salvarRascunho(); }));
-    inp.onchange = () => { it.qtd = Math.max(1, Math.min(999, Number(inp.value.replace(',', '.')) || 1)); inp.value = fmtQtd(it.qtd); salvarRascunho(); };
-    $$('[data-u]', row).forEach((b) => (b.onclick = () => { it.unidade = b.dataset.u; $$('[data-u]', row).forEach((x) => x.classList.toggle('ativo', x === b)); salvarRascunho(); }));
+    const conv = () => { const cv = $('[data-conv]', row); if (cv) cv.innerHTML = textoConversao(it); };
+    $$('[data-q]', row).forEach((b) => (b.onclick = () => { it.qtd = Math.max(1, Number(it.qtd) + Number(b.dataset.q)); inp.value = fmtQtd(it.qtd); salvarRascunho(); conv(); }));
+    inp.onchange = () => { it.qtd = Math.max(1, Math.min(999, Number(inp.value.replace(',', '.')) || 1)); inp.value = fmtQtd(it.qtd); salvarRascunho(); conv(); };
+    $$('[data-u]', row).forEach((b) => (b.onclick = () => { it.unidade = b.dataset.u; $$('[data-u]', row).forEach((x) => x.classList.toggle('ativo', x === b)); salvarRascunho(); conv(); }));
     $('[data-rem]', row).onclick = () => { c.itens.splice(+row.dataset.j, 1); if (!c.itens.length) el._pk.aberto = true; salvarRascunho(); redesenharItens(el, c); };
   });
 }
@@ -804,7 +805,7 @@ function revisar() {
       <div class="campo"><div class="rot">Tipo do pedido</div><div class="val">${TIPOS[form.tipo].rot}</div></div>
       ${form.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(form.data_necessaria)}</div></div>` : ''}
     </div>
-    ${TIPOS[form.tipo].cliente ? form.clientes.map((c) => blocoCliente({ ...c, finalidade: form.tipo === 'amostra' ? c.finalidade : { peca: 'pecas', divulgacao: 'divulgacao' }[form.tipo], cod_cliente: c.sem_cadastro ? '' : c.cod_cliente })).join('')
+    ${TIPOS[form.tipo].cliente ? form.clientes.map((c) => blocoCliente({ ...c, itens: dividirEmCaixas(c.itens), finalidade: form.tipo === 'amostra' ? c.finalidade : { peca: 'pecas', divulgacao: 'divulgacao' }[form.tipo], cod_cliente: c.sem_cadastro ? '' : c.cod_cliente })).join('')
       : blocoCliente({ finalidade: 'uso_proprio', itens: form.clientes[0].itens })}
     ${form.observacao ? `<p class="sub"><b>Observação:</b> ${esc(form.observacao)}</p>` : ''}
     <div class="acoes" style="justify-content:space-between"><button class="link-sub" id="editar">Voltar e corrigir</button>${pilula('Enviar solicitação', { id: 'enviar', cls: 'escura', seta: 'diag' })}</div>`, { sobr: 'Revisão' });

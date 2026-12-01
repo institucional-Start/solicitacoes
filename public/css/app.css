@@ -587,3 +587,6 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 @media (max-width:820px){input,select,textarea{font-size:16px !important}}
 .link-sub.descartar{color:#c0392b;margin-left:.5rem}
 @media (max-width:640px){.rh-lista .st{max-width:7.5rem;white-space:normal;text-align:left;line-height:1.15}.rh-lista .rh-t{min-width:6rem}}
+.it .conv:empty{display:none}
+.it .conv{grid-column:1/-1;margin-top:.5rem;font-size:.78rem;color:#1d4fae;background:rgba(29,79,174,.06);border-radius:.75rem;padding:.4rem .7rem}
+.it .conv b{font-weight:600}
