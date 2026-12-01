@@ -1,17 +1,20 @@
 // Funções e componentes compartilhados (tela do técnico e painel) — estilo "Lumora" com cores Start
 const STATUS = {
+  aguardando_lancamento: 'Aguardando lançamento',
   aguardando_aprovacao: 'Aguardando aprovação',
   aprovado: 'Aprovado',
-  em_lancamento: 'Em lançamento',
-  lancado: 'Lançado no Sankhya',
-  separado: 'Separado',
-  faturado: 'Faturado',
-  concluido: 'Enviado',
+  confirmado: 'Confirmado no sistema',
+  carregamento: 'Aguardando carregamento',
+  concluido: 'Entregue',
   recusado: 'Recusado',
   cancelado: 'Cancelado',
 };
-const FLUXO = ['aguardando_aprovacao', 'aprovado', 'lancado', 'separado', 'faturado', 'concluido'];
-const FLUXO_ROT = ['Pedido', 'Aprovado', 'Lançado', 'Separado', 'Faturado', 'Enviado'];
+// etapas de cada parte do pedido (CIF e Folder andam separadas; a aprovação é uma só)
+const ETAPAS = ['pedido', 'lancado', 'aprovado', 'confirmado', 'carregamento', 'entregue'];
+const FLUXO_ROT = ['Pedido', 'Lançado/Separado', 'Aprovado', 'Confirmado no sistema', 'Aguardando carregamento', 'Entregue'];
+const ROT_ETAPA = Object.fromEntries(ETAPAS.map((e, i) => [e, FLUXO_ROT[i]]));
+const ROT_PARTE = { cif: 'CIF', folder: 'Folder' };
+const partesDe = (s) => ['cif', 'folder'].filter((k) => s && s['st_' + k]);
 const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste' };
 // rótulos internos dos outros tipos de pedido (não aparecem como escolha para o técnico)
 const FINALIDADE_TIPO = { pecas: 'Instalação/troca', divulgacao: 'Divulgação', uso_proprio: 'Uso próprio' };
@@ -82,10 +85,15 @@ function tempoDesde(s) {
 function hojeISO(dias = 0) { const d = new Date(); d.setDate(d.getDate() + dias); return d.toLocaleDateString('sv-SE'); }
 const badge = (st) => `<span class="st st-${st}">${esc(STATUS[st] || st)}</span>`;
 const fmtQtd = (q) => (Number(q) % 1 ? String(q).replace('.', ',') : String(Number(q)));
-function passosHTML(st) {
-  if (st === 'recusado' || st === 'cancelado') return '';
-  const atual = st === 'em_lancamento' ? 1 : FLUXO.indexOf(st);
-  return `<div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < atual || st === 'concluido' ? 'ok' : i === atual ? 'atual' : ''}">${r}</div>`).join('')}</div>`;
+// uma linha de etapas para cada parte (CIF / Folder); recebe a solicitação
+function passosHTML(s) {
+  if (!s || typeof s !== 'object' || s.status === 'recusado' || s.status === 'cancelado') return '';
+  const ps = partesDe(s);
+  if (!ps.length) return '';
+  const linha = (k) => { const at = ETAPAS.indexOf(s['st_' + k]);
+    return `<div class="passos-parte">${ps.length > 1 || k === 'cif' ? `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>` : `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>`}
+      <div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < at || s['st_' + k] === 'entregue' ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div></div>`; };
+  return ps.map(linha).join('');
 }
 
 // ---------- pílulas e linhas animadas ----------
@@ -113,9 +121,38 @@ function abrirModal(titulo, html, { peq = false, sobr = '' } = {}) {
   travarRolagem();
   return $('.modal-corpo', f);
 }
+// confirmação dentro do site (no lugar dos avisos do navegador). Abre por cima de qualquer janela.
+// confirmar('texto') -> true/false;  pedirNaTela({ titulo, texto, rotulo, longo }) -> texto digitado ou null
+function pedirNaTela({ titulo = 'Confirmar', texto = '', rotulo = '', longo = false, obrigatorio = true, valor = '', ok = 'Confirmar', perigo = false } = {}) {
+  return new Promise((resolver) => {
+    const ant = $('#confirma'); if (ant) ant.remove();
+    const f = document.createElement('div');
+    f.id = 'confirma'; f.className = 'fundo-confirma'; f.setAttribute('data-lenis-prevent', ''); f.setAttribute('role', 'alertdialog'); f.setAttribute('aria-modal', 'true');
+    f.innerHTML = `<form class="caixa-confirma">
+      <h3>${titulo}</h3>${texto ? `<p>${texto}</p>` : ''}
+      ${rotulo ? `<label>${rotulo}</label>${longo ? `<textarea id="cf-v">${esc(valor)}</textarea>` : `<input type="text" id="cf-v" value="${esc(valor)}">`}` : ''}
+      <div class="cf-acoes"><button type="button" class="pilula contorno peq" id="cf-n">Cancelar</button><button type="submit" class="pilula ${perigo ? 'vermelha' : 'escura'} peq" id="cf-s">${ok}</button></div></form>`;
+    document.body.appendChild(f);
+    const fim = (v) => { f.remove(); document.removeEventListener('keydown', esc_); resolver(v); };
+    const esc_ = (e) => { if (e.key === 'Escape') { e.stopPropagation(); fim(rotulo ? null : false); } };
+    document.addEventListener('keydown', esc_, true);
+    $('#cf-n', f).onclick = () => fim(rotulo ? null : false);
+    f.addEventListener('click', (e) => { if (e.target === f) fim(rotulo ? null : false); });
+    $('form', f).onsubmit = (e) => {
+      e.preventDefault();
+      if (!rotulo) return fim(true);
+      const v = $('#cf-v', f).value.trim();
+      if (obrigatorio && !v) { $('#cf-v', f).classList.add('erro'); $('#cf-v', f).focus(); return; }
+      fim(v);
+    };
+    setTimeout(() => (rotulo ? $('#cf-v', f) : $('#cf-s', f)).focus(), 30);
+  });
+}
+const confirmar = (texto, opcoes = {}) => pedirNaTela({ titulo: opcoes.titulo || 'Confirmar', texto, ok: opcoes.ok || 'Confirmar', perigo: !!opcoes.perigo });
 function fecharModal(trocando) { const m = $('#modal'); if (m) m.remove(); if (!trocando) liberarRolagem(); }
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if ($('#confirma')) return;
   if ($('#modal')) fecharModal(); else fecharMenu();
 });
 
@@ -312,7 +349,7 @@ function blocoCliente(c) {
   if (c.finalidade === 'uso_proprio') return `<div class="bloco-cli"><div class="cab-cli"><b>Para uso do próprio técnico</b><span>EPI's e camisetas</span></div>
     <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
   return `<div class="bloco-cli"><div class="cab-cli"><b>${esc(c.nome_cliente)}</b>
-    <span>${c.cod_cliente ? 'Cód. ' + esc(c.cod_cliente) : 'Sem cadastro'}${c.cidade ? ' · ' + esc(c.cidade) : ''}</span>
+    <span>${c.cod_cliente ? 'Cód. ' + esc(c.cod_cliente) : 'Sem cadastro'}${c.cidade ? ' · ' + esc(c.cidade) : ''}${c.cnpj ? ' · CNPJ ' + esc(c.cnpj) : ''}${c.contato ? ' · ' + esc(c.contato) : ''}${c.telefone ? ' · ' + esc(c.telefone) : ''}</span>
     <span>${ROT_FIN(c.finalidade)} em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b></span></div>
     ${c.motivo ? `<div style="padding:.6rem 1rem 0" class="sub">Motivo: ${esc(c.motivo)}</div>` : ''}
     <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;

@@ -4,30 +4,26 @@
 
 // ---------- fluxo de status (ordem e quem pode mudar) ----------
 export const STATUS = {
-  aguardando_aprovacao: 'Aguardando aprovação',
-  aprovado:             'Aprovado – aguardando lançamento',
-  em_lancamento:        'Em lançamento',
-  lancado:              'Lançado no Sankhya',
-  separado:             'Separado',
-  faturado:             'Faturado',
-  concluido:            'Enviado / concluído',
-  recusado:             'Recusado',
-  cancelado:            'Cancelado',
+  aguardando_lancamento: 'Aguardando lançamento',
+  aguardando_aprovacao:  'Aguardando aprovação',
+  aprovado:              'Aprovado',
+  confirmado:            'Confirmado no sistema',
+  carregamento:          'Aguardando carregamento',
+  concluido:             'Entregue',
+  recusado:              'Recusado',
+  cancelado:             'Cancelado',
 };
-const ATIVOS = ['aguardando_aprovacao', 'aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'];
-// ação -> [status de origem permitidos, status destino, papéis permitidos]
-const ACOES = {
-  aprovar:  [['aguardando_aprovacao'], 'aprovado', ['diretor', 'admin']],
-  recusar:  [['aguardando_aprovacao'], 'recusado', ['diretor', 'admin']],
-  assumir:  [['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'], null, ['equipe', 'admin']],
-  lancar:   [['aprovado', 'em_lancamento'], 'lancado', ['equipe', 'admin']],
-  separar:  [['lancado'], 'separado', ['equipe', 'admin']],
-  faturar:  [['lancado', 'separado'], 'faturado', ['equipe', 'admin']],
-  concluir: [['faturado'], 'concluido', ['equipe', 'admin']],
-  cancelar: [ATIVOS, 'cancelado', ['equipe', 'admin', 'tecnico']],
-  reabrir:  [['recusado', 'cancelado', 'concluido'], 'aguardando_aprovacao', ['admin']],
-  comentar: [Object.keys(STATUS), null, ['equipe', 'admin', 'diretor', 'tecnico']],
-};
+const ATIVOS = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado', 'confirmado', 'carregamento'];
+// cada parte do pedido (CIF e Folder) anda sozinha por estas etapas; a aprovação da diretoria é uma só
+const ETAPAS = ['pedido', 'lancado', 'aprovado', 'confirmado', 'carregamento', 'entregue'];
+const ROT_ETAPA = { pedido: 'Pedido', lancado: 'Lançado/Separado', aprovado: 'Aprovado', confirmado: 'Confirmado no sistema', carregamento: 'Aguardando carregamento', entregue: 'Entregue' };
+const ROT_PARTE = { cif: 'CIF', folder: 'Folder' };
+function statusGeral(stCif, stFolder) {
+  const ps = [stCif, stFolder].filter(Boolean);
+  if (!ps.length) return 'aguardando_lancamento';
+  const idx = Math.min(...ps.map((x) => ETAPAS.indexOf(x)));
+  return ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado', 'confirmado', 'carregamento', 'concluido'][idx];
+}
 const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
 // tipos de pedido (um tipo por pedido) e as categorias de item que cada um aceita
 const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner', 'adesivo'], material: ['camiseta', 'epi'] };
@@ -122,6 +118,10 @@ async function garantirEsquema(db) {
   const alt = Object.entries(novasTec).filter(([c]) => !tc.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE tecnicos ADD COLUMN ${c} ${t}`));
   const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
+  const migrarEtapas = !sc.includes('st_cif');
+  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
+  for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
   const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT' };
@@ -141,6 +141,24 @@ async function garantirEsquema(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS clientes_extra ( cod TEXT PRIMARY KEY, nome TEXT NOT NULL, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
     db.prepare('CREATE TABLE IF NOT EXISTS config ( chave TEXT PRIMARY KEY, valor TEXT )'),
   ]);
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS anexos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, nome TEXT, tamanho INTEGER, dados BLOB NOT NULL, enviado_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_anexo_sol ON anexos(solicitacao_id)'),
+    db.prepare("CREATE TABLE IF NOT EXISTS clientes_novos ( id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, cnpj TEXT, cidade TEXT, contato TEXT, telefone TEXT, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+  ]);
+  // pedidos feitos antes das etapas por parte: calcula CIF/Folder pelos itens e converte o status antigo
+  if (migrarEtapas) {
+    const sols = (await db.prepare(`SELECT s.id, s.status, (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND i.envio='CIF') ncif,
+      (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio,'FOLDER')<>'CIF') nfol FROM solicitacoes s`).all()).results;
+    const mapa = { aguardando_aprovacao: 'pedido', aprovado: 'pedido', em_lancamento: 'pedido', lancado: 'aprovado', separado: 'aprovado', faturado: 'carregamento', concluido: 'entregue' };
+    const ups = sols.map((x) => {
+      const et = mapa[x.status] || 'pedido';
+      const cif = x.ncif ? et : null, fol = x.nfol || !x.ncif ? et : null;
+      const st = ['recusado', 'cancelado'].includes(x.status) ? x.status : statusGeral(cif, fol);
+      return db.prepare('UPDATE solicitacoes SET st_cif=?, st_folder=?, status=? WHERE id=?').bind(cif, fol, st, x.id);
+    });
+    for (let i = 0; i < ups.length; i += 50) await db.batch(ups.slice(i, i + 50));
+  }
   // Spini e Neidson têm o mesmo poder: nenhum pedido fica preso a um diretor só
   await db.prepare('UPDATE solicitacoes SET diretor=NULL WHERE diretor IS NOT NULL').run();
   esquemaOk = true;
@@ -175,7 +193,8 @@ const pinValido = (p) => { const v = String(p == null ? '' : p); return v.length
 async function rota(req, env, partes) {
   const db = env.DB;
   const m = req.method;
-  const corpo = m === 'POST' ? await req.json().catch(() => ({})) : {};
+  const ehArquivo = /application\/pdf|octet-stream/.test(req.headers.get('content-type') || '');
+  const corpo = m === 'POST' && !ehArquivo ? await req.json().catch(() => ({})) : {};
   const url = new URL(req.url);
   const user = await lerToken(env, req);
   const [r0, r1, r2] = partes;
@@ -320,7 +339,6 @@ async function rota(req, env, partes) {
       else {
       if (!txt(c.nome_cliente)) falha(n + 'informe o nome do cliente.');
       if (!c.sem_cadastro && !/^\d+$/.test(txt(c.cod_cliente))) falha(n + 'informe o código do cliente (ou marque "cliente sem cadastro").');
-      if (c.sem_cadastro && !txt(c.cidade)) falha(n + 'para cliente sem cadastro, informe a cidade.');
       if (![...FINALIDADES, 'pecas', 'divulgacao'].includes(c.finalidade)) falha(n + 'escolha a finalidade.');
       if (!dataValida(c.data_teste)) falha(n + 'informe a data.');
       if (!txt(c.motivo)) falha(n + (tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'));
@@ -343,11 +361,24 @@ async function rota(req, env, partes) {
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
     const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
       .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
+    const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra')));
     const id = ins.meta.last_row_id;
+    await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, status='aguardando_lancamento' WHERE id=?")
+      .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, id).run();
     try {
       for (const c of clientes) {
-        const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo) VALUES (?,?,?,?,?,?,?)`)
-          .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500)).run();
+        const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo, cnpj, contato, telefone) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+          .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500),
+            c.sem_cadastro ? txt(c.cnpj, 20) || null : null, c.sem_cadastro ? txt(c.contato, 80) || null : null, c.sem_cadastro ? txt(c.telefone, 30) || null : null).run();
+        // cliente sem cadastro (prospecção): guarda os dados para sugerir da próxima vez
+        if (c.sem_cadastro && !c.proprio && txt(c.nome_cliente)) {
+          const nm = txt(c.nome_cliente, 120).toUpperCase();
+          const ja = await db.prepare('SELECT id FROM clientes_novos WHERE nome=?').bind(nm).first();
+          if (ja) await db.prepare('UPDATE clientes_novos SET cnpj=COALESCE(NULLIF(?,\'\'),cnpj), cidade=COALESCE(NULLIF(?,\'\'),cidade), contato=COALESCE(NULLIF(?,\'\'),contato), telefone=COALESCE(NULLIF(?,\'\'),telefone) WHERE id=?')
+            .bind(txt(c.cnpj, 20), txt(c.cidade, 80), txt(c.contato, 80), txt(c.telefone, 30), ja.id).run();
+          else await db.prepare('INSERT INTO clientes_novos (nome, cnpj, cidade, contato, telefone, origem) VALUES (?,?,?,?,?,?)')
+            .bind(nm, txt(c.cnpj, 20) || null, txt(c.cidade, 80) || null, txt(c.contato, 80) || null, txt(c.telefone, 30) || null, tec.nome).run();
+        }
         const cid = rc.meta.last_row_id;
         if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
           await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
@@ -396,55 +427,124 @@ async function rota(req, env, partes) {
     const id = parseInt(r1, 10);
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
+    let anx = { results: [] };
     const [cl, it, hi, tec] = await db.batch([
       db.prepare('SELECT * FROM sol_clientes WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM sol_itens WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
-    ]);
+      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
+    ]).then((r) => r.length === 4 ? [...r, { results: [] }] : r).then((r) => { anx = r[4]; return r; });
     const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
-    return json({ ...s, clientes, historico: hi.results, tecnico: tec.results[0] || null });
+    const parse = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
+    // o técnico não vê o espelho (tem preço); a equipe e a diretoria veem
+    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: papel === 'tecnico' ? [] : anx.results });
   }
 
   if (r0 === 'solicitacoes' && r1 && r2 === 'acao' && m === 'POST') {
     const papel = exigir(user);
-    const id = parseInt(r1, 10);
-    const acao = corpo.acao;
-    const regra = ACOES[acao];
-    if (!regra) falha('Ação desconhecida.');
-    const [origens, destino, papeis] = regra;
-    if (!papeis.includes(papel)) falha('Você não tem permissão para essa ação.', 403);
+    const id = parseInt(r1, 10), acao = corpo.acao, parte = corpo.parte === 'cif' ? 'cif' : corpo.parte === 'folder' ? 'folder' : null;
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
-    if (papel === 'tecnico' && acao === 'cancelar' && s.status !== 'aguardando_aprovacao') falha('Só é possível cancelar antes da aprovação. Fale com a equipe.');
-    if (!origens.includes(s.status)) falha(`Não é possível "${acao}" com a solicitação em "${STATUS[s.status]}".`);
+    const pode = (...ps) => { if (!ps.includes(papel)) falha('Você não tem permissão para essa ação.', 403); };
     const quem = papel === 'tecnico' ? `Téc. ${user.nome}` : user.nome;
     const obs = txt(corpo.obs, 500);
+    let st = { cif: s.st_cif, folder: s.st_folder };
     const sets = ["atualizado_em=datetime('now')"], args = [];
-    let detalhe = obs;
-    if (destino) { sets.push('status=?'); args.push(destino); }
-    if (acao === 'aprovar') { sets.push("aprovado_por=?", "aprovado_em=datetime('now')"); args.push(user.nome); }
-    if (acao === 'recusar') { if (!obs) falha('Informe o motivo da recusa.'); sets.push('motivo_recusa=?'); args.push(obs); }
-    if (acao === 'assumir' || ((acao === 'lancar' || acao === 'separar' || acao === 'faturar') && !s.responsavel_id)) {
+    let nomeAcao = '', detalhe = obs, statusFinal = null;
+    const exigeParte = (de) => {
+      if (!parte || !st[parte]) falha('Escolha a parte do pedido (CIF ou Folder).');
+      if (st[parte] !== de) falha(`A parte ${ROT_PARTE[parte]} está em "${ROT_ETAPA[st[parte]]}".`);
+    };
+    const avancar = (para) => { st[parte] = para; };
+    const ativo = ATIVOS.includes(s.status);
+    if (acao === 'assumir') {
+      pode('equipe', 'admin'); if (!ativo) falha('Este pedido não está em andamento.');
       sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome);
-      if (acao === 'assumir' && s.status === 'aprovado') { sets.push('status=?'); args.push('em_lancamento'); }
-      if (acao === 'assumir' && s.responsavel_id && s.responsavel_id !== user.id) detalhe = `No lugar de ${s.responsavel_nome} (etapa: ${STATUS[s.status]})` + (obs ? ` — ${obs}` : '');
-    }
-    if (acao === 'lancar') {
-      const n = txt(corpo.num_orcamento, 20); if (!n) falha('Informe o nº do orçamento/pedido no Sankhya.');
-      sets.push('num_orcamento=?'); args.push(n); detalhe = `Orçamento ${n}` + (obs ? ` — ${obs}` : '');
-    }
-    if (acao === 'faturar') {
-      const n = txt(corpo.num_nota, 20); if (!n) falha('Informe o nº da nota fiscal.');
-      sets.push('num_nota=?'); args.push(n); detalhe = `NF ${n}` + (obs ? ` — ${obs}` : '');
-    }
-    if (acao === 'comentar' && !obs) falha('Escreva o comentário.');
-    const nomes = { aprovar: 'Aprovou', recusar: 'Recusou', assumir: 'Assumiu o envio', lancar: 'Lançou no Sankhya', separar: 'Marcou como separado', faturar: 'Faturou', concluir: 'Marcou como enviado/concluído', cancelar: 'Cancelou', reabrir: 'Reabriu', comentar: 'Comentou' };
+      nomeAcao = 'Assumiu o pedido';
+      if (s.responsavel_id && s.responsavel_id !== user.id) detalhe = `No lugar de ${s.responsavel_nome} (${STATUS[s.status]})` + (obs ? ` — ${obs}` : '');
+    } else if (acao === 'lancar') {
+      pode('equipe', 'admin'); if (['recusado', 'cancelado'].includes(s.status)) falha('Este pedido não está em andamento.');
+      exigeParte('pedido');
+      if (parte === 'cif') {
+        const esp = await db.prepare("SELECT id FROM anexos WHERE solicitacao_id=? AND tipo='espelho' LIMIT 1").bind(id).first();
+        if (!esp) falha('Anexe o PDF do espelho do orçamento antes de marcar a parte CIF como lançada.');
+      }
+      avancar('lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CIF (espelho anexado)' : 'Separou a parte Folder';
+      if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
+    } else if (acao === 'aprovar') {
+      pode('diretor', 'admin');
+      if (statusGeral(st.cif, st.folder) !== 'aguardando_aprovacao' || !ativo) falha('O pedido só pode ser aprovado depois que a equipe lançar/separar todas as partes.');
+      for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'aprovado';
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou';
+    } else if (acao === 'recusar') {
+      pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
+      if (!obs) falha('Informe o motivo da recusa.');
+      sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = 'Recusou';
+    } else if (acao === 'confirmar') {
+      pode('equipe', 'admin'); exigeParte('aprovado'); avancar('confirmado'); nomeAcao = `Confirmou no sistema a parte ${ROT_PARTE[parte]}`;
+    } else if (acao === 'carregar') {
+      pode('equipe', 'admin'); exigeParte('confirmado'); avancar('carregamento'); nomeAcao = `Parte ${ROT_PARTE[parte]} aguardando carregamento`;
+    } else if (acao === 'entregar') {
+      pode('tecnico', 'admin'); exigeParte('carregamento');
+      const rel = { completo: !!corpo.completo, faltou: txt(corpo.faltou, 300), errado: txt(corpo.errado, 300), obs };
+      if (!rel.completo && !rel.faltou && !rel.errado && !obs) falha('Conte o que faltou ou veio errado.');
+      sets.push(`entrega_${parte}=?`); args.push(JSON.stringify({ ...rel, quando: new Date().toISOString().replace('T', ' ').slice(0, 19), quem }));
+      avancar('entregue');
+      nomeAcao = `Confirmou a entrega da parte ${ROT_PARTE[parte]}` + (rel.completo ? '' : ' (com problema)');
+      detalhe = rel.completo ? (obs || 'Recebeu tudo certo') : [rel.faltou && `Faltou: ${rel.faltou}`, rel.errado && `Erro da equipe: ${rel.errado}`, obs].filter(Boolean).join(' · ');
+    } else if (acao === 'cancelar') {
+      pode('equipe', 'admin', 'tecnico'); if (!ativo) falha('Este pedido não está em andamento.');
+      if (papel === 'tecnico' && !['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só é possível cancelar antes da aprovação. Fale com a equipe.');
+      statusFinal = 'cancelado'; nomeAcao = 'Cancelou';
+    } else if (acao === 'reabrir') {
+      pode('admin'); if (!['recusado', 'cancelado', 'concluido'].includes(s.status)) falha('Só dá para reabrir pedido recusado, cancelado ou entregue.');
+      for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
+      nomeAcao = 'Reabriu';
+    } else if (acao === 'comentar') {
+      if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
+    } else falha('Ação desconhecida.');
+    if (!['assumir', 'comentar', 'recusar', 'cancelar'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
+    const novo = statusFinal || (['assumir', 'comentar'].includes(acao) ? s.status : statusGeral(st.cif, st.folder));
+    sets.push('status=?'); args.push(novo);
+    await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
+    return json({ ok: true, status: novo });
+  }
+
+  // espelho do orçamento (PDF gerado no Sankhya): a equipe anexa, a diretoria e a equipe veem
+  if (r0 === 'solicitacoes' && r1 && r2 === 'espelho' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
+    const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!s) falha('Solicitação não encontrada.', 404);
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (!buf.length) falha('Arquivo vazio.');
+    if (buf.length > 1900000) falha('O PDF passa de 1,9 MB. Gere o espelho de novo ou reduza o arquivo.');
+    if (String.fromCharCode(...buf.slice(0, 4)) !== '%PDF') falha('O arquivo precisa ser um PDF.');
+    const nome = txt(decodeURIComponent(req.headers.get('x-nome') || 'espelho.pdf'), 120);
     await db.batch([
-      db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id),
-      historico(db, id, quem, nomes[acao], detalhe),
+      db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'espelho', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
+      historico(db, id, user.nome, 'Anexou o espelho do orçamento', nome),
     ]);
     return json({ ok: true });
+  }
+  if (r0 === 'anexos' && r1 && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'diretor');
+    const a = await db.prepare('SELECT nome, dados FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
+    if (!a) falha('Arquivo não encontrado.', 404);
+    const bytes = a.dados instanceof ArrayBuffer ? new Uint8Array(a.dados) : new Uint8Array(a.dados);
+    return new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${encodeURIComponent(a.nome || 'espelho.pdf')}"`, 'cache-control': 'no-store' } });
+  }
+  if (r0 === 'anexos' && r1 && m === 'DELETE') {
+    exigir(user, 'equipe', 'admin');
+    const a = await db.prepare('SELECT solicitacao_id, nome FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
+    if (!a) falha('Arquivo não encontrado.', 404);
+    await db.batch([db.prepare('DELETE FROM anexos WHERE id=?').bind(parseInt(r1, 10)), historico(db, a.solicitacao_id, user.nome, 'Removeu o espelho', a.nome)]);
+    return json({ ok: true });
+  }
+  if (r0 === 'clientes-novos' && m === 'GET') {
+    exigir(user);
+    return json((await db.prepare('SELECT nome, cnpj, cidade, contato, telefone FROM clientes_novos ORDER BY nome').all()).results);
   }
 
   if (r0 === 'solicitacoes' && r1 && r2 === 'folder' && m === 'POST') {
@@ -629,15 +729,15 @@ async function rota(req, env, partes) {
   // --- exportar (planilha) ---
   if (r0 === 'exportar' && m === 'GET') {
     exigir(user, 'equipe', 'admin', 'diretor');
-    const r = await db.prepare(`SELECT s.id, s.criado_em, s.status, s.tecnico_cod, s.tecnico_nome, t.papel, t.regiao, t.plt_cod, t.plt_nome, s.folder_caixas, s.diretor, s.aprovado_por, s.responsavel_nome,
-        s.num_orcamento, s.num_nota, c.cod_cliente, c.nome_cliente, c.cidade, c.finalidade, c.data_teste, c.motivo,
-        i.cod_produto, i.descricao, i.qtd, i.unidade
+    const r = await db.prepare(`SELECT s.id, s.criado_em, s.status, s.tecnico_cod, s.tecnico_nome, t.papel, t.regiao, t.plt_cod, t.plt_nome, s.folder_caixas, s.st_cif, s.st_folder, s.aprovado_por, s.responsavel_nome,
+        c.cod_cliente, c.nome_cliente, c.cidade, c.finalidade, c.data_teste, c.motivo,
+        i.cod_produto, i.descricao, i.qtd, i.unidade, i.envio
       FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id JOIN sol_clientes c ON c.solicitacao_id=s.id JOIN sol_itens i ON i.cliente_id=c.id
       ORDER BY s.id DESC, c.id, i.id LIMIT 20000`).all();
-    const cols = ['id', 'criado_em', 'status', 'tecnico_cod', 'tecnico_nome', 'papel', 'regiao', 'plt_cod', 'plt_nome', 'folder_caixas', 'diretor', 'aprovado_por', 'responsavel_nome', 'num_orcamento', 'num_nota',
-      'cod_cliente', 'nome_cliente', 'cidade', 'finalidade', 'data_teste', 'motivo', 'cod_produto', 'descricao', 'qtd', 'unidade'];
+    const cols = ['id', 'criado_em', 'status', 'tecnico_cod', 'tecnico_nome', 'papel', 'regiao', 'plt_cod', 'plt_nome', 'folder_caixas', 'st_cif', 'st_folder', 'aprovado_por', 'responsavel_nome',
+      'cod_cliente', 'nome_cliente', 'cidade', 'finalidade', 'data_teste', 'motivo', 'cod_produto', 'descricao', 'qtd', 'unidade', 'envio'];
     const esc = (v) => { const s = v == null ? '' : String(v); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const linhas = r.results.map((x) => cols.map((c) => esc(c === 'status' ? STATUS[x.status] : x[c])).join(';'));
+    const linhas = r.results.map((x) => cols.map((c) => esc(c === 'status' ? STATUS[x.status] : (c === 'st_cif' || c === 'st_folder') ? ROT_ETAPA[x[c]] || '' : x[c])).join(';'));
     return new Response('﻿' + [cols.join(';'), ...linhas].join('\r\n'), {
       headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="solicitacoes_amostras.csv"' },
     });

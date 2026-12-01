@@ -127,31 +127,20 @@ function trocarSenha() {
   };
 }
 function pedirTexto(titulo, rotulo, { obrigatorio = true, longo = false, valor = '' } = {}) {
-  return new Promise((ok) => {
-    const c = abrirModal(titulo, `<form id="f-p"><label>${rotulo}</label>
-      ${longo ? `<textarea id="p-v">${esc(valor)}</textarea>` : `<input type="text" id="p-v" value="${esc(valor)}">`}
-      <div class="acoes" style="justify-content:space-between"><button type="button" class="link-sub" id="p-c">Cancelar</button>${pilula('Confirmar', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Confirmação' });
-    $('#p-v', c).focus();
-    $('#p-c', c).onclick = () => { fecharModal(); ok(null); };
-    $('.fechar').addEventListener('click', () => ok(null));
-    $('#f-p', c).onsubmit = (e) => {
-      e.preventDefault(); const v = $('#p-v').value.trim();
-      if (obrigatorio && !v) { toast('Preencha o campo.', 'erro'); return; }
-      fecharModal(); ok(v);
-    };
-  });
+  return pedirNaTela({ titulo, rotulo, obrigatorio, longo, valor });
 }
 
 // ---------------- solicitações ----------------
+const EM_ANDAMENTO = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado', 'confirmado', 'carregamento'];
+const temParte = (s, et) => partesDe(s).some((k) => s['st_' + k] === et);
 const GRUPOS = [
+  ['aguardando_lancamento', 'Para lançar / separar', (s) => s.status === 'aguardando_lancamento'],
   ['aguardando_aprovacao', 'Aguardando aprovação', (s) => s.status === 'aguardando_aprovacao'],
-  ['aprovado', 'Aprovadas (sem dono)', (s) => s.status === 'aprovado'],
-  ['em_lancamento', 'Em lançamento', (s) => s.status === 'em_lancamento'],
-  ['lancado', 'Lançadas', (s) => s.status === 'lancado'],
-  ['separado', 'Separadas', (s) => s.status === 'separado'],
-  ['faturado', 'Faturadas', (s) => s.status === 'faturado'],
-  ['ativos', 'Todas em andamento', (s) => !['concluido', 'recusado', 'cancelado'].includes(s.status)],
-  ['concluido', 'Enviadas', (s) => s.status === 'concluido'],
+  ['p_confirmar', 'Para confirmar no sistema', (s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'aprovado')],
+  ['p_carregar', 'Para liberar carregamento', (s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'confirmado')],
+  ['carregamento', 'Aguardando entrega', (s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'carregamento')],
+  ['ativos', 'Todas em andamento', (s) => EM_ANDAMENTO.includes(s.status)],
+  ['concluido', 'Entregues', (s) => s.status === 'concluido'],
   ['encerradas', 'Recusadas / canceladas', (s) => ['recusado', 'cancelado'].includes(s.status)],
   ['todas', 'Todas', () => true],
 ];
@@ -160,17 +149,17 @@ async function telaSolicitacoes() {
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
   const primeiro = (eu.nome || '').split(' ')[0];
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
-  const semDono = todas.filter((s) => s.status === 'aprovado').length;
-  const fat = todas.filter((s) => s.status === 'faturado').length;
-  const andamento = todas.filter((s) => ['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status)).length;
+  const semDono = todas.filter((s) => s.status === 'aguardando_lancamento').length;
+  const fat = todas.filter((s) => temParte(s, 'carregamento')).length;
+  const andamento = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length;
   // título: o que precisa da pessoa agora; quando não há nada, mostra o que segue em andamento (não parece que acabou tudo)
   const foco = papel() === 'diretor'
     ? (pend ? [pend, pend === 1 ? 'pedido esperando' : 'pedidos esperando', 'sua aprovação.'] : ['Nada', 'para aprovar agora.', `${andamento} em andamento.`])
-    : (semDono ? [semDono, semDono === 1 ? 'pedido aprovado' : 'pedidos aprovados', 'esperando dono.'] : ['Nenhum', 'pedido sem dono.', `${andamento} em andamento.`]);
+    : (semDono ? [semDono, semDono === 1 ? 'pedido para' : 'pedidos para', 'lançar ou separar.'] : ['Nada', 'para lançar agora.', `${andamento} em andamento.`]);
   const DICAS = [
     { cap: 'Aguardando aprovação', tt: `${pend} pedido${pend === 1 ? '' : 's'}`, f: 'aguardando_aprovacao' },
-    { cap: 'Aprovados sem dono', tt: `${semDono} para assumir`, f: 'aprovado' },
-    { cap: 'Faturados', tt: `${fat} para enviar`, f: 'faturado' },
+    { cap: 'Para lançar', tt: `${semDono} pedido(s)`, f: 'aguardando_lancamento' },
+    { cap: 'Aguardando entrega', tt: `${fat} pedido(s)`, f: 'carregamento' },
   ];
   app.innerHTML = `
   <section class="hero" id="hero" style="--alt-hero:82lvh">
@@ -241,36 +230,41 @@ async function telaSolicitacoes() {
 function desenharResumo() {
   const box = $('#resumo'); if (!box) return;
   const k = (f) => todas.filter(f).length;
-  const andamento = (s) => ['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status);
   const cont = [
+    ['aguardando_lancamento', 'Para lançar / separar', k((s) => s.status === 'aguardando_lancamento')],
     ['aguardando_aprovacao', 'Aguardando aprovação', k((s) => s.status === 'aguardando_aprovacao')],
-    ['aprovado', 'Sem dono', k((s) => s.status === 'aprovado')],
-    ['ativos', 'Em andamento', k(andamento)],
-    ['faturado', 'Para enviar', k((s) => s.status === 'faturado')],
+    ['p_confirmar', 'Confirmar ou liberar', k((s) => EM_ANDAMENTO.includes(s.status) && (temParte(s, 'aprovado') || temParte(s, 'confirmado')))],
+    ['carregamento', 'Aguardando entrega', k((s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'carregamento'))],
   ];
-  let titulo, lista, vazio = '';
+  const quente = papel() === 'diretor' ? ['aguardando_aprovacao'] : ['aguardando_lancamento', 'p_confirmar'];
+  let titulo, lista, vazio = '', filtroVer = 'ativos';
   if (papel() === 'diretor') {
-    lista = todas.filter((s) => s.status === 'aguardando_aprovacao');
-    titulo = 'Esperando sua aprovação';
-    if (!lista.length) { titulo = 'Em andamento'; lista = todas.filter(andamento); vazio = 'Nenhum pedido em andamento.'; }
+    lista = todas.filter((s) => s.status === 'aguardando_aprovacao'); titulo = 'Esperando sua aprovação'; filtroVer = 'aguardando_aprovacao';
+    if (!lista.length) { titulo = 'Em andamento'; lista = todas.filter((s) => EM_ANDAMENTO.includes(s.status)); vazio = 'Nenhum pedido em andamento.'; filtroVer = 'ativos'; }
   } else {
-    const semDono = todas.filter((s) => s.status === 'aprovado');
-    const meus = todas.filter((s) => s.responsavel_id === eu.id && ['em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status));
+    const precisa = (s) => s.status === 'aguardando_lancamento' || temParte(s, 'pedido') || temParte(s, 'aprovado') || temParte(s, 'confirmado');
+    const semDono = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && !s.responsavel_id && precisa(s));
+    const meus = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && s.responsavel_id === eu.id && precisa(s));
     lista = [...semDono, ...meus]; titulo = semDono.length ? 'Para assumir' : meus.length ? 'Com você agora' : 'Em andamento';
-    if (!lista.length) { lista = todas.filter(andamento); vazio = 'Nenhum pedido em andamento.'; }
+    if (!lista.length) { lista = todas.filter((s) => EM_ANDAMENTO.includes(s.status)); vazio = 'Nenhum pedido em andamento.'; }
   }
   const mostrar = lista.slice(0, 4);
+  const botao = (s) => {
+    if (ehEquipe() && papel() !== 'diretor' && !s.responsavel_id && EM_ANDAMENTO.includes(s.status)) return `<button class="pilula escura peq" data-rh-ac="assumir" data-id="${s.id}">Assumir</button>`;
+    if (ehDiretor() && papel() !== 'equipe' && s.status === 'aguardando_aprovacao') return `<button class="pilula verde peq" data-rh-ver="${s.id}">Analisar</button>`;
+    return badge(s.status);
+  };
   box.innerHTML = `
-    <div class="rh-cont">${cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && (f === 'aguardando_aprovacao' || f === 'aprovado') ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('')}</div>
-    <div class="rh-cab"><span>${titulo}</span>${lista.length > 4 ? `<button type="button" class="link-sub" data-rf="${papel() === 'diretor' && titulo.startsWith('Esperando') ? 'aguardando_aprovacao' : 'ativos'}">ver todos (${lista.length})</button>` : ''}</div>
+    <div class="rh-cont">${cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && quente.includes(f) ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('')}</div>
+    <div class="rh-cab"><span>${titulo}</span>${lista.length > 4 ? `<button type="button" class="link-sub" data-rf="${filtroVer}">ver todos (${lista.length})</button>` : ''}</div>
     <ul class="rh-lista">${mostrar.map((s) => `<li data-id="${s.id}">
       <span class="idx tab">#${s.id}</span>
-      <span class="rh-t"><b>${esc(s.tecnico_nome.split(' ').slice(0, 2).join(' '))}</b><small>${esc(ROT_TIPO(s.tipo))} · ${esc((s.clientes || '').slice(0, 40))}</small></span>
-      ${papel() !== 'diretor' && s.status === 'aprovado' && ehEquipe() ? `<button class="pilula escura peq" data-rh-ac="assumir" data-id="${s.id}">Assumir</button>`
-        : papel() !== 'equipe' && s.status === 'aguardando_aprovacao' && ehDiretor() ? `<button class="pilula verde peq" data-rh-ac="aprovar" data-id="${s.id}">Aprovar</button>` : badge(s.status)}
+      <span class="rh-t"><b>${esc(s.tecnico_nome.split(' ').slice(0, 2).join(' '))}</b><small>${esc(ROT_TIPO(s.tipo))} · ${partesDe(s).map((p) => ROT_PARTE[p] + ': ' + ROT_ETAPA[s['st_' + p]]).join(' · ')}</small></span>
+      ${botao(s)}
     </li>`).join('') || `<li class="vazio">${vazio || 'Nada por aqui.'}</li>`}</ul>`;
   $$('[data-rf]', box).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); rolarPara($('#sec-lista')); }));
   $$('[data-rh-ac]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); acao(+b.dataset.id, b.dataset.rhAc); }));
+  $$('[data-rh-ver]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); abrirDetalhe(+b.dataset.rhVer); }));
   $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
 }
 function desenharNums() {
@@ -278,9 +272,9 @@ function desenharNums() {
   const k = (f) => todas.filter(f).length;
   $('#nums').innerHTML = [
     ['aguardando_aprovacao', 'Aguardando aprovação', k((s) => s.status === 'aguardando_aprovacao'), 'amarelo'],
-    ['ativos', 'Em andamento', k((s) => ['aprovado', 'em_lancamento', 'lancado', 'separado'].includes(s.status)), ''],
-    ['faturado', 'Faturadas (a enviar)', k((s) => s.status === 'faturado'), ''],
-    ['concluido', 'Enviadas no mês', k((s) => s.status === 'concluido' && (s.atualizado_em || '').startsWith(mes)), ''],
+    ['ativos', 'Em andamento', k((s) => EM_ANDAMENTO.includes(s.status)), ''],
+    ['carregamento', 'Aguardando entrega', k((s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'carregamento')), ''],
+    ['concluido', 'Entregues no mês', k((s) => s.status === 'concluido' && (s.atualizado_em || '').startsWith(mes)), ''],
   ].map(([f, r, v, c], i) => `<li class="clica" data-f="${f}" data-r style="--y:20px;--d:${i * 90}ms"><div class="n tab ${c}" data-contar="${v}">0</div><div class="r">${r}</div></li>`).join('');
   $$('#nums li').forEach((el) => (el.onclick = () => { filtroSt = el.dataset.f; desenharLista(); rolarPara($('#sec-lista')); }));
   revelar($('#nums')); contar($('#nums'));
@@ -296,67 +290,135 @@ function desenharLista() {
   if (soMeus) base = base.filter((s) => s.responsavel_id === eu.id);
   if (filtroReg) base = base.filter((s) => s.regiao === filtroReg);
   if (q) base = base.filter((s) => nq([s.id, s.tecnico_cod, s.tecnico_nome, s.clientes, s.num_orcamento, s.num_nota, s.responsavel_nome, s.regiao].join(' ')).includes(q));
+  if (!GRUPOS.some((g) => g[0] === filtroSt)) filtroSt = 'ativos';
   $('#filtros').innerHTML = GRUPOS.map(([k, r, f]) => `<button class="chip ${filtroSt === k ? 'ativo' : ''}" data-k="${k}">${r}<span class="n">${base.filter(f).length}</span></button>`).join('');
   $$('#filtros .chip').forEach((b) => (b.onclick = () => { filtroSt = b.dataset.k; desenharLista(); }));
+  if (!GRUPOS.some((g) => g[0] === filtroSt)) filtroSt = 'ativos';
   const lista = base.filter(GRUPOS.find((g) => g[0] === filtroSt)[2]);
   $('#lista').innerHTML = lista.length ? lista.map(linhaPainel).join('') : '<li class="vazio">Nada por aqui neste filtro.</li>';
   $$('#lista .item-sol').forEach((el) => (el.onclick = (e) => { if (!e.target.closest('button')) abrirDetalhe(el.dataset.id); }));
   $$('#lista [data-rapido]').forEach((b) => (b.onclick = () => acao(+b.dataset.id, b.dataset.rapido)));
+  $$('#lista [data-ver]').forEach((b) => (b.onclick = () => abrirDetalhe(+b.dataset.ver)));
   revelar($('#lista'));
 }
 function linhaPainel(s, i) {
   const d = diasAte(s.primeira_data_teste);
-  const ativo = !['concluido', 'recusado', 'cancelado', 'faturado'].includes(s.status);
+  const ativo = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado'].includes(s.status);
   const prazo = s.tipo === 'material' ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
   const podeAprovar = ehDiretor() && s.status === 'aguardando_aprovacao';
+  const etapas = EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '';
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
       <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CIF · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
-      <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}${s.num_orcamento ? `<span>Orç. <b>${esc(s.num_orcamento)}</b></span>` : ''}</div></div>
+      <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
+      ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
-      ${podeAprovar ? `<div class="rapidos"><button class="pilula verde peq" data-rapido="aprovar" data-id="${s.id}">Aprovar</button><button class="pilula vermelha peq" data-rapido="recusar" data-id="${s.id}">Recusar</button></div>` : ''}
-      ${ehEquipe() && s.status === 'aprovado' ? `<div class="rapidos"><button class="pilula escura peq" data-rapido="assumir" data-id="${s.id}">Assumir</button></div>` : ''}
+      ${podeAprovar ? `<div class="rapidos"><button class="pilula verde peq" data-ver="${s.id}">Analisar e aprovar</button></div>` : ''}
+      ${ehEquipe() && !s.responsavel_id && EM_ANDAMENTO.includes(s.status) ? `<div class="rapidos"><button class="pilula escura peq" data-rapido="assumir" data-id="${s.id}">Assumir</button></div>` : ''}
     </div>
     <span class="bola-seta">${ICONES.diag}</span>
   </div></li>`;
 }
 
-const BOTOES = { aprovar: ['Aprovar', 'verde'], recusar: ['Recusar', 'vermelha'], assumir: ['Assumir o envio', 'escura'],
-  lancar: ['Lançado no Sankhya', 'escura'], separar: ['Marcar separado', 'escura'], faturar: ['Faturado', 'verde'],
-  concluir: ['Enviado / concluído', 'verde'], cancelar: ['Cancelar', 'contorno'], reabrir: ['Reabrir', 'contorno'], comentar: ['Comentar', 'clara'] };
+const BOTOES = { aprovar: ['Aprovar pedido', 'verde'], recusar: ['Recusar', 'vermelha'], assumir: ['Assumir o pedido', 'escura'],
+  cancelar: ['Cancelar pedido', 'contorno'], reabrir: ['Reabrir', 'contorno'], comentar: ['Comentar', 'clara'] };
 function acoesPossiveis(s) {
   const st = s.status, a = [];
-  if (ehDiretor() && st === 'aguardando_aprovacao') a.push('aprovar', 'recusar');
-  if (ehEquipe()) {
-    if (['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(st) && s.responsavel_id !== eu.id) a.push('assumir');
-    if (['aprovado', 'em_lancamento'].includes(st)) a.push('lancar');
-    if (st === 'lancado') a.push('separar', 'faturar');
-    if (st === 'separado') a.push('faturar');
-    if (st === 'faturado') a.push('concluir');
-    if (!['concluido', 'recusado', 'cancelado'].includes(st)) a.push('cancelar');
-  }
+  const ativo = EM_ANDAMENTO.includes(st);
+  if (ehEquipe() && ativo && s.responsavel_id !== eu.id) a.push('assumir');
+  if (ehEquipe() && ativo) a.push('cancelar');
   if (papel() === 'admin' && ['recusado', 'cancelado', 'concluido'].includes(st)) a.push('reabrir');
   a.push('comentar');
   return a;
 }
-async function acao(id, nome) {
+// próximo passo de cada parte (CIF / Folder)
+const PROX = {
+  pedido: { cif: ['lancar', 'Marcar CIF como lançado'], folder: ['lancar', 'Marcar Folder como separado'] },
+  aprovado: { cif: ['confirmar', 'Confirmado no sistema'], folder: ['confirmar', 'Confirmado no sistema'] },
+  confirmado: { cif: ['carregar', 'Liberar para carregamento'], folder: ['carregar', 'Liberar para carregamento'] },
+};
+function andamentoHTML(s) {
+  const ps = partesDe(s);
+  if (!ps.length || ['recusado', 'cancelado'].includes(s.status)) return '';
+  const temEspelho = (s.anexos || []).some((x) => x.tipo === 'espelho');
+  const bloco = (p) => {
+    const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
+    let corpo = '';
+    if (p === 'cif' && et === 'pedido') corpo += `<p class="sub">Lance a parte CIF no Sankhya e anexe o <b>PDF do espelho do orçamento</b> (itens, quantidade e preço). A diretoria aprova olhando esse espelho.</p>`;
+    if (p === 'folder' && et === 'pedido') corpo += `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado. O Folder não precisa de espelho.</p>`;
+    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a aprovação da diretoria${ps.length > 1 ? ' (o pedido é aprovado inteiro, depois que as duas partes estiverem prontas)' : ''}.</p>`;
+    if (et === 'carregamento') corpo += `<p class="sub">Aguardando o técnico confirmar a entrega.</p>`;
+    const ent = s['entrega_' + p];
+    if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
+      ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
+    const btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status)
+      ? `<button class="pilula escura peq" data-parte="${p}" data-pa="${prox[0]}" ${p === 'cif' && et === 'pedido' && !temEspelho ? 'disabled title="Anexe o espelho antes"' : ''}>${prox[1]}</button>` : '';
+    return `<div class="parte-bloco"><div class="parte-cab"><span class="rot-parte ${p}">${ROT_PARTE[p]}</span><b>${ROT_ETAPA[et]}</b></div>${corpo}${btn ? `<div class="acoes" style="margin-top:.5rem">${btn}</div>` : ''}</div>`;
+  };
+  return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
+}
+function espelhoHTML(s) {
+  if (!s.st_cif) return '';
+  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
+  const podeAnexar = ehEquipe() && EM_ANDAMENTO.includes(s.status);
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CIF)</span>
+    <div class="espelho-box">
+      ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
+        <button class="pilula clara peq" data-ver-esp="${x.id}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
+        : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
+      ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
+      <div id="esp-visor"></div>
+    </div>`;
+}
+async function verEspelho(id, alvo) {
+  try {
+    alvo.innerHTML = '<p class="sub">Abrindo o PDF…</p>';
+    const r = await fetch('/api/anexos/' + id, { headers: { authorization: 'Bearer ' + token } });
+    if (!r.ok) throw Object.assign(new Error('Não consegui abrir o PDF.'), { status: r.status });
+    const url = URL.createObjectURL(await r.blob());
+    alvo.innerHTML = `<iframe class="visor-pdf" src="${url}" title="Espelho do orçamento"></iframe><a class="link-sub" href="${url}" target="_blank" rel="noopener">Abrir em outra aba</a>`;
+  } catch (e) { alvo.innerHTML = ''; tratarErro(e); }
+}
+function ligarAndamento(s, c) {
+  $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
+  $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => verEspelho(+b.dataset.verEsp, $('#esp-visor', c))));
+  $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
+    if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
+    try { await fetch('/api/anexos/' + b.dataset.remEsp, { method: 'DELETE', headers: { authorization: 'Bearer ' + token } }); toast('Espelho removido.', 'ok'); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+  }));
+  const env = $('#esp-env', c);
+  if (env) env.onclick = async () => {
+    const arq = $('#esp-arq', c).files[0];
+    if (!arq) return toast('Escolha o PDF do espelho.', 'erro');
+    if (arq.size > 1900000) return toast('O PDF passa de 1,9 MB. Gere o espelho de novo ou reduza o arquivo.', 'erro');
+    env.disabled = true; env.textContent = 'Enviando…';
+    try {
+      const r = await fetch(`/api/solicitacoes/${s.id}/espelho`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
+      toast('Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
+    } catch (e) { tratarErro(e); env.disabled = false; env.textContent = 'Anexar espelho'; }
+  };
+  // diretoria: já mostra o espelho mais recente para analisar
+  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
+  if (esp && ehDiretor() && s.status === 'aguardando_aprovacao') verEspelho(esp.id, $('#esp-visor', c));
+}
+async function acao(id, nome, parte) {
   const doDetalhe = !!$('#modal');
-  const corpo = { acao: nome };
+  const corpo = { acao: nome, parte };
   if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
-  if (nome === 'lancar') { corpo.num_orcamento = await pedirTexto('Lançado no Sankhya', 'Nº do orçamento / pedido'); if (corpo.num_orcamento == null) return; }
-  if (nome === 'faturar') { corpo.num_nota = await pedirTexto('Faturado', 'Nº da nota fiscal'); if (corpo.num_nota == null) return; }
   if (nome === 'comentar') { corpo.obs = await pedirTexto('Comentário', 'Escreva o comentário', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'cancelar') { corpo.obs = await pedirTexto('Cancelar solicitação #' + id, 'Motivo do cancelamento', { longo: true }); if (corpo.obs == null) return; }
-  if (nome === 'aprovar' && !confirm(`Aprovar a solicitação #${id}?`)) return;
+  if (nome === 'aprovar' && !(await confirmar(`Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`, { titulo: 'Aprovar pedido', ok: 'Aprovar' }))) return;
   if (nome === 'assumir') {
     const s = todas.find((x) => x.id === id);
-    if (s && s.responsavel_id && s.responsavel_id !== eu.id && !confirm(`O pedido #${id} está com ${s.responsavel_nome}. Assumir no lugar e continuar daqui?`)) return;
+    if (s && s.responsavel_id && s.responsavel_id !== eu.id && !(await confirmar(`O pedido #${id} está com ${esc(s.responsavel_nome)}. Assumir no lugar e continuar daqui?`, { titulo: 'Assumir pedido', ok: 'Assumir' }))) return;
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ aprovar: 'Aprovada!', recusar: 'Recusada.', assumir: 'Agora é com você!', lancar: 'Marcada como lançada.', separar: 'Marcada como separada.', faturar: 'Faturada!', concluir: 'Concluída!', cancelar: 'Cancelada.', reabrir: 'Reaberta.', comentar: 'Comentário salvo.' }[nome], 'ok');
+    toast({ aprovar: 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CIF marcado como lançado.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.' }[nome], 'ok');
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -367,7 +429,7 @@ async function abrirDetalhe(id) {
     const t = s.tecnico || {};
     const c = abrirModal(`Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
-      ${passosHTML(s.status)}
+      ${passosHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
       <div class="grade">
         <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
@@ -375,19 +437,22 @@ async function abrirDetalhe(id) {
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
         <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando a diretoria'}</div></div>
         <div class="campo"><div class="rot">Responsável pelo envio</div><div class="val">${esc(s.responsavel_nome || 'Ninguém assumiu')}</div></div>
-        ${s.num_orcamento ? `<div class="campo"><div class="rot">Orçamento Sankhya</div><div class="val">${esc(s.num_orcamento)}</div></div>` : ''}
-        ${s.num_nota ? `<div class="campo"><div class="rot">Nota fiscal</div><div class="val">${esc(s.num_nota)}</div></div>` : ''}
         ${s.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(s.data_necessaria)}</div></div>` : ''}
       </div>
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(s.observacao)}</p>` : ''}
+      ${espelhoHTML(s)}
+      ${ehDiretor() && s.status === 'aguardando_aprovacao' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' : 'Pedido só de Folder (sem espelho).'}</span>
+        <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar pedido</button><button class="pilula vermelha peq" data-a="recusar">Recusar</button></div></div>` : ''}
+      ${andamentoHTML(s)}
       ${separacaoHTML(s)}
-      ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && ['em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você na mesma etapa e fica registrado no histórico.</div>` : ''}
+      ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && EM_ANDAMENTO.includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você nas mesmas etapas e fica registrado no histórico.</div>` : ''}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
       <div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}`, { sobr: ROT_TIPO(s.tipo) });
-    $$('#botoes [data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+    $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+    ligarAndamento(s, c);
     $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
     ligarSeparacao(s, c);
     $('#cp-cod', c).onclick = () => copiar(s.clientes.map((cl) => `${cl.cod_cliente || 'SEM CAD.'} ${cl.nome_cliente}\n` + cl.itens.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n')).join('\n\n'));
@@ -581,7 +646,7 @@ function desenharTecnicos() {
   }));
   const ta = $('#todos-aleatorio');
   if (ta) ta.onclick = async () => {
-    if (!confirm(`Gerar senhas aleatórias para as ${semSenha.length} pessoas sem senha? Elas aparecem na próxima tela para vocês anotarem.`)) return;
+    if (!(await confirmar(`Gerar senhas aleatórias para as ${semSenha.length} pessoas sem senha? Elas aparecem na próxima tela para vocês anotarem.`))) return;
     try {
       const novos = [];
       for (const t of semSenha) { const r = await chamar(`tecnicos/${t.id}/pin`, { metodo: 'POST', corpo: {} }); novos.push({ ...t, pin: r.pin }); }
@@ -779,7 +844,7 @@ function aplicarListaSenhas() {
       const corpo = { linhas: sel.filter((x) => x.v && x.v !== 'novo').map((x) => ({ id: +x.v, senha: x.l.senha })),
         novos: sel.filter((x) => x.v === 'novo').map((x) => ({ nome: x.l.nome, senha: x.l.senha })), apagarOutros: !!($('#ls-apagar', c) || {}).checked };
       if (!corpo.linhas.length && !corpo.novos.length) return toast('Nenhuma linha escolhida.', 'erro');
-      if (!confirm(`Definir ${corpo.linhas.length + corpo.novos.length} senhas${corpo.apagarOutros ? ' e apagar a senha de quem não está na lista' : ''}?`)) return;
+      if (!(await confirmar(`Definir ${corpo.linhas.length + corpo.novos.length} senhas${corpo.apagarOutros ? ' e apagar a senha de quem não está na lista' : ''}?`, { titulo: 'Aplicar senhas', ok: 'Aplicar' }))) return;
       b.disabled = true;
       try {
         const r = await chamar('tecnicos/senhas', { metodo: 'POST', corpo });
@@ -843,7 +908,7 @@ async function baseClientes() {
       if (lista.length < 100) throw new Error(`Só encontrei ${lista.length} clientes. Confira o arquivo.`);
       const vistos = new Map(); lista.forEach(([cod, nome]) => vistos.set(cod, nome));
       const tudo = [...vistos].sort((a, b) => a[1].localeCompare(b[1]));
-      if (!confirm(`Substituir a base por ${tudo.length.toLocaleString('pt-BR')} clientes?`)) { prog(''); b.disabled = false; return; }
+      if (!(await confirmar(`Substituir a base por ${tudo.length.toLocaleString('pt-BR')} clientes?`, { titulo: 'Atualizar base', ok: 'Substituir' }))) { prog(''); b.disabled = false; return; }
       const extra = (await chamar('clientes?so=extra')).extra || [];
       const naBase = extra.filter(([cod]) => vistos.has(parseInt(cod, 10))).map(([cod]) => cod);
       const tam = 8000, total = Math.ceil(tudo.length / tam);

@@ -181,7 +181,7 @@ async function telaInicio() {
           ${pilula('Nova solicitação', { id: 'nova', cls: 'escura' })}
           <button class="pilula contorno" id="ver-lista">Minhas solicitações</button>
         </div>
-        ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button></div>` : ''}
+        ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button> <button class="link-sub descartar" id="descartar">Excluir</button></div>` : ''}
       </div>
       <div class="dir">
         <div class="resumo-hero" id="resumo" data-r style="--y:16px;--s:.97;--d:400ms"><div class="rh-cab"><span>Suas solicitações</span></div><ul class="rh-lista"><li class="vazio">Carregando…</li></ul></div>
@@ -210,6 +210,7 @@ async function telaInicio() {
   $('#ver-lista').onclick = () => rolarPara($('#minhas'));
   $('#trocar-pin').onclick = trocarPin;
   if (rasc) $('#continuar').onclick = () => novaSolicitacao(true);
+  if (rasc) $('#descartar').onclick = descartarRascunho;
   try {
     minhas = await api('solicitacoes', { token });
     const n = (f) => minhas.filter(f).length;
@@ -217,9 +218,9 @@ async function telaInicio() {
     desenharResumoTec();
     $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
     $('#nums').innerHTML = [
-      [n((s) => s.status === 'aguardando_aprovacao'), 'Aguardando aprovação', 'amarelo'],
-      [n((s) => ['aprovado', 'em_lancamento', 'lancado', 'separado'].includes(s.status)), 'Em separação', ''],
-      [n((s) => ['faturado', 'concluido'].includes(s.status)), 'Faturadas / enviadas', ''],
+      [n((s) => ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)), 'Em preparação', 'amarelo'],
+      [n((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), 'Aprovadas, a caminho', ''],
+      [n((s) => s.status === 'concluido'), 'Entregues', ''],
       [minhas.length, 'Solicitações no total', ''],
     ].map(([v, r, c], i) => `<li data-r style="--y:20px;--d:${i * 90}ms"><div class="n tab ${c}" data-contar="${v}">0</div><div class="r">${r}</div></li>`).join('');
     $('#lista').innerHTML = minhas.length ? minhas.map(linhaSol).join('') : '<li class="vazio">Você ainda não fez nenhuma solicitação por aqui. Toque em <b>Nova solicitação</b> para começar.</li>';
@@ -241,10 +242,12 @@ function desenharResumoTec() {
   const box = $('#resumo'); if (!box) return;
   const n = (f) => minhas.filter(f).length;
   const ativas = minhas.filter((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
-  const cont = [['Aguardando aprovação', n((s) => s.status === 'aguardando_aprovacao')], ['Em andamento', n((s) => ['aprovado', 'em_lancamento', 'lancado', 'separado', 'faturado'].includes(s.status))], ['Enviadas', n((s) => s.status === 'concluido')]];
+  const cont = [['Em preparação', n((s) => ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status))], ['Aprovadas, a caminho', n((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status))], ['Entregues', n((s) => s.status === 'concluido')]];
+  const confirmar_ = minhas.filter((s) => partesDe(s).some((p) => s['st_' + p] === 'carregamento') && !['recusado', 'cancelado'].includes(s.status));
   const lista = (ativas.length ? ativas : minhas).slice(0, 4);
   box.innerHTML = `
     <div class="rh-cont tres">${cont.map(([r, v]) => `<div class="rh-n"><b class="tab">${v}</b><span>${r}</span></div>`).join('')}</div>
+    ${confirmar_.length ? `<div class="aviso-entrega">Chegou? Confirme a entrega de <b>${confirmar_.length}</b> solicitaç${confirmar_.length === 1 ? 'ão' : 'ões'}: toque nela e diga se veio tudo certo.</div>` : ''}
     <div class="rh-cab"><span>${ativas.length ? 'Em andamento' : 'Últimas solicitações'}</span>${minhas.length > 4 ? '<button type="button" class="link-sub" id="rh-todas">ver todas</button>' : ''}</div>
     <ul class="rh-lista">${lista.map((s) => `<li data-id="${s.id}"><span class="idx tab">#${s.id}</span>
       <span class="rh-t"><b>${esc(ROT_TIPO(s.tipo))}</b><small>${s.tipo === 'material' ? 'Para você' : esc((s.clientes || '').slice(0, 42))}</small></span>${badge(s.status)}</li>`).join('')
@@ -256,36 +259,71 @@ function linhaSol(s, k) {
   return `<li data-r style="--y:24px;--d:${Math.min(k, 8) * 80}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : esc(s.clientes || '')}</div>
-      <div class="meta"><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span>${s.num_nota ? `<span>NF <b>${esc(s.num_nota)}</b></span>` : ''}</div>
-      ${passosHTML(s.status)}</div>
+      <div class="meta"><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
+      ${passosHTML(s)}</div>
     <div class="lado">${badge(s.status)}</div>
     <span class="bola-seta">${ICONES.diag}</span>
   </div></li>`;
+}
+// o técnico confirma a entrega de cada parte (CIF / Folder) e conta se faltou algo ou veio errado
+function entregaHTML(s) {
+  const ps = partesDe(s); if (!ps.length || ['recusado', 'cancelado'].includes(s.status)) return '';
+  const blocos = ps.map((p) => {
+    const et = s['st_' + p], ent = s['entrega_' + p], rot = ps.length > 1 ? `a parte <b>${ROT_PARTE[p]}</b>` : 'o pedido';
+    if (et === 'carregamento') return `<div class="entrega-box" data-ent="${p}">
+      <b>${ps.length > 1 ? ROT_PARTE[p] + ': chegou?' : 'Chegou?'}</b><span class="sub">Quando receber ${rot}, confirme aqui.</span>
+      <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-ok>Recebi tudo certo</button><button class="pilula contorno peq" data-prob>Teve problema</button></div>
+      <div class="ent-prob oculto"><label>O que faltou? (opcional)</label><input type="text" data-faltou placeholder="Ex.: 1 bombona de SH 2000">
+        <label>Veio algo errado? (erro da equipe, opcional)</label><input type="text" data-errado placeholder="Ex.: veio 6x2L em vez de 4x5L">
+        <label>Observação (opcional)</label><input type="text" data-obs placeholder="Ex.: caixa chegou amassada">
+        <div class="acoes"><button class="pilula escura peq" data-enviar>Enviar para a equipe</button></div></div></div>`;
+    if (et === 'entregue' && ent) return `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}"><b>${ps.length > 1 ? ROT_PARTE[p] + ': ' : ''}${ent.completo ? 'entrega confirmada, veio tudo certo.' : 'entrega confirmada com problema.'}</b>
+      ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Veio errado: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}</div>`;
+    return '';
+  }).filter(Boolean);
+  return blocos.length ? `<span class="rot-campo" style="margin-top:1.5rem">Entrega</span><div class="entregas">${blocos.join('')}</div>` : '';
+}
+function ligarEntrega(s, raiz) {
+  $$('[data-ent]', raiz).forEach((box) => {
+    const parte = box.dataset.ent;
+    const enviar = async (corpo) => {
+      try { await api(`solicitacoes/${s.id}/acao`, { metodo: 'POST', token, corpo: { acao: 'entregar', parte, ...corpo } }); toast('Obrigado! A equipe foi avisada.', 'ok'); fecharModal(); telaInicio(); }
+      catch (e) { tratarErro(e); }
+    };
+    $('[data-ok]', box).onclick = async () => { if (await confirmar('Confirmar que você recebeu tudo certo?', { titulo: 'Confirmar entrega', ok: 'Recebi tudo' })) enviar({ completo: true }); };
+    $('[data-prob]', box).onclick = () => { $('.ent-prob', box).classList.remove('oculto'); $('[data-faltou]', box).focus(); };
+    $('[data-enviar]', box).onclick = () => {
+      const faltou = $('[data-faltou]', box).value.trim(), errado = $('[data-errado]', box).value.trim(), obs = $('[data-obs]', box).value.trim();
+      if (!faltou && !errado && !obs) return toast('Conte o que faltou ou veio errado.', 'erro');
+      enviar({ completo: false, faltou, errado, obs });
+    };
+  });
 }
 async function verSolicitacao(id) {
   try {
     const s = await api('solicitacoes/' + id, { token });
     const corpo = abrirModal(`Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">${badge(s.status)}<span class="sub">Feita em ${fmtDataHora(s.criado_em)}</span></div>
-      ${passosHTML(s.status)}
+      ${passosHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
-      ${s.aprovado_por || s.responsavel_nome || s.num_nota || s.data_necessaria ? `<div class="grade">
+      ${s.aprovado_por || s.responsavel_nome || s.data_necessaria ? `<div class="grade">
         ${s.aprovado_por ? `<div class="campo"><div class="rot">Aprovado por</div><div class="val">${esc(s.aprovado_por)}</div></div>` : ''}
         ${s.responsavel_nome ? `<div class="campo"><div class="rot">Quem está cuidando</div><div class="val">${esc(s.responsavel_nome)}</div></div>` : ''}
-        ${s.num_nota ? `<div class="campo"><div class="rot">Nota fiscal</div><div class="val">${esc(s.num_nota)}</div></div>` : ''}
         ${s.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(s.data_necessaria)}</div></div>` : ''}
       </div>` : '<div style="height:1rem"></div>'}
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação:</b> ${esc(s.observacao)}</p>` : ''}
+      ${entregaHTML(s)}
       <span class="rot-campo" style="margin-top:1.5rem">Andamento</span>
       ${historicoHTML(s.historico)}
       <div class="acoes">
         ${pilula('Repetir este pedido', { id: 'repetir', cls: 'escura' })}
-        ${s.status === 'aguardando_aprovacao' ? '<button class="pilula vermelha peq" id="cancelar">Cancelar solicitação</button>' : ''}
+        ${['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status) ? '<button class="pilula vermelha peq" id="cancelar">Cancelar solicitação</button>' : ''}
       </div>`, { sobr: ROT_TIPO(s.tipo) });
+    ligarEntrega(s, corpo);
     const c = $('#cancelar', corpo);
     if (c) c.onclick = async () => {
-      if (!confirm('Cancelar esta solicitação?')) return;
+      if (!(await confirmar('Cancelar esta solicitação? A equipe deixa de preparar o envio.', { titulo: 'Cancelar solicitação', ok: 'Cancelar solicitação', perigo: true }))) return;
       try { await api(`solicitacoes/${s.id}/acao`, { metodo: 'POST', token, corpo: { acao: 'cancelar' } }); fecharModal(); toast('Solicitação cancelada.', 'ok'); telaInicio(); }
       catch (e) { tratarErro(e); }
     };
@@ -352,6 +390,12 @@ function telaTipo(tid = '') {
   $$('[data-tipo]').forEach((b) => (b.onclick = () => { form = formVazio(b.dataset.tipo, tid); salvarRascunho(); desenharForm(); }));
 }
 const salvarRascunho = () => guardar(chRasc(), form);
+// apaga a solicitação que o técnico começou e não vai mais enviar
+async function descartarRascunho() {
+  if (!(await confirmar('Excluir a solicitação que você começou? O que foi preenchido será apagado.', { titulo: 'Excluir solicitação', ok: 'Excluir', perigo: true }))) return;
+  guardar(chRasc(), null); form = null; toast('Solicitação excluída.', 'ok');
+  if (MODO_EQUIPE) novaSolicitacao(false); else telaInicio();
+}
 const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peças para', 'o seu cliente'], divulgacao: ['Banners e adesivos', 'para o cliente'], material: ["EPI's e camisetas", 'para você'] };
 const TEXTO_TIPO = {
   amostra: 'Preencha um bloco para cada cliente: código, data do teste, o motivo e os produtos.',
@@ -383,15 +427,15 @@ function desenharForm() {
       <textarea id="obs" placeholder="Ex.: entregar junto com o pedido do cliente, enviar para outro endereço…">${esc(form.observacao)}</textarea>
     </div>
     <div class="acoes" style="justify-content:space-between">
-      <span class="ajuda">O rascunho fica salvo neste aparelho até você enviar.</span>
+      <span class="ajuda">O rascunho fica salvo neste aparelho até você enviar. <button class="link-sub descartar" id="descartar-form">Excluir esta solicitação</button></span>
       ${pilula('Revisar e enviar', { id: 'revisar', cls: 'escura', seta: 'diag' })}
     </div>
   </div>`;
   finalizar('nova');
   const v = $('#voltar'); if (v) v.onclick = () => { salvarRascunho(); telaInicio(); };
-  $('#trocar-tipo').onclick = () => {
+  $('#trocar-tipo').onclick = async () => {
     const tem = form.clientes.some((c) => c.itens.length || c.nome_cliente);
-    if (tem && !confirm('Trocar o tipo apaga o que você preencheu neste pedido. Continuar?')) return;
+    if (tem && !(await confirmar('Trocar o tipo apaga o que você preencheu neste pedido. Continuar?', { titulo: 'Trocar o tipo', ok: 'Trocar', perigo: true }))) return;
     const tid = form.tecnico_id; guardar(chRasc(), null); telaTipo(tid);
   };
   if ($('#add-cli')) $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
@@ -399,6 +443,7 @@ function desenharForm() {
   $('#obs').oninput = (e) => { form.observacao = e.target.value; salvarRascunho(); };
   if (MODO_EQUIPE) $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); desenharClientes(); };
   $('#revisar').onclick = revisar;
+  $('#descartar-form').onclick = descartarRascunho;
   desenharClientes();
 }
 
@@ -412,7 +457,9 @@ function atualizarListasClientes() {} // as sugestões agora vêm da base de cli
 
 // ---------- base de clientes (compraram em 2026 + clientes novos digitados nos pedidos) ----------
 let CLIENTES = { lista: [], mapa: new Map() };
+let NOVOS = []; // clientes sem cadastro já digitados (nome, cnpj, cidade, contato, telefone)
 async function carregarClientes() {
+  api('clientes-novos', { token }).then((r) => (NOVOS = r || [])).catch(() => {});
   let cache = null;
   try { cache = JSON.parse(localStorage.getItem('clientes_cache') || 'null'); } catch {}
   try {
@@ -461,15 +508,21 @@ function desenharClientes() {
   <div class="cliente bloco" data-i="${i}">
     <div class="topo-b"><h3><span class="num">${i + 1}</span>Cliente</h3>
       ${form.clientes.length > 1 ? `<button class="remover" data-rem-cli="${i}">Remover</button>` : ''}</div>
-    <div class="linha">
+    ${c.sem_cadastro ? '' : `<div class="linha">
       <div style="flex:0 0 9rem;min-width:8rem"><label>Cód. do cliente</label>
-        <input type="tel" inputmode="numeric" data-f="cod_cliente" value="${esc(c.cod_cliente)}" ${c.sem_cadastro ? 'disabled placeholder="—"' : 'placeholder="Ex.: 442072"'} autocomplete="off"></div>
+        <input type="tel" inputmode="numeric" data-f="cod_cliente" value="${esc(c.cod_cliente)}" placeholder="Ex.: 442072" autocomplete="off"></div>
       <div><label>Nome do cliente</label><input type="text" data-f="nome_cliente" value="${esc(c.nome_cliente)}" placeholder="Ex.: Tocantins Sup" autocomplete="off"></div>
     </div>
     <div class="sug-cli oculto" data-sug></div>
-    <div class="dica-cli" data-dica>${!c.sem_cadastro ? 'Digite o código ou o nome: os clientes cadastrados aparecem para escolher.' : ''}</div>
+    <div class="dica-cli" data-dica>Digite o código ou o nome: os clientes cadastrados aparecem para escolher.</div>`}
     <label class="check"><input type="checkbox" data-f="sem_cadastro" ${c.sem_cadastro ? 'checked' : ''}> Cliente ainda não tem cadastro (prospecção)</label>
-    ${c.sem_cadastro ? `<label>Cidade / UF</label><input type="text" data-f="cidade" value="${esc(c.cidade)}" placeholder="Ex.: Goiânia - GO">` : ''}
+    ${c.sem_cadastro ? `<div class="novo-cli"><span class="sub">Cliente novo: o nome da empresa é obrigatório, o resto é opcional e ajuda a equipe. Os dados ficam salvos para os próximos pedidos.</span>
+      <label>Nome da empresa <span class="obrig">*</span></label><input type="text" data-f="nome_cliente" value="${esc(c.nome_cliente)}" placeholder="Ex.: Padaria Pão Quente" autocomplete="off">
+      <div class="sug-cli oculto" data-sug></div><div class="dica-cli" data-dica></div>
+      <div class="linha"><div><label>CNPJ (opcional)</label><input type="text" inputmode="numeric" data-f="cnpj" value="${esc(c.cnpj || '')}" placeholder="00.000.000/0000-00"></div>
+        <div><label>Cidade / UF (opcional)</label><input type="text" data-f="cidade" value="${esc(c.cidade)}" placeholder="Ex.: Goiânia - GO"></div></div>
+      <div class="linha"><div><label>Contato (opcional)</label><input type="text" data-f="contato" value="${esc(c.contato || '')}" placeholder="Quem atende"></div>
+        <div><label>Telefone (opcional)</label><input type="tel" data-f="telefone" value="${esc(c.telefone || '')}" placeholder="(34) 99999-9999"></div></div></div>` : ''}
     ${tp === 'amostra' ? `<span class="rot-campo">Para quê?</span>
     <div class="chips" data-fin>${Object.entries(FINALIDADE).map(([k, v]) => `<button type="button" class="chip ${c.finalidade === k ? 'ativo' : ''}" data-v="${k}">${v}</button>`).join('')}</div>` : ''}
     <div class="linha">
@@ -483,8 +536,8 @@ function desenharClientes() {
   </div>`).join('');
   atualizarListasClientes();
   $$('.cliente', box).forEach((el) => ligarCliente(el, form.clientes[+el.dataset.i]));
-  $$('[data-rem-cli]', box).forEach((b) => (b.onclick = () => {
-    if (!confirm('Remover este cliente e os itens dele?')) return;
+  $$('[data-rem-cli]', box).forEach((b) => (b.onclick = async () => {
+    if (!(await confirmar('Remover este cliente e os itens dele?', { titulo: 'Remover cliente', ok: 'Remover', perigo: true }))) return;
     form.clientes.splice(+b.dataset.remCli, 1); salvarRascunho(); desenharClientes();
   }));
 }
@@ -517,7 +570,8 @@ function ligarCliente(el, c) {
     const ev = inp.type === 'checkbox' || inp.type === 'date' ? 'change' : 'input';
     inp.addEventListener(ev, () => {
       c[f] = inp.type === 'checkbox' ? inp.checked : inp.value;
-      if (f === 'cod_cliente' || f === 'nome_cliente') mostrarSugestoes(el, c, inp, f === 'cod_cliente');
+      if (f === 'nome_cliente' && c.sem_cadastro) sugerirNovos(el, c, inp);
+      else if (f === 'cod_cliente' || f === 'nome_cliente') mostrarSugestoes(el, c, inp, f === 'cod_cliente');
       if (f === 'cod_cliente') {
         const n = nomeDoCliente(inp.value.trim());
         if (n) { c.nome_cliente = n; $('[data-f=nome_cliente]', el).value = n; $('[data-dica]', el).textContent = '✓ Cliente encontrado.'; $('[data-sug]', el).classList.add('oculto'); }
@@ -551,6 +605,20 @@ function mostrarSugestoes(el, c, inp, porCodigo) {
     c.cod_cliente = b.dataset.c; c.nome_cliente = nomeDoCliente(b.dataset.c) || '';
     $('[data-f=cod_cliente]', el).value = c.cod_cliente; $('[data-f=nome_cliente]', el).value = c.nome_cliente;
     $('[data-dica]', el).textContent = '✓ Cliente encontrado.'; box.classList.add('oculto'); salvarRascunho();
+  }));
+}
+// cliente sem cadastro: sugere os que já foram digitados antes e preenche os outros dados
+function sugerirNovos(el, c, inp) {
+  const box = $('[data-sug]', el); if (!box) return;
+  const termos = norm(inp.value).split(' ').filter(Boolean);
+  const lista = inp.value.trim().length >= 3 ? NOVOS.filter((x) => termos.every((t) => norm(x.nome).includes(t))).slice(0, 6) : [];
+  if (!lista.length) { box.classList.add('oculto'); return; }
+  box.innerHTML = lista.map((x, i) => `<button type="button" class="sug" data-n="${i}"><span class="cod">novo</span><span class="nm">${esc(x.nome)}${x.cidade ? ` <small class="sub">· ${esc(x.cidade)}</small>` : ''}</span></button>`).join('');
+  box.classList.remove('oculto');
+  $$('.sug', box).forEach((b) => (b.onmousedown = (e) => {
+    e.preventDefault(); const x = lista[+b.dataset.n];
+    Object.assign(c, { nome_cliente: x.nome, cnpj: x.cnpj || '', cidade: x.cidade || '', contato: x.contato || '', telefone: x.telefone || '' });
+    salvarRascunho(); box.classList.add('oculto'); desenharClientes();
   }));
 }
 function avisoClienteNovo(el, c) {
@@ -720,7 +788,6 @@ function validar() {
     const n = `Cliente ${i + 1}: `;
     if (!c.sem_cadastro && !/^\d+$/.test(String(c.cod_cliente).trim())) return n + 'informe o código do cliente (ou marque "ainda não tem cadastro").';
     if (!c.nome_cliente.trim()) return n + 'informe o nome do cliente.';
-    if (c.sem_cadastro && !c.cidade.trim()) return n + 'informe a cidade.';
     if (!c.data_teste) return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
     if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
     if (!c.itens.length) return n + 'adicione pelo menos um item.';
@@ -758,7 +825,7 @@ function telaOk(id) {
     <span class="sobr" data-r style="--d:100ms;margin-top:1.5rem">Solicitação enviada</span>
     <div class="resumo-num h2 rev" style="font-size:4.5rem;margin:.5rem 0">${linhas([`#${id}`], 150)}</div>
     <h2 class="h2" data-r style="--d:250ms;font-size:1.75rem">Pedido recebido!</h2>
-    <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">Ele foi para aprovação da diretoria. Você acompanha cada etapa (aprovado, lançado, separado, faturado) aqui no site. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
+    <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar e separar os itens e, depois, a diretoria aprova. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
     <div class="acoes" data-r style="--d:450ms;justify-content:center">
       ${MODO_EQUIPE ? `<a class="pilula escura seta" href="/painel.html"><span>Ir para o painel</span><span class="bola">${ICONES.seta}</span></a><button class="pilula contorno" id="outra">Lançar outra</button>`
         : pilula('Ver minhas solicitações', { id: 'inicio', cls: 'escura' }) + '<button class="pilula contorno" id="outra">Fazer outro pedido</button>'}

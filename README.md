@@ -100,3 +100,16 @@ Ao tocar em **Nova solicitação**, o técnico escolhe o tipo. Cada pedido é de
 | **EPI's e camisetas** | não (uso do técnico) | — | camiseta polo Start/Qualifood azul P 34359, M 24646, G 24647, XG 24648; EPI com descrição livre |
 
 O motivo é obrigatório nos pedidos com cliente. Todos passam pela aprovação da diretoria. Na separação, o bloco **CIF · Envio direto** mostra separado o que é **caixa fechada** e o que é **bombona de 10L ou mais**; peças, banners, adesivos, EPI's e camisetas vão no **folder**.
+
+## Andamento do pedido (desde dez/2026)
+
+Cada pedido pode ter duas partes, **CIF** (caixas fechadas e bombonas de 10L ou mais) e **Folder** (itens avulsos). Cada parte segue as etapas abaixo, separadamente:
+
+**Pedido → Lançado/Separado → Aprovado → Confirmado no sistema → Aguardando carregamento → Entregue**
+
+- **Lançado/Separado (equipe):** na parte CIF, a equipe lança no Sankhya e anexa o **PDF do espelho do orçamento** (até 1,9 MB). Sem o espelho, o botão não libera. A parte Folder é só marcada como separada, sem espelho.
+- **Aprovado (diretoria):** uma aprovação só para o pedido inteiro, liberada quando todas as partes estão lançadas/separadas. O diretor vê o espelho dentro do próprio pedido.
+- **Confirmado no sistema** e **Aguardando carregamento:** a equipe avança cada parte.
+- **Entregue (técnico):** o técnico confirma o recebimento de cada parte e informa se faltou algo ou veio algo errado (erro da equipe).
+
+O técnico não vê o espelho, porque ele tem os preços. As confirmações aparecem dentro do site, sem as janelas do navegador.
