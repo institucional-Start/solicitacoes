@@ -94,8 +94,10 @@ function passosHTML(s) {
     return `<div class="passos-parte">${ps.length > 1 || k === 'cif' ? `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>` : `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>`}
       <div class="passos-col"><div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < at || s['st_' + k] === 'entregue' ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div>
       <div class="etapa-txt">Etapa ${at + 1} de ${FLUXO_ROT.length} · <b>${FLUXO_ROT[at]}</b></div></div></div>`; };
-  return ps.map(linha).join('');
+  return ps.map(linha).join('') + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
 }
+// aviso de FOB só vale enquanto o Folder não foi separado
+const aguardandoFob = (s) => !!(s && s.fob && s.st_folder === 'pedido' && !['recusado', 'cancelado'].includes(s.status));
 
 // ---------- pílulas e linhas animadas ----------
 function pilula(rotulo, { cls = 'escura', id = '', seta = 'seta', tipo = 'button', attrs = '' } = {}) {

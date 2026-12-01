@@ -314,7 +314,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -357,8 +357,13 @@ function andamentoHTML(s) {
     const ent = s['entrega_' + p];
     if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
       ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
-    const btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status)
+    let btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status)
       ? `<button class="pilula escura peq" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}</button>` : '';
+    if (p === 'folder' && et === 'pedido' && op && EM_ANDAMENTO.includes(s.status)) {
+      const fob = aguardandoFob(s) ? (typeof s.fob === 'string' ? JSON.parse(s.fob) : s.fob) : null;
+      if (fob) corpo += `<p class="sub">Aguardando FOB desde ${fmtDataHora(fob.quando)} (${esc(fob.quem || '')}). O aviso sai sozinho quando o Folder for marcado como separado.</p>`;
+      btn += fob ? ` <button class="pilula clara peq" data-fob="0">Tirar aviso de FOB</button>` : ` <button class="pilula clara peq" data-fob="1">Sem estoque na sala: pedido FOB feito</button>`;
+    }
     return `<div class="parte-bloco"><div class="parte-cab"><span class="rot-parte ${p}">${ROT_PARTE[p]}</span><b>${ROT_ETAPA[et]}</b></div>${corpo}${btn ? `<div class="acoes" style="margin-top:.5rem">${btn}</div>` : ''}</div>`;
   };
   return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
@@ -388,6 +393,10 @@ async function verEspelho(id, alvo, nome) {
 }
 function ligarAndamento(s, c) {
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
+  $$('[data-fob]', c).forEach((b) => (b.onclick = async () => {
+    try { await chamar(`solicitacoes/${s.id}/acao`, { metodo: 'POST', corpo: { acao: 'fob', ligar: b.dataset.fob === '1' } });
+      toast(b.dataset.fob === '1' ? 'Aviso de FOB ligado. O técnico já vê.' : 'Aviso de FOB retirado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+  }));
   $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
   $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
     if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;

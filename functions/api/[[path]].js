@@ -127,7 +127,7 @@ async function garantirEsquema(db) {
   const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
-  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
   for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
@@ -553,7 +553,7 @@ async function rota(req, env, partes) {
     const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
     const parse = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
     // o técnico vê o espelho do próprio pedido (pode contestar até a aprovação)
-    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
+    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), fob: parse(s.fob), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
   }
 
   // excluir a solicitação de vez (testes, pedido lançado por engano): só administrador; apaga itens, clientes, histórico e espelhos
@@ -602,6 +602,7 @@ async function rota(req, env, partes) {
       }
       // Folder separado depois que o pedido já foi aprovado segue direto como aprovado
       avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
+      if (parte === 'folder' && s.fob) sets.push('fob=NULL'); // separou: o item do FOB já chegou na sala
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
     } else if (acao === 'aprovar') {
       pode('diretor', 'admin');
@@ -640,15 +641,23 @@ async function rota(req, env, partes) {
       if (!obs) falha('Conte o que está errado no espelho.');
       sets.push('contestacao=?'); args.push(JSON.stringify({ texto: obs, quem, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
       nomeAcao = 'Contestou o espelho';
+    } else if (acao === 'fob') {
+      // aviso "aguardando FOB": item do Folder sem estoque na sala, pedido FOB feito; não muda etapa
+      pode('equipe', 'admin'); if (!ativo) falha('Este pedido não está em andamento.');
+      if (st.folder !== 'pedido') falha('O aviso de FOB só vale enquanto o Folder não foi separado.');
+      if (corpo.ligar) {
+        sets.push('fob=?'); args.push(JSON.stringify({ quem: user.nome, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
+        nomeAcao = 'Marcou o Folder como aguardando FOB'; detalhe = 'Item sem estoque na sala, pedido FOB feito';
+      } else { sets.push('fob=NULL'); nomeAcao = 'Tirou o aviso de FOB'; }
     } else if (acao === 'resolver_contestacao') {
       pode('equipe', 'admin'); if (!s.contestacao) falha('Não há contestação aberta.');
       sets.push('contestacao=NULL'); nomeAcao = 'Resolveu a contestação do espelho';
     } else if (acao === 'comentar') {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
-    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
+    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
     const aprovadoAgora = acao === 'aprovar' || (!!s.aprovado_em && acao !== 'reabrir');
-    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao'].includes(acao) ? s.status : statusGeral(st.cif, st.folder, aprovadoAgora));
+    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao) ? s.status : statusGeral(st.cif, st.folder, aprovadoAgora));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
     // avisos por e-mail para a equipe Institucional
