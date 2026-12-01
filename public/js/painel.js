@@ -772,9 +772,14 @@ async function telaUsuarios() {
   };
   try {
     const us = await chamar('usuarios');
-    $('#tu').innerHTML = us.map((u) => `<tr style="${u.ativo ? '' : 'opacity:.5'}"><td><b>${esc(u.nome)}</b></td><td class="mono">${esc(u.login)}</td>
-      <td>${{ admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretor' }[u.papel]}${u.ativo ? '' : ' · inativo'}</td>
-      <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-senha="${u.id}">Nova senha</button> <button class="pilula contorno peq" data-at="${u.id}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button></td></tr>`).join('');
+    const apagado = (u) => (u.ativo ? '' : ' style="opacity:.5"');
+    $('#tu').innerHTML = us.map((u) => `<tr><td${apagado(u)}><b>${esc(u.nome)}</b></td><td class="mono"${apagado(u)}>${esc(u.login)}</td>
+      <td${apagado(u)}>${{ admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretor' }[u.papel]}${u.ativo ? '' : ' · inativo'}</td>
+      <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-senha="${u.id}">Nova senha</button> <button class="pilula contorno peq" data-at="${u.id}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button>${u.id !== eu.id ? ` <button class="pilula vermelha peq" data-exc="${u.id}" data-nome="${esc(u.nome)}">Excluir</button>` : ''}</td></tr>`).join('');
+    $$('[data-exc]').forEach((b) => (b.onclick = async () => {
+      if (!(await confirmar(`Excluir <b>${esc(b.dataset.nome)}</b> de vez? O acesso é apagado do banco e não dá para desfazer. O nome continua no histórico dos pedidos antigos.`, { titulo: 'Excluir usuário', ok: 'Excluir', perigo: true }))) return;
+      try { await chamar('usuarios/' + b.dataset.exc, { metodo: 'DELETE' }); toast('Usuário excluído.', 'ok'); telaUsuarios(); } catch (e) { tratarErro(e); }
+    }));
     $$('[data-senha]').forEach((b) => (b.onclick = async () => {
       const s = await pedirTexto('Nova senha', 'Nova senha (mín. 6 caracteres)'); if (!s) return;
       try { await chamar('usuarios/' + b.dataset.senha, { metodo: 'POST', corpo: { senha: s } }); toast('Senha alterada.', 'ok'); } catch (e) { tratarErro(e); }

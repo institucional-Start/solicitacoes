@@ -260,9 +260,14 @@ async function rota(req, env, partes) {
   const ehArquivo = /application\/pdf|octet-stream/.test(req.headers.get('content-type') || '');
   const corpo = m === 'POST' && !ehArquivo ? await req.json().catch(() => ({})) : {};
   const url = new URL(req.url);
-  const user = await lerToken(env, req);
+  let user = await lerToken(env, req);
   const [r0, r1, r2] = partes;
   await garantirEsquema(db);
+  // usuário do painel excluído ou desativado perde o acesso na hora, mesmo com o login ainda aberto
+  if (user && user.t === 'usr') {
+    const ok = await db.prepare('SELECT 1 FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
+    if (!ok) user = null;
+  }
 
   // --- configuração inicial ---
   if (r0 === 'status' && m === 'GET') {
@@ -852,6 +857,24 @@ async function rota(req, env, partes) {
       if (id === user.id && !corpo.ativo) falha('Você não pode desativar o próprio usuário.');
       await db.prepare('UPDATE usuarios SET ativo=? WHERE id=?').bind(corpo.ativo ? 1 : 0, id).run();
     }
+    return json({ ok: true });
+  }
+  if (r0 === 'usuarios' && r1 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const id = parseInt(r1, 10);
+    if (id === user.id) falha('Você não pode excluir o próprio usuário.');
+    const u = await db.prepare('SELECT id, nome, papel FROM usuarios WHERE id=?').bind(id).first();
+    if (!u) falha('Usuário não encontrado.', 404);
+    if (u.papel === 'admin') {
+      const n = await db.prepare("SELECT COUNT(*) n FROM usuarios WHERE papel='admin' AND ativo=1 AND id<>?").bind(id).first();
+      if (!n.n) falha('Não dá para excluir o único administrador.');
+    }
+    // o nome dele continua no histórico dos pedidos; pedidos em andamento que estavam com ele voltam para "ninguém assumiu"
+    await db.batch([
+      db.prepare(`UPDATE solicitacoes SET responsavel_id=NULL, responsavel_nome=NULL WHERE responsavel_id=? AND status IN (${ATIVOS.map(() => '?').join(',')})`).bind(id, ...ATIVOS),
+      db.prepare('UPDATE solicitacoes SET responsavel_id=NULL WHERE responsavel_id=?').bind(id),
+      db.prepare('DELETE FROM usuarios WHERE id=?').bind(id),
+    ]);
     return json({ ok: true });
   }
   if (r0 === 'minha-senha' && m === 'POST') {
