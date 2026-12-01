@@ -92,7 +92,8 @@ function passosHTML(s) {
   if (!ps.length) return '';
   const linha = (k) => { const at = ETAPAS.indexOf(s['st_' + k]);
     return `<div class="passos-parte">${ps.length > 1 || k === 'cif' ? `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>` : `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>`}
-      <div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < at || s['st_' + k] === 'entregue' ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div></div>`; };
+      <div class="passos-col"><div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < at || s['st_' + k] === 'entregue' ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div>
+      <div class="etapa-txt">Etapa ${at + 1} de ${FLUXO_ROT.length} · <b>${FLUXO_ROT[at]}</b></div></div></div>`; };
   return ps.map(linha).join('');
 }
 
@@ -362,7 +363,7 @@ function textoWhatsApp(s) {
     if (c.finalidade === 'uso_proprio') l.push('*Para uso do próprio técnico*');
     else {
       l.push(`*${c.nome_cliente}*${c.cod_cliente ? ' - Cód. ' + c.cod_cliente : ' (sem cadastro' + (c.cidade ? ', ' + c.cidade : '') + ')'}`);
-      l.push(`${ROT_FIN(c.finalidade)} em ${fmtData(c.data_teste)}${c.motivo ? ' — ' + c.motivo : ''}`);
+      l.push(`${ROT_FIN(c.finalidade)}${c.data_teste ? ' em ' + fmtData(c.data_teste) : ''}${c.motivo ? ' — ' + c.motivo : ''}`);
     }
     for (const i of c.itens) l.push(`• ${fmtQtd(i.qtd)} ${rotUnidade(i)} - ${i.cod_produto ? i.cod_produto + ' ' : ''}${nomeLimpo(i.descricao, i.categoria)}${i.categoria && i.categoria !== 'amostra' ? ' (' + CAT_ITEM[i.categoria] + (i.fornecedor ? ' ' + i.fornecedor : '') + ')' : ''}`);
   }
@@ -375,7 +376,7 @@ function blocoCliente(c) {
     <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
   return `<div class="bloco-cli"><div class="cab-cli"><b>${esc(c.nome_cliente)}</b>
     <span>${c.cod_cliente ? 'Cód. ' + esc(c.cod_cliente) : 'Sem cadastro'}${c.cidade ? ' · ' + esc(c.cidade) : ''}${c.cnpj ? ' · CNPJ ' + esc(c.cnpj) : ''}${c.contato ? ' · ' + esc(c.contato) : ''}${c.telefone ? ' · ' + esc(c.telefone) : ''}</span>
-    <span>${ROT_FIN(c.finalidade)} em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b></span></div>
+    <span>${ROT_FIN(c.finalidade)}${c.data_teste ? ` em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b>` : ''}</span></div>
     ${c.motivo ? `<div style="padding:.6rem 1rem 0" class="sub">Motivo: ${esc(c.motivo)}</div>` : ''}
     <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
 }

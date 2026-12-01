@@ -1,6 +1,7 @@
 // API do sistema de Solicitação de Amostras — Cloudflare Pages Functions + D1
 // Todas as rotas /api/* passam por aqui.
 // Precisa de: binding D1 chamado "DB" e variável secreta "AUTH_SECRET".
+import CARTEIRAS from '../../lib/carteiras.js';
 
 // ---------- fluxo de status (ordem e quem pode mudar) ----------
 export const STATUS = {
@@ -165,14 +166,19 @@ async function garantirEsquema(db) {
 }
 // regra de envio: caixa fechada OU item de 10L ou mais => CIF; o resto (avulso) => FOLDER
 function volumeLitros(desc) {
-  const m = [...String(desc || '').toUpperCase().matchAll(/(?:\d+\s*X\s*)?(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G)\b/g)].pop();
+  const m = [...String(desc || '').toUpperCase().matchAll(/(?:\d+\s*X\s*)?(\d+(?:[.,]\d+)?)\s*(ML|LTS|LT|L|KG|G)\b/g)].pop();
   if (!m) return 0;
   const v = parseFloat(m[1].replace(',', '.'));
-  return m[2] === 'ML' ? v / 1000 : m[2] === 'L' || m[2] === 'LT' ? v : 0;
+  return m[2] === 'ML' ? v / 1000 : ['L', 'LT', 'LTS'].includes(m[2]) ? v : 0;
 }
 const ehCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || ''));
 // a regra de caixa/10L vale só para amostras (produtos); peças, EPIs, banners etc. vão avulsos (folder)
-const envioDoItem = (unidade, desc, cat = 'amostra') => (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10) ? 'CIF' : 'FOLDER');
+// amostra: caixa fechada, bombona de 10L ou mais e produto vendido em KG vão CIF; peça grande (10L ou mais, ex.: gerador de espuma 30/60L) também
+const vendidoEmKg = (desc) => /\d\s*KG\b/i.test(String(desc || ''));
+// peças grandes que vão CIF (geradores de espuma móveis 30L/60L); para incluir outra, é só pôr o código aqui
+const PECAS_CIF = [34326, 34327, 38436];
+const envioDoItem = (unidade, desc, cat = 'amostra', cod = null) =>
+  (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10 || vendidoEmKg(desc))) || (cat === 'peca' && PECAS_CIF.includes(parseInt(cod, 10))) ? 'CIF' : 'FOLDER';
 // unidades que completam caixa viram caixa (CIF); o que sobra fica avulso (Folder).
 // Ex.: SH 5000 4X5L — 6 unidades = 1 caixa + 2 unidades. Vale para qualquer embalagem NxV (4x5L, 6x2L, 12x1L…)
 const porCaixa = (desc) => { const m = String(desc || '').toUpperCase().match(/\b(\d+)\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/); return m ? parseInt(m[1], 10) : 0; };
@@ -332,6 +338,14 @@ async function rota(req, env, partes) {
     const n = await db.prepare('SELECT COUNT(*) n FROM clientes_extra').first();
     return json({ qtd: +(c.clientes_qtd || 0), em: c.clientes_em || null, extra: n.n });
   }
+  // carteira de clientes: o técnico recebe só a dele; equipe/admin recebem todas (lançamento em nome do técnico)
+  if (r0 === 'carteira' && m === 'GET') {
+    const papel = exigir(user);
+    if (papel !== 'tecnico') { exigir(user, 'equipe', 'admin'); return json(CARTEIRAS); }
+    const n = nomeNorm(user.nome);
+    const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
+    return json(k ? { [k]: CARTEIRAS[k] } : {});
+  }
   if (r0 === 'clientes-recentes' && m === 'GET') {
     const papel = exigir(user);
     const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10);
@@ -362,7 +376,8 @@ async function rota(req, env, partes) {
       if (!txt(c.nome_cliente)) falha(n + 'informe o nome do cliente.');
       if (!c.sem_cadastro && !/^\d+$/.test(txt(c.cod_cliente))) falha(n + 'informe o código do cliente (ou marque "cliente sem cadastro").');
       if (![...FINALIDADES, 'pecas', 'divulgacao'].includes(c.finalidade)) falha(n + 'escolha a finalidade.');
-      if (!dataValida(c.data_teste)) falha(n + 'informe a data.');
+      if (tipo === 'divulgacao' && !dataValida(c.data_teste)) c.data_teste = ''; // banners/adesivos: data opcional
+      else if (!dataValida(c.data_teste)) falha(n + 'informe a data.');
       if (!txt(c.motivo)) falha(n + (tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'));
       }
       const itens = Array.isArray(c.itens) ? c.itens : [];
@@ -384,7 +399,7 @@ async function rota(req, env, partes) {
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
     const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
       .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
-    const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra')));
+    const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto)));
     const id = ins.meta.last_row_id;
     await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, status='aguardando_lancamento' WHERE id=?")
       .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, id).run();
@@ -407,7 +422,7 @@ async function rota(req, env, partes) {
           await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
         await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
           .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
-            envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra'), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));
+            envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));
       }
       await historico(db, id, quem, 'Solicitação criada').run();
     } catch (e) {

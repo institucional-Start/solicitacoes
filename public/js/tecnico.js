@@ -30,7 +30,7 @@ async function carregarProdutos() {
 }
 async function carregarCarteiras() {
   if (CARTEIRAS) return;
-  try { CARTEIRAS = (await (await fetch('/data/tecnicos_spini.json')).json()).carteiras; } catch { CARTEIRAS = {}; }
+  try { CARTEIRAS = await api('carteira', { token }); } catch { CARTEIRAS = {}; }
 }
 function carteiraDe(nome) {
   if (!CARTEIRAS || !nome) return [];
@@ -259,7 +259,7 @@ function linhaSol(s, k) {
   return `<li data-r style="--y:24px;--d:${Math.min(k, 8) * 80}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : esc(s.clientes || '')}</div>
-      <div class="meta"><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
+      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
       ${passosHTML(s)}</div>
     <div class="lado">${badge(s.status)}</div>
     <span class="bola-seta">${ICONES.diag}</span>
@@ -400,7 +400,7 @@ const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peç
 const TEXTO_TIPO = {
   amostra: 'Preencha um bloco para cada cliente: código, data do teste, o motivo e os produtos.',
   peca: 'Preencha um bloco para cada cliente: código, data da instalação ou troca, o motivo e as peças.',
-  divulgacao: 'Preencha um bloco para cada cliente: código, para quando, o motivo e os banners ou adesivos. No adesivo, escreva exatamente o texto que vai nele.',
+  divulgacao: 'Preencha um bloco para cada cliente: código, o motivo e os banners ou adesivos (a data é opcional). No adesivo, escreva exatamente o texto que vai nele.',
   material: 'Itens para o seu uso: escolha os EPI\'s e as camisetas. Não precisa informar cliente.',
 };
 
@@ -501,7 +501,7 @@ function desenharClientes() {
       <div class="itens-sel"></div><div class="area-add"></div></div>`;
     const el = $('.cliente', box); ligarCliente(el, form.clientes[0]); return;
   }
-  const ROT_DATA = { amostra: 'Data do teste', peca: 'Data da instalação ou troca', divulgacao: 'Para quando?' };
+  const ROT_DATA = { amostra: 'Data do teste', peca: 'Data da instalação ou troca', divulgacao: 'Para quando? (opcional)' };
   const ROT_MOT = { amostra: 'Por que esse teste?', peca: 'Por que precisa da peça?', divulgacao: 'Para que vai usar?' };
   const PH_MOT = { amostra: 'Ex.: troca de fornecedor, reclamação do produto atual…', peca: 'Ex.: bomba do dosador da cozinha queimou', divulgacao: 'Ex.: inauguração da loja, sinalizar os dispensers' };
   box.innerHTML = form.clientes.map((c, i) => `
@@ -789,7 +789,7 @@ function validar() {
     const n = `Cliente ${i + 1}: `;
     if (!c.sem_cadastro && !/^\d+$/.test(String(c.cod_cliente).trim())) return n + 'informe o código do cliente (ou marque "ainda não tem cadastro").';
     if (!c.nome_cliente.trim()) return n + 'informe o nome do cliente.';
-    if (!c.data_teste) return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
+    if (!c.data_teste && form.tipo !== 'divulgacao') return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
     if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
     if (!c.itens.length) return n + 'adicione pelo menos um item.';
   }

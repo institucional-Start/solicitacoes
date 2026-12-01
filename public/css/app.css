@@ -590,3 +590,19 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .it .conv:empty{display:none}
 .it .conv{grid-column:1/-1;margin-top:.5rem;font-size:.78rem;color:#1d4fae;background:rgba(29,79,174,.06);border-radius:.75rem;padding:.4rem .7rem}
 .it .conv b{font-weight:600}
+/* etapas no celular: só as bolinhas + o nome da etapa atual embaixo (não sobrepõe texto) */
+.passos-col{flex:1;min-width:0}
+.etapa-txt{display:none;font-size:.78rem;color:rgba(17,17,17,.6);margin-top:.35rem}
+.etapa-txt b{color:var(--ink);font-weight:600}
+.so-cel{display:none}
+@media (max-width:640px){
+  .passos-parte .passo{font-size:0;padding-top:1rem}
+  .etapa-txt{display:block}
+  .rot-parte{margin-top:.15rem}
+  .passos-parte{gap:.5rem;margin-top:.6rem}
+  .item-sol .idx{display:none}
+  .so-cel{display:inline;color:rgba(17,17,17,.45)}
+  .item-sol .tit{font-size:1.1rem}
+  .item-sol .meta{font-size:.8rem}
+}
+.rot-parte{min-width:3.6rem;text-align:center}

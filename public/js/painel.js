@@ -304,13 +304,13 @@ function desenharLista() {
 function linhaPainel(s, i) {
   const d = diasAte(s.primeira_data_teste);
   const ativo = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado'].includes(s.status);
-  const prazo = s.tipo === 'material' ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
+  const prazo = s.tipo === 'material' || !s.primeira_data_teste ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
   const podeAprovar = ehDiretor() && s.status === 'aguardando_aprovacao';
   const etapas = EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '';
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
-      <div class="meta"><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
+      <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
       <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CIF · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
@@ -474,7 +474,7 @@ const volumeDe = (desc) => { // "SELADOR MASTER 4X5L" -> "5L"; "LAT PAST 20KG" -
   return m ? m[1].replace(',', '.') + (m[2] === 'LT' ? 'L' : m[2]) : '';
 };
 const litros = (desc) => { const v = volumeDe(desc); return v.endsWith('ML') ? parseFloat(v) / 1000 : v.endsWith('L') ? parseFloat(v) : 0; };
-const envioDe = (i) => i.envio || ((i.categoria || 'amostra') === 'amostra' && (i.unidade === 'CX' || /\b(CX|CAIXA)\b/i.test(i.descricao) || litros(i.descricao) >= 10) ? 'CIF' : 'FOLDER');
+const envioDe = (i) => i.envio || ((i.categoria || 'amostra') === 'amostra' && (i.unidade === 'CX' || /\b(CX|CAIXA)\b/i.test(i.descricao) || litros(i.descricao) >= 10 || /\d\s*KG\b/i.test(i.descricao)) ? 'CIF' : 'FOLDER');
 function calcularFolder(s) {
   const itens = s.clientes.flatMap((c) => c.itens.map((i) => ({ ...i, cliente: c.nome_cliente })));
   const cif = itens.filter((i) => envioDe(i) === 'CIF');
