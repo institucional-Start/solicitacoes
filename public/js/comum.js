@@ -13,7 +13,7 @@ const STATUS = {
 const ETAPAS = ['pedido', 'lancado', 'aprovado', 'confirmado', 'carregamento', 'entregue'];
 const FLUXO_ROT = ['Pedido', 'Lançado/Separado', 'Aprovado', 'Confirmado no sistema', 'Aguardando carregamento', 'Entregue'];
 const ROT_ETAPA = Object.fromEntries(ETAPAS.map((e, i) => [e, FLUXO_ROT[i]]));
-const ROT_PARTE = { cif: 'CIF', folder: 'Folder' };
+const ROT_PARTE = { cif: 'CX', folder: 'Folder' };
 const partesDe = (s) => ['cif', 'folder'].filter((k) => s && s['st_' + k]);
 const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste' };
 // rótulos internos dos outros tipos de pedido (não aparecem como escolha para o técnico)
@@ -413,7 +413,7 @@ function textoConversao(it) {
   const n = porCaixa(it.descricao), q = Number(it.qtd);
   if ((it.categoria || 'amostra') !== 'amostra' || it.unidade !== 'UN' || n < 2 || q < n) return '';
   const cx = Math.floor(q / n), resto = q % n;
-  return `${q} unidades = <b>${cx} caixa${cx > 1 ? 's' : ''}</b> (vai direto, CIF)${resto ? ` + <b>${resto} avulsa${resto > 1 ? 's' : ''}</b> (Folder)` : ''}`;
+  return `${q} unidades = <b>${cx} caixa${cx > 1 ? 's' : ''}</b> (CX)${resto ? ` + <b>${resto} avulsa${resto > 1 ? 's' : ''}</b> (Folder)` : ''}`;
 }
 const tagCat = (cat) => cat && cat !== 'amostra' ? `<span class="tag-cat c-${cat}">${CAT_ITEM[cat] || cat}</span>` : '';
 

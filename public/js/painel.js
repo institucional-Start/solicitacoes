@@ -10,6 +10,8 @@ const app = $('#app');
 const papel = () => (eu ? eu.papel : '');
 const ehEquipe = () => ['equipe', 'admin'].includes(papel());
 const ehDiretor = () => ['diretor', 'admin'].includes(papel());
+// separação, cópias para o Sankhya e WhatsApp: só para a equipe Institucional (a diretoria só acompanha e aprova)
+const veOperacional = () => ['equipe', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
@@ -312,7 +314,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CIF · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -334,28 +336,28 @@ function acoesPossiveis(s) {
   a.push('comentar');
   return a;
 }
-// próximo passo de cada parte (CIF / Folder)
+// próximo passo de cada parte (CX / Folder); a CX fica lançada sozinha quando o espelho é anexado
 const PROX = {
-  pedido: { cif: ['lancar', 'Marcar CIF como lançado'], folder: ['lancar', 'Marcar Folder como separado'] },
+  pedido: { folder: ['lancar', 'Marcar Folder como separado'] },
   aprovado: { cif: ['confirmar', 'Confirmado no sistema'], folder: ['confirmar', 'Confirmado no sistema'] },
   confirmado: { cif: ['carregar', 'Liberar para carregamento'], folder: ['carregar', 'Liberar para carregamento'] },
 };
 function andamentoHTML(s) {
   const ps = partesDe(s);
   if (!ps.length || ['recusado', 'cancelado'].includes(s.status)) return '';
-  const temEspelho = (s.anexos || []).some((x) => x.tipo === 'espelho');
   const bloco = (p) => {
     const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
     let corpo = '';
-    if (p === 'cif' && et === 'pedido') corpo += `<p class="sub">Lance a parte CIF no Sankhya e anexe o <b>PDF do espelho do orçamento</b> (itens, quantidade e preço). A diretoria aprova olhando esse espelho.</p>`;
-    if (p === 'folder' && et === 'pedido') corpo += `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado. O Folder não precisa de espelho.</p>`;
-    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a aprovação da diretoria${ps.length > 1 ? ' (o pedido é aprovado inteiro, depois que as duas partes estiverem prontas)' : ''}.</p>`;
+    const op = veOperacional();
+    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya e anexe o <b>PDF do espelho do orçamento</b> acima. Ao anexar, a CX fica como lançada e o pedido vai para a aprovação da diretoria.</p>` : `<p class="sub">A equipe ainda vai anexar o espelho do orçamento.</p>`;
+    if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado. O Folder não precisa de espelho${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
+    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a aprovação da diretoria.</p>`;
     if (et === 'carregamento') corpo += `<p class="sub">Aguardando o técnico confirmar a entrega.</p>`;
     const ent = s['entrega_' + p];
     if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
       ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
     const btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status)
-      ? `<button class="pilula escura peq" data-parte="${p}" data-pa="${prox[0]}" ${p === 'cif' && et === 'pedido' && !temEspelho ? 'disabled title="Anexe o espelho antes"' : ''}>${prox[1]}</button>` : '';
+      ? `<button class="pilula escura peq" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}</button>` : '';
     return `<div class="parte-bloco"><div class="parte-cab"><span class="rot-parte ${p}">${ROT_PARTE[p]}</span><b>${ROT_ETAPA[et]}</b></div>${corpo}${btn ? `<div class="acoes" style="margin-top:.5rem">${btn}</div>` : ''}</div>`;
   };
   return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
@@ -364,7 +366,7 @@ function espelhoHTML(s) {
   if (!s.st_cif) return '';
   const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
   const podeAnexar = ehEquipe() && EM_ANDAMENTO.includes(s.status);
-  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CIF)</span>
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
     <div class="espelho-box">
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
         <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
@@ -400,7 +402,7 @@ function ligarAndamento(s, c) {
       const r = await fetch(`/api/solicitacoes/${s.id}/espelho`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
-      toast('Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
+      toast(s.st_cif === 'pedido' ? 'Espelho anexado. A parte CX foi lançada e o pedido foi para a diretoria.' : 'Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
     } catch (e) { tratarErro(e); env.disabled = false; env.textContent = 'Anexar espelho'; }
   };
   // diretoria: já mostra o espelho mais recente para analisar
@@ -420,7 +422,7 @@ async function acao(id, nome, parte) {
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CIF marcado como lançado.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.' }[nome], 'ok');
+    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.' }[nome], 'ok');
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -446,20 +448,20 @@ async function abrirDetalhe(id) {
       ${s.contestacao ? `<div class="aviso contestado" style="margin-top:1.25rem"><b>O técnico contestou o espelho:</b> ${esc(s.contestacao.texto)}<br><span class="sub">${esc(s.contestacao.quem || '')} · ${fmtDataHora(s.contestacao.quando)}</span>
         ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${espelhoHTML(s)}
-      ${ehDiretor() && s.status === 'aguardando_aprovacao' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' : 'Pedido só de Folder (sem espelho).'}</span>
+      ${ehDiretor() && s.status === 'aguardando_aprovacao' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' + (s.st_folder === 'pedido' ? ' O Folder ainda será separado pela equipe depois da aprovação.' : '') : 'Pedido só de Folder (sem espelho).'}</span>
         <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar pedido</button><button class="pilula vermelha peq" data-a="recusar">Recusar</button></div></div>` : ''}
       ${andamentoHTML(s)}
-      ${separacaoHTML(s)}
+      ${veOperacional() ? separacaoHTML(s) : ''}
       ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && EM_ANDAMENTO.includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você nas mesmas etapas e fica registrado no histórico.</div>` : ''}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
-      <div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>
+      ${veOperacional() ? '<div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>' : ''}
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}`, { sobr: ROT_TIPO(s.tipo) });
     $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
     ligarAndamento(s, c);
-    $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
+    if ($('#cp-zap', c)) $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
     ligarSeparacao(s, c);
-    $('#cp-cod', c).onclick = () => copiar(s.clientes.map((cl) => `${cl.cod_cliente || 'SEM CAD.'} ${cl.nome_cliente}\n` + cl.itens.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n')).join('\n\n'));
+    if ($('#cp-cod', c)) $('#cp-cod', c).onclick = () => copiar(s.clientes.map((cl) => `${cl.cod_cliente || 'SEM CAD.'} ${cl.nome_cliente}\n` + cl.itens.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n')).join('\n\n'));
   } catch (e) { tratarErro(e); }
 }
 async function exportar() {
@@ -503,10 +505,10 @@ function separacaoHTML(s) {
   return `<span class="rot-campo" style="margin-top:1.5rem">Separação para o Sankhya</span>
   <div class="separacao">
     <div class="sep-bloco">
-      <div class="sep-cab"><span class="tag-envio cif">CIF</span><b>Envio direto</b><span class="sub">vai direto para o endereço ${t.papel === 'GM' ? 'do GM' : 'do técnico'}</span></div>
+      <div class="sep-cab"><span class="tag-envio cif">CX</span><b>Itens em caixa ou maiores que 10L</b></div>
       ${f.cif.length ? `${f.caixasF.length ? `<span class="sep-sub">Caixas fechadas</span><table><tbody>${f.caixasF.map(linhaIt).join('')}</tbody></table>` : ''}
         ${f.grandes.length ? `<span class="sep-sub">Bombonas de 10L ou mais (unidade)</span><table><tbody>${f.grandes.map(linhaIt).join('')}</tbody></table>` : ''}
-        <div class="acoes" style="margin-top:.6rem"><button class="link-sub" id="cp-cif">Copiar itens CIF (código e quantidade)</button></div>` : '<p class="sub">Nenhum item com envio direto.</p>'}
+        <div class="acoes" style="margin-top:.6rem"><button class="link-sub" id="cp-cif">Copiar itens CX (código e quantidade)</button></div>` : '<p class="sub">Nenhum item em caixa ou maior que 10L.</p>'}
     </div>
     <div class="sep-bloco">
       <div class="sep-cab"><span class="tag-envio folder">Folder</span><b>Itens avulsos</b><span class="sub">separados e montados na sala</span></div>
@@ -570,7 +572,7 @@ function paginaInterna(sobr, titulo, sub, extra, corpo) {
 
 let tecs = [], equipePlan = null, filtroRegTec = '';
 async function telaTecnicos() {
-  paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CIF e folder) e na etiqueta da caixa.',
+  paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CX e Folder) e na etiqueta da caixa.',
     `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="base-cli">Base de clientes</button><button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
     `<div id="aviso-equipe"></div>
     <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem">

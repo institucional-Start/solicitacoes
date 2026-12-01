@@ -18,12 +18,19 @@ const ATIVOS = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado', 'co
 // cada parte do pedido (CIF e Folder) anda sozinha por estas etapas; a aprovação da diretoria é uma só
 const ETAPAS = ['pedido', 'lancado', 'aprovado', 'confirmado', 'carregamento', 'entregue'];
 const ROT_ETAPA = { pedido: 'Pedido', lancado: 'Lançado/Separado', aprovado: 'Aprovado', confirmado: 'Confirmado no sistema', carregamento: 'Aguardando carregamento', entregue: 'Entregue' };
-const ROT_PARTE = { cif: 'CIF', folder: 'Folder' };
-function statusGeral(stCif, stFolder) {
+const ROT_PARTE = { cif: 'CX', folder: 'Folder' };
+// status geral do pedido a partir das partes. Antes da aprovação: com parte CX, o espelho anexado (CX lançada) já libera
+// a diretoria, mesmo que o Folder ainda não tenha sido separado; pedido só de Folder libera quando o Folder é separado.
+function statusGeral(stCif, stFolder, aprovado) {
   const ps = [stCif, stFolder].filter(Boolean);
   if (!ps.length) return 'aguardando_lancamento';
-  const idx = Math.min(...ps.map((x) => ETAPAS.indexOf(x)));
-  return ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado', 'confirmado', 'carregamento', 'concluido'][idx];
+  if (!aprovado) {
+    const chave = stCif || stFolder;
+    return chave === 'lancado' ? 'aguardando_aprovacao' : 'aguardando_lancamento';
+  }
+  const ordem = { pedido: 0, lancado: 0, aprovado: 0, confirmado: 1, carregamento: 2, entregue: 3 };
+  const idx = Math.min(...ps.map((x) => ordem[x] ?? 0));
+  return ['aprovado', 'confirmado', 'carregamento', 'concluido'][idx];
 }
 const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
 // tipos de pedido (um tipo por pedido) e as categorias de item que cada um aceita
@@ -155,7 +162,7 @@ async function garantirEsquema(db) {
     const ups = sols.map((x) => {
       const et = mapa[x.status] || 'pedido';
       const cif = x.ncif ? et : null, fol = x.nfol || !x.ncif ? et : null;
-      const st = ['recusado', 'cancelado'].includes(x.status) ? x.status : statusGeral(cif, fol);
+      const st = ['recusado', 'cancelado'].includes(x.status) ? x.status : statusGeral(cif, fol, !['pedido'].includes(et));
       return db.prepare('UPDATE solicitacoes SET st_cif=?, st_folder=?, status=? WHERE id=?').bind(cif, fol, st, x.id);
     });
     for (let i = 0; i < ups.length; i += 50) await db.batch(ups.slice(i, i + 50));
@@ -556,7 +563,7 @@ async function rota(req, env, partes) {
     const sets = ["atualizado_em=datetime('now')"], args = [];
     let nomeAcao = '', detalhe = obs, statusFinal = null;
     const exigeParte = (de) => {
-      if (!parte || !st[parte]) falha('Escolha a parte do pedido (CIF ou Folder).');
+      if (!parte || !st[parte]) falha('Escolha a parte do pedido (CX ou Folder).');
       if (st[parte] !== de) falha(`A parte ${ROT_PARTE[parte]} está em "${ROT_ETAPA[st[parte]]}".`);
     };
     const avancar = (para) => { st[parte] = para; };
@@ -571,14 +578,15 @@ async function rota(req, env, partes) {
       exigeParte('pedido');
       if (parte === 'cif') {
         const esp = await db.prepare("SELECT id FROM anexos WHERE solicitacao_id=? AND tipo='espelho' LIMIT 1").bind(id).first();
-        if (!esp) falha('Anexe o PDF do espelho do orçamento antes de marcar a parte CIF como lançada.');
+        if (!esp) falha('Anexe o PDF do espelho do orçamento: ao anexar, a parte CX fica lançada.');
       }
-      avancar('lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CIF (espelho anexado)' : 'Separou a parte Folder';
+      // Folder separado depois que o pedido já foi aprovado segue direto como aprovado
+      avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
     } else if (acao === 'aprovar') {
       pode('diretor', 'admin');
-      if (statusGeral(st.cif, st.folder) !== 'aguardando_aprovacao' || !ativo) falha('O pedido só pode ser aprovado depois que a equipe lançar/separar todas as partes.');
-      for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'aprovado';
+      if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a equipe anexar o espelho do orçamento.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
+      for (const k of ['cif', 'folder']) if (st[k] === 'lancado') st[k] = 'aprovado'; // Folder ainda não separado continua em "Pedido" até a equipe separar
       sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou';
     } else if (acao === 'recusar') {
       pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
@@ -603,7 +611,7 @@ async function rota(req, env, partes) {
     } else if (acao === 'reabrir') {
       pode('admin'); if (!['recusado', 'cancelado', 'concluido'].includes(s.status)) falha('Só dá para reabrir pedido recusado, cancelado ou entregue.');
       for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
-      nomeAcao = 'Reabriu';
+      sets.push('aprovado_por=NULL', 'aprovado_em=NULL'); nomeAcao = 'Reabriu';
     } else if (acao === 'contestar') {
       pode('tecnico', 'admin');
       if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para contestar o espelho antes da aprovação. Depois, use "Teve problema" na entrega.');
@@ -619,7 +627,8 @@ async function rota(req, env, partes) {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
     if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
-    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao'].includes(acao) ? s.status : statusGeral(st.cif, st.folder));
+    const aprovadoAgora = acao === 'aprovar' || (!!s.aprovado_em && acao !== 'reabrir');
+    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao'].includes(acao) ? s.status : statusGeral(st.cif, st.folder, aprovadoAgora));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
     // avisos por e-mail para a equipe Institucional
@@ -642,7 +651,15 @@ async function rota(req, env, partes) {
     if (buf.length > 1900000) falha('O PDF passa de 1,9 MB. Gere o espelho de novo ou reduza o arquivo.');
     if (String.fromCharCode(...buf.slice(0, 4)) !== '%PDF') falha('O arquivo precisa ser um PDF.');
     const nome = txt(decodeURIComponent(req.headers.get('x-nome') || 'espelho.pdf'), 120);
+    const sol = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
+    const extra = [];
+    if (sol.st_cif === 'pedido' && ATIVOS.includes(sol.status)) {
+      const novo = statusGeral('lancado', sol.st_folder, !!sol.aprovado_em);
+      extra.push(db.prepare("UPDATE solicitacoes SET st_cif='lancado', status=?, responsavel_id=COALESCE(responsavel_id, ?), responsavel_nome=COALESCE(responsavel_nome, ?), atualizado_em=datetime('now') WHERE id=?").bind(novo, user.id, user.nome, id));
+      extra.push(historico(db, id, user.nome, 'Lançou a parte CX (espelho anexado)', 'Enviado para a aprovação da diretoria'));
+    }
     await db.batch([
+      ...extra,
       db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'espelho', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
       db.prepare('UPDATE solicitacoes SET contestacao=NULL WHERE id=?').bind(id), // espelho corrigido encerra a contestação
       historico(db, id, user.nome, 'Anexou o espelho do orçamento', nome),

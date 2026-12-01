@@ -273,7 +273,7 @@ function espelhoTecHTML(s) {
   if (!s.st_cif) return '';
   const podeContestar = lista.length && ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status);
   const ct = s.contestacao;
-  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CIF)</span>
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
     <div class="espelho-box">
       ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${lista[0].id}" data-nome="${esc(lista[0].nome)}">Ver</button></div>`
         : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
