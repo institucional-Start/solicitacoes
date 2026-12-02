@@ -34,6 +34,8 @@ function statusGeral(stCif, stFolder, aprovado) {
 }
 // adesivo: antes de chegar na sala, a etapa da arte decide (modelo anexado = aguardando a diretoria)
 const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
+// administrador supremo: o único que cria/promove administradores, tira o cargo de adm e mexe na própria conta dele
+const ADMIN_SUPREMO = 'gabriel.caldeira';
 function statusPedido(stCif, stFolder, aprovado, arte) {
   if (arte && arte !== 'sala' && !aprovado) return arte === 'aprov_modelo' ? 'aguardando_aprovacao' : 'aguardando_lancamento';
   return statusGeral(stCif, stFolder, aprovado);
@@ -271,8 +273,9 @@ async function rota(req, env, partes) {
   await garantirEsquema(db);
   // usuário do painel excluído ou desativado perde o acesso na hora, mesmo com o login ainda aberto
   if (user && user.t === 'usr') {
-    const ok = await db.prepare('SELECT 1 FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
+    const ok = await db.prepare('SELECT papel, login FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
+    else { user.papel = ok.papel; user.supremo = ok.login === ADMIN_SUPREMO; } // cargo trocado vale na hora
   }
   // técnico excluído ou desativado também perde o acesso na hora
   if (user && user.t === 'tec') {
@@ -937,13 +940,15 @@ async function rota(req, env, partes) {
   // --- usuários do painel ---
   if (r0 === 'usuarios' && !r1 && m === 'GET') {
     exigir(user, 'admin');
-    return json((await db.prepare('SELECT id, login, nome, papel, diretor_de, ativo FROM usuarios ORDER BY nome').all()).results);
+    const us = (await db.prepare('SELECT id, login, nome, papel, diretor_de, ativo FROM usuarios ORDER BY nome').all()).results;
+    return json(us.map((u) => ({ ...u, supremo: u.login === ADMIN_SUPREMO })));
   }
   if (r0 === 'usuarios' && !r1 && m === 'POST') {
     exigir(user, 'admin');
     const login = txt(corpo.login, 40).toLowerCase(), nome = txt(corpo.nome, 80), papel = corpo.papel, senha = String(corpo.senha || '');
     if (!/^[a-z0-9._-]{3,}$/.test(login)) falha('Login: use pelo menos 3 letras/números, sem espaço.');
     if (!nome || !['admin', 'equipe', 'diretor'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
+    if (papel === 'admin' && !user.supremo) falha('Só o administrador principal pode criar administradores.', 403);
     const diretor_de = null; // todos os diretores aprovam qualquer pedido
     const { hash, salt } = await hashSenha(senha);
     try {
@@ -954,6 +959,17 @@ async function rota(req, env, partes) {
   if (r0 === 'usuarios' && r1 && m === 'POST') {
     exigir(user, 'admin');
     const id = parseInt(r1, 10);
+    const alvo = await db.prepare('SELECT id, login, papel FROM usuarios WHERE id=?').bind(id).first();
+    if (!alvo) falha('Usuário não encontrado.', 404);
+    if (alvo.login === ADMIN_SUPREMO && !user.supremo) falha('Só o próprio administrador principal mexe na conta dele.', 403);
+    if (corpo.papel !== undefined) { // troca de cargo
+      const novo = corpo.papel;
+      if (!['admin', 'equipe', 'diretor'].includes(novo)) falha('Cargo inválido.');
+      if (alvo.login === ADMIN_SUPREMO) falha('O cargo do administrador principal não muda.');
+      if (id === user.id) falha('Você não pode trocar o próprio cargo.');
+      if ((alvo.papel === 'admin' || novo === 'admin') && !user.supremo) falha('Só o administrador principal dá ou tira o cargo de administrador.', 403);
+      await db.prepare('UPDATE usuarios SET papel=? WHERE id=?').bind(novo, id).run();
+    }
     if (corpo.senha) {
       if (String(corpo.senha).length < 6) falha('Senha com pelo menos 6 caracteres.');
       const { hash, salt } = await hashSenha(String(corpo.senha));
@@ -969,8 +985,9 @@ async function rota(req, env, partes) {
     exigir(user, 'admin');
     const id = parseInt(r1, 10);
     if (id === user.id) falha('Você não pode excluir o próprio usuário.');
-    const u = await db.prepare('SELECT id, nome, papel FROM usuarios WHERE id=?').bind(id).first();
+    const u = await db.prepare('SELECT id, nome, papel, login FROM usuarios WHERE id=?').bind(id).first();
     if (!u) falha('Usuário não encontrado.', 404);
+    if (u.login === ADMIN_SUPREMO) falha('O administrador principal não pode ser excluído.', 403);
     if (u.papel === 'admin') {
       const n = await db.prepare("SELECT COUNT(*) n FROM usuarios WHERE papel='admin' AND ativo=1 AND id<>?").bind(id).first();
       if (!n.n) falha('Não dá para excluir o único administrador.');

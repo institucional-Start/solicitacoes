@@ -871,10 +871,26 @@ async function telaUsuarios() {
   };
   try {
     const us = await chamar('usuarios');
+    const souSupremo = !!(us.find((u) => u.id === eu.id) || {}).supremo;
+    if (!souSupremo) { const op = $('#u-papel option[value="admin"]'); if (op) op.remove(); } // só o administrador principal cria administradores
     const apagado = (u) => (u.ativo ? '' : ' style="opacity:.5"');
+    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretor' };
+    // quem pode trocar o cargo: ninguém mexe no principal nem no próprio; cargo de adm (dar ou tirar) só o principal
+    const cargoHTML = (u) => {
+      const rot = NOMES_PAPEL[u.papel] + (u.supremo ? ' · principal' : '');
+      if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo)) return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
+      const ops = souSupremo ? ['equipe', 'diretor', 'admin'] : ['equipe', 'diretor'];
+      return `<select class="sel-cargo" data-cargo="${u.id}" data-nome="${esc(u.nome)}" data-atual="${u.papel}" aria-label="Cargo de ${esc(u.nome)}">${ops.map((k) => `<option value="${k}" ${k === u.papel ? 'selected' : ''}>${NOMES_PAPEL[k]}</option>`).join('')}</select>${u.ativo ? '' : ' <span class="sub">· inativo</span>'}`;
+    };
+    const mexe = (u) => !u.supremo || souSupremo; // a conta do principal só ele mexe
     $('#tu').innerHTML = us.map((u) => `<tr><td${apagado(u)}><b>${esc(u.nome)}</b></td><td class="mono"${apagado(u)}>${esc(u.login)}</td>
-      <td${apagado(u)}>${{ admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretor' }[u.papel]}${u.ativo ? '' : ' · inativo'}</td>
-      <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-senha="${u.id}">Nova senha</button> <button class="pilula contorno peq" data-at="${u.id}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button>${u.id !== eu.id ? ` <button class="pilula vermelha peq" data-exc="${u.id}" data-nome="${esc(u.nome)}">Excluir</button>` : ''}</td></tr>`).join('');
+      <td>${cargoHTML(u)}</td>
+      <td style="white-space:nowrap;text-align:right">${mexe(u) ? `<button class="pilula clara peq" data-senha="${u.id}">Nova senha</button> <button class="pilula contorno peq" data-at="${u.id}" data-v="${u.ativo ? 0 : 1}">${u.ativo ? 'Desativar' : 'Ativar'}</button>` : ''}${u.id !== eu.id && !u.supremo ? ` <button class="pilula vermelha peq" data-exc="${u.id}" data-nome="${esc(u.nome)}">Excluir</button>` : ''}</td></tr>`).join('');
+    $$('[data-cargo]').forEach((sel) => (sel.onchange = async () => {
+      const novo = sel.value, atual = sel.dataset.atual;
+      if (!(await confirmar(`Trocar o cargo de <b>${esc(sel.dataset.nome)}</b> de <b>${NOMES_PAPEL[atual]}</b> para <b>${NOMES_PAPEL[novo]}</b>? Vale na hora, mesmo com o site aberto.`, { titulo: 'Trocar cargo', ok: 'Trocar' }))) { sel.value = atual; return; }
+      try { await chamar('usuarios/' + sel.dataset.cargo, { metodo: 'POST', corpo: { papel: novo } }); toast('Cargo alterado.', 'ok'); telaUsuarios(); } catch (e) { sel.value = atual; tratarErro(e); }
+    }));
     $$('[data-exc]').forEach((b) => (b.onclick = async () => {
       if (!(await confirmar(`Excluir <b>${esc(b.dataset.nome)}</b> de vez? O acesso é apagado do banco e não dá para desfazer. O nome continua no histórico dos pedidos antigos.`, { titulo: 'Excluir usuário', ok: 'Excluir', perigo: true }))) return;
       try { await chamar('usuarios/' + b.dataset.exc, { metodo: 'DELETE' }); toast('Usuário excluído.', 'ok'); telaUsuarios(); } catch (e) { tratarErro(e); }

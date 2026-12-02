@@ -674,3 +674,5 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .menu-user button:hover{background:#f4f4f2}
 .menu-user button[data-mu="__sair"],.menu-user button[data-mu="sair"]{color:#b42318}
 @media (max-width:767px){.chip-user{padding:.25rem}.chip-user .tx{display:none}}
+
+.sel-cargo{padding:.4rem 2rem .4rem .75rem;border-radius:9999px;font-size:.85rem;min-width:12rem;width:auto}
