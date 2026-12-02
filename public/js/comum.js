@@ -345,11 +345,28 @@ function iniciarBrilho() {}
 // ---------- cabeçalho + menu em tela cheia ----------
 // itens: [{id, rot, cont}] — onIr(id) é chamado ao clicar
 let _menuItens = [], _menuIr = () => {};
-function cabecalhoHTML({ titulo, sub, itens, ativo, fixo = false, botaoExtra = '' }) {
+// nome curto e iniciais de quem está logado (ex.: "GABRIEL VINICIUS DE OLIVEIRA" → "Gabriel Oliveira", "GO")
+const PREP_NOME = ['da', 'de', 'do', 'das', 'dos', 'e'];
+function nomeCurto(nome) {
+  const ps = String(nome || '').trim().toLowerCase().split(/\s+/).filter((p) => p && !PREP_NOME.includes(p));
+  if (!ps.length) return '';
+  const cap = (p) => p.charAt(0).toUpperCase() + p.slice(1);
+  return ps.length === 1 ? cap(ps[0]) : `${cap(ps[0])} ${cap(ps[ps.length - 1])}`;
+}
+const iniciaisUsuario = (nome) => nomeCurto(nome).split(' ').map((p) => p.charAt(0)).join('').slice(0, 2).toUpperCase();
+function chipUsuarioHTML(u) {
+  if (!u || !u.nome) return '';
+  return `<div class="chip-user-wrap"><button class="chip-user" id="chip-user" aria-haspopup="true" aria-expanded="false" aria-label="Conta de ${esc(nomeCurto(u.nome))}">
+    <span class="av">${esc(iniciaisUsuario(u.nome))}</span><span class="tx"><b>${esc(nomeCurto(u.nome))}</b><small>${esc(u.papel || '')}</small></span></button>
+    <div class="menu-user" id="menu-user" hidden><div class="mu-cab"><b>${esc(nomeCurto(u.nome))}</b><small>${esc(u.papel || '')}</small></div>
+      ${(u.acoes || []).map((a) => `<button data-mu="${a.id}">${esc(a.rot)}</button>`).join('')}</div></div>`;
+}
+function cabecalhoHTML({ titulo, sub, itens, ativo, fixo = false, botaoExtra = '', usuario = null }) {
   return `<header class="cab ${fixo ? 'fixo' : ''}" data-r style="--y:-14px;--d:150ms"><div class="shell in-cab">
     <button class="marca" data-ir="__inicio" aria-label="Início"><img src="${LOGO}" alt="Start"><span>${esc(titulo)}<small>${esc(sub)}</small></span></button>
     <nav class="nav-cab">${itens.filter((i) => !i.soMenu).map((i) => `<button data-m="${i.id}" data-ir="${i.id}" ${i.id === ativo ? 'aria-current="page"' : ''}>${esc(i.rot)}${i.cont ? `<span class="cont">${i.cont}</span>` : ''}</button>`).join('')}</nav>
     <div class="dir-cab">
+      ${chipUsuarioHTML(usuario)}
       <div class="chip-vidro"><span class="r">Horário</span><b class="hora tab">--:--</b><span class="sep">•</span><b class="data">—</b></div>
       ${botaoExtra}
       <button class="btn-vidro" id="hamb" aria-label="Menu">${ICONES.menu}<span class="txt">Menu</span></button>
@@ -359,6 +376,14 @@ function ligarCabecalho(raiz, itens, onIr) {
   _menuItens = itens; _menuIr = onIr;
   $$('[data-ir]', raiz).forEach((b) => (b.onclick = () => onIr(b.dataset.ir)));
   $('#hamb', raiz).onclick = abrirMenu;
+  const chip = $('#chip-user', raiz), mu = $('#menu-user', raiz);
+  if (chip && mu) {
+    const fechar = () => { mu.hidden = true; chip.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', fora, true); document.removeEventListener('keydown', esc_); };
+    const fora = (e) => { if (!e.target.closest('.chip-user-wrap')) fechar(); };
+    const esc_ = (e) => { if (e.key === 'Escape') fechar(); };
+    chip.onclick = () => { if (!mu.hidden) return fechar(); mu.hidden = false; chip.setAttribute('aria-expanded', 'true'); document.addEventListener('click', fora, true); document.addEventListener('keydown', esc_); };
+    $$('[data-mu]', mu).forEach((b) => (b.onclick = () => { fechar(); onIr(b.dataset.mu); }));
+  }
   atualizarRelogio();
 }
 function abrirMenu() {

@@ -312,7 +312,7 @@ async function rota(req, env, partes) {
     }
     await limparFalhas(db, chave);
     const token = await criarToken(env, { t: 'tec', id: t.id, cod: t.cod, nome: t.nome }, 24 * 60);
-    return json({ token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor } });
+    return json({ token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor, papel: t.papel || 'Técnico' } });
   }
   if (r0 === 'login' && r1 === 'painel' && m === 'POST') {
     const login = txt(corpo.login, 40).toLowerCase(), senha = String(corpo.senha || '');
@@ -330,9 +330,9 @@ async function rota(req, env, partes) {
   if (r0 === 'me' && m === 'GET') {
     exigir(user);
     if (user.t === 'tec') { // devolve o código atualizado (pode ter sido cadastrado depois)
-      const t = await db.prepare('SELECT id, cod, nome FROM tecnicos WHERE id=? AND ativo=1').bind(user.id).first();
+      const t = await db.prepare('SELECT id, cod, nome, papel FROM tecnicos WHERE id=? AND ativo=1').bind(user.id).first();
       if (!t) falha('Acesso desativado. Fale com a equipe.', 401);
-      return json({ usuario: { ...user, cod: t.cod, nome: t.nome } });
+      return json({ usuario: { ...user, cod: t.cod, nome: t.nome, papel: t.papel || 'Técnico' } });
     }
     return json({ usuario: user });
   }

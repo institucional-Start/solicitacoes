@@ -43,7 +43,9 @@ function irPara(aba) {
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
 }
-const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo });
+const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
+const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
+  usuario: eu && { nome: eu.nome, papel: ROT_PAPEL[eu.papel] || '', acoes: [{ id: '__senha', rot: 'Trocar minha senha' }, { id: '__sair', rot: 'Sair' }] } });
 function ligar() {
   ligarCabecalho(app, ITENS(), ir);
   $$('.rodape [data-m]', app).forEach((b) => (b.onclick = () => ir(b.dataset.m)));

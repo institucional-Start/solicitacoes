@@ -62,7 +62,10 @@ function ir(id) {
   if (id === 'sair') return sair();
 }
 function montarCab(ativo, fixo) {
-  return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo });
+  const usuario = !eu || !token ? null : MODO_EQUIPE
+    ? { nome: eu.nome, papel: { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[eu.papel] || '', acoes: [{ id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair' }] }
+    : { nome: eu.nome, papel: eu.papel === 'GM' ? 'GM' : 'Técnico', acoes: [{ id: 'pin', rot: 'Trocar minha senha' }, { id: 'sair', rot: 'Sair' }] };
+  return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo, usuario });
 }
 function finalizar(ativo) {
   ligarCabecalho(app, ITENS(), ir);

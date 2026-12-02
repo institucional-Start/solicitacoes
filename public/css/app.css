@@ -657,3 +657,20 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 @keyframes brilho{from{background-position:200% 0}to{background-position:-200% 0}}
 
 .tag-envio.arte{background:#f1e8fb;color:#6b2fa8}
+
+/* quem está logado (canto do cabeçalho) + menu com trocar senha e sair */
+.chip-user-wrap{position:relative}
+.chip-user{display:flex;align-items:center;gap:.55rem;padding:.3rem .85rem .3rem .3rem;border-radius:9999px;background:rgba(255,255,255,.7);border:1px solid rgba(17,17,17,.08);backdrop-filter:blur(8px);font:inherit;font-size:.8rem;line-height:1.1;white-space:nowrap;cursor:pointer;text-align:left;color:#111;transition:background .2s,box-shadow .2s}
+.chip-user:hover,.chip-user[aria-expanded="true"]{background:#fff;box-shadow:0 4px 14px rgba(17,17,17,.08)}
+.chip-user .av{width:2rem;height:2rem;flex:none;border-radius:50%;background:var(--amarelo,#f5c518);color:#0b1533;display:grid;place-items:center;font-weight:700;font-size:.75rem;letter-spacing:.02em}
+.chip-user b{font-weight:600;display:block}
+.chip-user small{color:rgba(17,17,17,.5);font-size:.66rem}
+.menu-user{position:absolute;right:0;top:calc(100% + .5rem);min-width:13rem;background:#fff;border:1px solid rgba(17,17,17,.08);border-radius:1.1rem;box-shadow:0 18px 40px rgba(17,17,17,.14);padding:.4rem;z-index:80}
+.menu-user[hidden]{display:none}
+.menu-user .mu-cab{padding:.6rem .75rem .55rem;border-bottom:1px solid rgba(17,17,17,.07);margin-bottom:.3rem}
+.menu-user .mu-cab b{display:block;font-size:.85rem}
+.menu-user .mu-cab small{color:rgba(17,17,17,.5);font-size:.7rem}
+.menu-user button{display:block;width:100%;text-align:left;background:none;border:0;font:inherit;font-size:.85rem;padding:.6rem .75rem;border-radius:.7rem;cursor:pointer;color:#111}
+.menu-user button:hover{background:#f4f4f2}
+.menu-user button[data-mu="__sair"],.menu-user button[data-mu="sair"]{color:#b42318}
+@media (max-width:767px){.chip-user{padding:.25rem}.chip-user .tx{display:none}}
