@@ -717,10 +717,16 @@ function desenharTecnicos() {
     <td>${t.regiao ? esc(t.regiao) : '—'}${t.plt_cod ? `<div class="sub">PLT ${t.plt_cod}</div>` : ''}</td>
     <td>${esc(t.cidade || '')}</td>
     <td class="num">${t.n_solicitacoes}</td>
-    <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-ed="${t.id}">Editar</button> <button class="pilula contorno peq" data-pin="${t.id}">Senha</button></td></tr>`).join('')
+    <td style="white-space:nowrap;text-align:right"><button class="pilula clara peq" data-ed="${t.id}">Editar</button> <button class="pilula contorno peq" data-pin="${t.id}">Senha</button>${papel() === 'admin' ? ` <button class="pilula vermelha peq" data-exc-tec="${t.id}">Excluir</button>` : ''}</td></tr>`).join('')
     : `<tr><td colspan="6" class="sub" style="padding:1.5rem">${tecs.length ? 'Ninguém encontrado com esse filtro.' : 'Ninguém cadastrado ainda. Use "Carregar cadastro da planilha" acima.'}</td></tr>`;
   $$('[data-ed]').forEach((b) => (b.onclick = () => editarTecnico(tecs.find((t) => t.id == b.dataset.ed))));
   $$('[data-pin]').forEach((b) => (b.onclick = () => definirSenha(tecs.find((t) => t.id == b.dataset.pin))));
+  $$('[data-exc-tec]').forEach((b) => (b.onclick = async () => {
+    const t = tecs.find((x) => x.id == b.dataset.excTec); if (!t) return;
+    const n = Number(t.n_solicitacoes) || 0;
+    if (!(await confirmar(`Excluir <b>${esc(t.nome)}</b>${t.papel === 'GM' ? ' (GM)' : ''} de vez? O cadastro e a senha são apagados do banco e o nome sai da lista de login. Não dá para desfazer.${n ? `<br><br>Os ${n} pedido(s) dele continuam no painel, com o nome no histórico.` : ''}<br><br>Se for só para tirar o acesso por um tempo, use <b>Editar</b> e desmarque "Ativo".`, { titulo: 'Excluir técnico', ok: 'Excluir de vez', perigo: true }))) return;
+    try { await chamar('tecnicos/' + t.id, { metodo: 'DELETE' }); toast(`${t.nome.split(' ')[0]} excluído.`, 'ok'); await recarregarTecnicos(); } catch (e) { tratarErro(e); }
+  }));
   // quem ainda não tem senha: digita a senha ali mesmo
   const semSenha = tecs.filter((t) => t.ativo && !t.tem_pin);
   $('#pendentes').innerHTML = semSenha.length ? `<div class="pendentes">

@@ -274,6 +274,11 @@ async function rota(req, env, partes) {
     const ok = await db.prepare('SELECT 1 FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
   }
+  // técnico excluído ou desativado também perde o acesso na hora
+  if (user && user.t === 'tec') {
+    const ok = await db.prepare('SELECT 1 FROM tecnicos WHERE id=? AND ativo=1').bind(user.id).first();
+    if (!ok) user = null;
+  }
 
   // --- configuração inicial ---
   if (r0 === 'status' && m === 'GET') {
@@ -901,6 +906,15 @@ async function rota(req, env, partes) {
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
     await limparFalhas(db, 'tec:' + id);
     return json({ pin });
+  }
+  // excluir técnico/GM de vez (só administrador); os pedidos dele continuam no histórico com o nome
+  if (r0 === 'tecnicos' && r1 && !r2 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const id = parseInt(r1, 10);
+    const t = await db.prepare('SELECT id FROM tecnicos WHERE id=?').bind(id).first();
+    if (!t) falha('Técnico não encontrado.', 404);
+    await db.prepare('DELETE FROM tecnicos WHERE id=?').bind(id).run();
+    return json({ ok: true });
   }
   if (r0 === 'tecnicos' && r1 && !r2 && m === 'POST') {
     exigir(user, 'equipe', 'admin');
