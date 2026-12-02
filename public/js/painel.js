@@ -382,18 +382,7 @@ function espelhoHTML(s) {
         <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
         : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
       ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
-      <div id="esp-visor"></div>
     </div>`;
-}
-// prévia grande dentro do pedido (diretoria) + botão de tela cheia
-async function verEspelho(id, alvo, nome) {
-  try {
-    alvo.innerHTML = '<p class="sub">Abrindo o PDF…</p>';
-    const url = await urlDoPdf(id, token);
-    alvo.innerHTML = `<div class="acoes" style="margin:.75rem 0 0"><button class="pilula escura peq" data-cheio>Ver em tela cheia</button></div>
-      <iframe class="visor-pdf" src="${url}#view=FitH&zoom=page-width" title="Espelho do orçamento"></iframe>`;
-    $('[data-cheio]', alvo).onclick = () => abrirVisorPdf(id, nome, token);
-  } catch (e) { alvo.innerHTML = ''; tratarErro(e); }
 }
 function ligarAndamento(s, c) {
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
@@ -419,9 +408,6 @@ function ligarAndamento(s, c) {
       toast(s.st_cif === 'pedido' ? 'Espelho anexado. A parte CX foi lançada e o pedido foi para a diretoria.' : 'Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
     } catch (e) { tratarErro(e); env.disabled = false; env.textContent = 'Anexar espelho'; }
   };
-  // diretoria: já mostra o espelho mais recente para analisar
-  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
-  if (esp && ehDiretor() && s.status === 'aguardando_aprovacao') verEspelho(esp.id, $('#esp-visor', c), esp.nome);
 }
 async function excluirSolicitacao(id) {
   if (!(await confirmar(`Excluir a solicitação <b>#${id}</b> de vez? Somem os itens, os clientes, o histórico e o espelho anexado. Não dá para desfazer.<br><br>Se for só para parar o pedido e guardar o registro, use <b>Cancelar pedido</b>.`, { titulo: 'Excluir solicitação', ok: 'Excluir de vez', perigo: true }))) return;
