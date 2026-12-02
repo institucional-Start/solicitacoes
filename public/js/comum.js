@@ -138,7 +138,7 @@ function colocarNoModal(id, titulo, html, sobr) {
   $('#modal').dataset.sol = id;
   return c;
 }
-const ESQUELETO = '<div class="esq"><span></span><span></span><span class="curta"></span></div><div class="esq"><span></span><span class="curta"></span></div>';
+const ESQUELETO = '<div class="esqueleto-det"><span></span><span></span><span class="curta"></span></div><div class="esqueleto-det"><span></span><span class="curta"></span></div>';
 // confirmação dentro do site (no lugar dos avisos do navegador). Abre por cima de qualquer janela.
 // confirmar('texto') -> true/false;  pedirNaTela({ titulo, texto, rotulo, longo }) -> texto digitado ou null
 function pedirNaTela({ titulo = 'Confirmar', texto = '', rotulo = '', longo = false, obrigatorio = true, valor = '', ok = 'Confirmar', perigo = false } = {}) {

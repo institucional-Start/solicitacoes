@@ -462,7 +462,7 @@ function preCarregar(id) { if (!cacheValido(id)) buscarDetalhe(id).catch(() => {
 function esqueletoDetalhe(id) {
   const l = todas.find((x) => x.id === +id) || {};
   return `<div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${l.status ? badge(l.status) : ''}<span class="sub">${l.tecnico_nome ? esc(l.tecnico_nome) : ''}</span></div>
-    <div class="esq"><span></span><span></span><span class="curta"></span></div><div class="esq"><span></span><span class="curta"></span></div>`;
+    <div class="esqueleto-det"><span></span><span></span><span class="curta"></span></div><div class="esqueleto-det"><span></span><span class="curta"></span></div>`;
 }
 async function abrirDetalhe(id) {
   id = +id; const meu = ++detPedido;
@@ -476,9 +476,9 @@ async function abrirDetalhe(id) {
     const s = await buscarDetalhe(id);
     const agora = $('#modal');
     if (meu !== detPedido || !agora || +agora.dataset.sol !== id) return; // outro pedido foi aberto ou a janela fechou
-    if (!jaAberto && c0 && JSON.stringify(c0) === JSON.stringify(s) && !agora.querySelector('.esq')) return; // nada mudou
+    if (!jaAberto && c0 && JSON.stringify(c0) === JSON.stringify(s) && !agora.querySelector('.esqueleto-det')) return; // nada mudou
     desenharDetalhe(s);
-  } catch (e) { if (meu === detPedido && $('#modal .esq')) fecharModal(); tratarErro(e); }
+  } catch (e) { if (meu === detPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
 }
 function desenharDetalhe(s) {
   {

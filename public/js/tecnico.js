@@ -370,7 +370,7 @@ async function verSolicitacao(id) {
           itens: c.itens.filter((i) => (TIPOS[s.tipo] || TIPOS.amostra).cats.includes(i.categoria || 'amostra')).map((i) => ({ categoria: i.categoria || 'amostra', detalhe: i.detalhe || '', cod_produto: i.cod_produto, descricao: i.descricao, qtd: i.qtd, unidade: i.unidade, fora_catalogo: !!i.fora_catalogo, fornecedor: i.fornecedor || '', tamanho: i.tamanho || '', emb: (PRODUTOS.find((p) => p.c === i.cod_produto) || {}).e })) })),
       });
     };
-  } catch (e) { if (meu === verPedido && $('#modal .esq')) fecharModal(); tratarErro(e); }
+  } catch (e) { if (meu === verPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
 }
 function trocarPin() {
   const corpo = abrirModal('Trocar senha', `
