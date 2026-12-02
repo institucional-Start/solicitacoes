@@ -676,3 +676,29 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 @media (max-width:767px){.chip-user{padding:.25rem}.chip-user .tx{display:none}}
 
 .sel-cargo{padding:.4rem 2rem .4rem .75rem;border-radius:9999px;font-size:.85rem;min-width:12rem;width:auto}
+
+/* resumo do espelho (valores lidos do PDF) */
+.res-esp{margin-top:.5rem;border:1px solid rgba(17,17,17,.08);border-radius:1.25rem;overflow:hidden;background:#fff}
+.res-esp .cab-r{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.9rem 1.1rem;background:#f7f7f5;border-bottom:1px solid rgba(17,17,17,.06)}
+.res-esp .cab-r b{font-size:.95rem} .res-esp .cab-r small{display:block;color:rgba(17,17,17,.5);font-size:.72rem;margin-top:.15rem}
+.res-esp .tab-rol{overflow-x:auto}
+.res-esp table{width:100%;border-collapse:collapse;font-size:.82rem}
+.res-esp th{font-size:.62rem;letter-spacing:.06em;text-transform:uppercase;color:rgba(17,17,17,.45);font-weight:600;text-align:left;padding:.6rem 1.1rem .45rem;white-space:nowrap}
+.res-esp td{padding:.55rem 1.1rem;border-top:1px solid rgba(17,17,17,.05)}
+.res-esp .num{text-align:right;white-space:nowrap} .res-esp th.num{text-align:right} .res-esp .c,.res-esp th.c{text-align:center}
+.res-esp .mono{color:rgba(17,17,17,.5);font-variant-numeric:tabular-nums}
+.res-esp tfoot td{border-top:2px solid rgba(17,17,17,.1);font-size:.95rem;padding:.8rem 1.1rem}
+.res-esp .lido{font-size:.68rem;color:rgba(17,17,17,.45);padding:.55rem 1.1rem;border-top:1px solid rgba(17,17,17,.05)}
+.res-esp .diverge{margin:.75rem 1.1rem .25rem;padding:.7rem .9rem;border-radius:.9rem;background:#fff1f0;border:1px solid rgba(180,35,24,.25);color:#7a1a12;font-size:.82rem}
+.res-esp .diverge ul{margin:.35rem 0 0;padding-left:1.1rem} .res-esp .diverge li{margin:.15rem 0}
+.res-esp .confere{margin:.75rem 1.1rem .25rem;padding:.55rem .9rem;border-radius:.9rem;background:#ecfdf3;color:#05603a;font-size:.8rem}
+/* barra de aprovação da diretoria: fixa no rodapé da janela do pedido */
+.barra-aprova{position:sticky;bottom:-1.5rem;margin:1.5rem -1.5rem -1.5rem;padding:1rem 1.5rem 1.1rem;background:#0b1533;color:#fff;display:flex;align-items:center;justify-content:space-between;gap:1rem;border-radius:0 0 var(--r-card) var(--r-card);box-shadow:0 -10px 30px rgba(11,21,51,.18);z-index:5}
+@media (min-width:640px){.barra-aprova{bottom:-2rem;margin:1.5rem -2rem -2rem;padding:1rem 2rem 1.1rem}}
+.barra-aprova .tx b{display:block;font-size:1rem} .barra-aprova .tx small{color:rgba(255,255,255,.7);font-size:.78rem} .barra-aprova .alerta{color:#ffb4ab;font-weight:600}
+.barra-aprova .bts{display:flex;gap:.6rem;flex:none}
+.barra-aprova .ok{background:#16a34a;color:#fff;border:0;border-radius:9999px;padding:.85rem 1.6rem;font:inherit;font-weight:700;font-size:.95rem;box-shadow:0 6px 18px rgba(22,163,74,.35);cursor:pointer}
+.barra-aprova .ok:hover{background:#15803d}
+.barra-aprova .no{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.45);border-radius:9999px;padding:.8rem 1.4rem;font:inherit;font-weight:600;font-size:.9rem;cursor:pointer}
+.barra-aprova .no:hover{border-color:#fff}
+@media (max-width:639px){.barra-aprova{flex-direction:column;align-items:stretch;gap:.7rem;padding-top:.85rem}.barra-aprova .tx small{font-size:.72rem}.barra-aprova .bts{width:100%}.barra-aprova .bts button{flex:1;padding:.75rem .5rem;white-space:nowrap;font-size:.88rem}}

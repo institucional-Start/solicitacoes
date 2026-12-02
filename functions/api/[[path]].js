@@ -2,6 +2,7 @@
 // Todas as rotas /api/* passam por aqui.
 // Precisa de: binding D1 chamado "DB" e variável secreta "AUTH_SECRET".
 import CARTEIRAS from '../../lib/carteiras.js';
+import { lerEspelhoSankhya } from '../../lib/espelho.js';
 
 // ---------- fluxo de status (ordem e quem pode mudar) ----------
 export const STATUS = {
@@ -162,6 +163,9 @@ async function garantirEsquema(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS idx_anexo_sol ON anexos(solicitacao_id)'),
     db.prepare("CREATE TABLE IF NOT EXISTS clientes_novos ( id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, cnpj TEXT, cidade TEXT, contato TEXT, telefone TEXT, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
   ]);
+  // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
+  const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
+  if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
   // pedidos feitos antes das etapas por parte: calcula CIF/Folder pelos itens e converte o status antigo
   if (migrarEtapas) {
     const sols = (await db.prepare(`SELECT s.id, s.status, (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND i.envio='CIF') ncif,
@@ -575,8 +579,15 @@ async function rota(req, env, partes) {
       db.prepare('SELECT * FROM sol_itens WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
-      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
+      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em, leitura FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
     ]).then((r) => r.length === 4 ? [...r, { results: [] }] : r).then((r) => { anx = r[4]; return r; });
+    // espelho anexado antes da leitura automática existir: lê agora uma vez e guarda
+    const espSemLer = anx.results.find((a) => a.tipo === 'espelho' && a.leitura == null);
+    if (espSemLer) {
+      const b = await db.prepare('SELECT dados FROM anexos WHERE id=?').bind(espSemLer.id).first();
+      if (b) { const l = await lerEspelhoSankhya(new Uint8Array(b.dados)); espSemLer.leitura = JSON.stringify(l); await db.prepare('UPDATE anexos SET leitura=? WHERE id=?').bind(espSemLer.leitura, espSemLer.id).run(); }
+    }
+    anx.results.forEach((a) => { try { a.leitura = a.leitura ? JSON.parse(a.leitura) : null; } catch { a.leitura = null; } });
     const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
     const parse = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
     // o técnico vê o espelho do próprio pedido (pode contestar até a aprovação)
@@ -742,7 +753,7 @@ async function rota(req, env, partes) {
     }
     await db.batch([
       ...extra,
-      db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'espelho', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
+      db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por, leitura) VALUES (?, 'espelho', ?, ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome, JSON.stringify(await lerEspelhoSankhya(buf))),
       db.prepare('UPDATE solicitacoes SET contestacao=NULL WHERE id=?').bind(id), // espelho corrigido encerra a contestação
       historico(db, id, user.nome, 'Anexou o espelho do orçamento', nome),
     ]);

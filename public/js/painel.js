@@ -376,11 +376,53 @@ function andamentoHTML(s) {
   };
   return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
 }
+// ---------- resumo do espelho: valores lidos do PDF do Sankhya + conferência com o que o técnico pediu ----------
+const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qtdTxt = (cx, un, volUn) => [cx ? `${fmtQtd(cx)} cx` : '', un ? `${fmtQtd(un)} ${(volUn || 'un').toLowerCase()}` : ''].filter(Boolean).join(' + ') || '0';
+function divergencias(s, l) {
+  const ped = new Map(), esp = new Map();
+  for (const i of (s.clientes || []).flatMap((c) => c.itens)) {
+    if (!i.cod_produto) continue;
+    const o = ped.get(i.cod_produto) || { cod: i.cod_produto, nome: i.descricao, cx: 0, un: 0, cif: false };
+    if (i.unidade === 'CX') o.cx += Number(i.qtd); else o.un += Number(i.qtd);
+    if (i.envio === 'CIF') o.cif = true;
+    ped.set(i.cod_produto, o);
+  }
+  for (const e of l.itens) {
+    const o = esp.get(e.cod) || { cod: e.cod, nome: e.nome, cx: 0, un: 0, volUn: '' };
+    if (e.vol === 'CX') o.cx += e.qtd; else { o.un += e.qtd; o.volUn = e.vol; }
+    esp.set(e.cod, o);
+  }
+  const extras = [...esp.values()].filter((e) => !ped.has(e.cod));
+  const faltam = [...ped.values()].filter((p) => p.cif && !esp.has(p.cod)); // o Folder nem sempre entra no espelho
+  const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => e.cx !== p.cx || e.un !== p.un);
+  return { extras, faltam, qtd, total: extras.length + faltam.length + qtd.length };
+}
+function resumoEspelhoHTML(s, x) {
+  const l = x.leitura;
+  if (!l) return '';
+  if (!l.ok) return `<div class="aviso" style="margin-top:.75rem">Não consegui ler os valores deste PDF automaticamente. Abra o PDF para conferir.</div>`;
+  const d = divergencias(s, l);
+  const av = d.total ? `<div class="diverge"><b>Atenção: ${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} entre o espelho e o que o técnico pediu</b><ul>
+      ${d.extras.length ? `<li>${d.extras.length === 1 ? 'No espelho, mas o técnico não pediu' : d.extras.length + ' itens no espelho que o técnico não pediu'}: ${d.extras.map((e) => `<b>${esc(e.nome)}</b>`).join(', ')}</li>` : ''}
+      ${d.faltam.length ? `<li>Pedido, mas não está no espelho: ${d.faltam.map((p) => `<b>${esc(nomeLimpo(p.nome))}</b>`).join(', ')}</li>` : ''}
+      ${d.qtd.map(({ e, p }) => `<li><b>${esc(e.nome)}</b>: pedido ${qtdTxt(p.cx, p.un)}, espelho ${qtdTxt(e.cx, e.un, e.volUn)}</li>`).join('')}</ul></div>`
+    : `<div class="confere">Confere com o pedido do técnico: mesmos itens e quantidades.</div>`;
+  return `<div class="res-esp">
+    <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao), l.frete && 'frete ' + esc(l.frete)].filter(Boolean).join(' · ')}</small></div>
+      <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button></div>
+    ${av}
+    <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
+    <tbody>${l.itens.map((it) => `<tr><td class="mono">${it.cod}</td><td>${esc(it.nome)}</td><td class="c">${esc(it.vol)}</td><td class="num">${fmtQtd(it.qtd)}</td><td class="num">${brl(it.unit)}</td><td class="num"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
+    <tfoot><tr><td></td><td colspan="4"><b>Total do orçamento</b></td><td class="num"><b>${brl(l.subtotal)}</b></td></tr></tfoot></table></div>
+    <div class="lido">Valores lidos automaticamente do PDF anexado por ${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}</div></div>`;
+}
 function espelhoHTML(s) {
   if (!s.st_cif) return '';
   const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
   const podeAnexar = ehEquipe() && EM_ANDAMENTO.includes(s.status);
   return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
+    ${lista.length ? resumoEspelhoHTML(s, lista[0]) : ''}
     <div class="espelho-box">
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
         <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
@@ -453,6 +495,19 @@ function ligarAndamento(s, c) {
       toast(s.st_cif === 'pedido' ? 'Espelho anexado. A parte CX foi lançada e o pedido foi para a diretoria.' : 'Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
     } catch (e) { tratarErro(e); env.disabled = false; env.textContent = 'Anexar espelho'; }
   };
+}
+// diretoria: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido
+function barraAprovacaoHTML(s) {
+  if (!ehDiretor() || s.status !== 'aguardando_aprovacao') return '';
+  if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>Modelo do adesivo para a sua aprovação</b><small>Confira o PDF do modelo. Se pedir ajuste, a equipe corrige e manda de novo.</small></div>
+    <div class="bts"><button class="no" data-a="recusar_modelo">Pedir ajuste</button><button class="ok" data-a="aprovar">✓ Aprovar modelo</button></div></div>`;
+  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho'), l = esp && esp.leitura && esp.leitura.ok ? esp.leitura : null;
+  const d = l ? divergencias(s, l) : null;
+  const info = !s.st_cif ? 'Pedido só de Folder (sem espelho).'
+    : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
+    : 'Confira os valores no espelho do orçamento.';
+  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
+    <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
 }
 async function excluirSolicitacao(id) {
   if (!(await confirmar(`Excluir a solicitação <b>#${id}</b> de vez? Somem os itens, os clientes, o histórico e o espelho anexado. Não dá para desfazer.<br><br>Se for só para parar o pedido e guardar o registro, use <b>Cancelar pedido</b>.`, { titulo: 'Excluir solicitação', ok: 'Excluir de vez', perigo: true }))) return;
@@ -539,17 +594,14 @@ function desenharDetalhe(s) {
         ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${espelhoHTML(s)}
       ${arteHTML(s)}
-      ${ehDiretor() && s.status === 'aguardando_aprovacao' && s.arte === 'aprov_modelo' ? `<div class="aprovacao-box"><b>Modelo do adesivo para a sua análise.</b><span class="sub">Confira o PDF do modelo acima. Se pedir ajuste, a equipe corrige e manda de novo.</span>
-        <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar modelo</button><button class="pilula vermelha peq" data-a="recusar_modelo">Pedir ajuste no modelo</button></div></div>` : ''}
-      ${ehDiretor() && s.status === 'aguardando_aprovacao' && s.arte !== 'aprov_modelo' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' + (s.st_folder === 'pedido' ? ' O Folder ainda será separado pela equipe depois da aprovação.' : '') : 'Pedido só de Folder (sem espelho).'}</span>
-        <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar pedido</button><button class="pilula vermelha peq" data-a="recusar">Recusar</button></div></div>` : ''}
       ${andamentoHTML(s)}
       ${veOperacional() ? separacaoHTML(s) : ''}
       ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && EM_ANDAMENTO.includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você nas mesmas etapas e fica registrado no histórico.</div>` : ''}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
       ${veOperacional() ? '<div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>' : ''}
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
-      ${historicoHTML(s.historico)}`, ROT_TIPO(s.tipo));
+      ${historicoHTML(s.historico)}
+      ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
     $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
     ligarAndamento(s, c);
     if ($('#cp-zap', c)) $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
