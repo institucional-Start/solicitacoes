@@ -86,15 +86,18 @@ function hojeISO(dias = 0) { const d = new Date(); d.setDate(d.getDate() + dias)
 const badge = (st) => `<span class="st st-${st}">${esc(STATUS[st] || st)}</span>`;
 const fmtQtd = (q) => (Number(q) % 1 ? String(q).replace('.', ',') : String(Number(q)));
 // uma linha de etapas para cada parte (CIF / Folder); recebe a solicitação
-function passosHTML(s) {
+// botoes: { cif: '<button…>', folder: '<button…>' } — com algum botão, as linhas ficam no cartão "Próximo passo · sua vez"
+function passosHTML(s, botoes = null) {
   if (!s || typeof s !== 'object' || s.status === 'recusado' || s.status === 'cancelado') return '';
   const ps = partesDe(s);
   if (!ps.length) return '';
   const linha = (k) => { const at = ETAPAS.indexOf(s['st_' + k]);
-    return `<div class="passos-parte">${ps.length > 1 || k === 'cif' ? `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>` : `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>`}
+    return `<div class="passos-parte"><span class="rot-parte ${k}">${ROT_PARTE[k]}</span>
       <div class="passos-col"><div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < at || s['st_' + k] === 'entregue' ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div>
-      <div class="etapa-txt">Etapa ${at + 1} de ${FLUXO_ROT.length} · <b>${FLUXO_ROT[at]}</b></div></div></div>`; };
-  return linhaArte(s) + ps.map(linha).join('') + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
+      <div class="etapa-txt">Etapa ${at + 1} de ${FLUXO_ROT.length} · <b>${FLUXO_ROT[at]}</b></div></div>${botoes && botoes[k] ? botoes[k] : ''}</div>`; };
+  const linhas = ps.map(linha).join('');
+  const comVez = botoes && ps.some((k) => botoes[k]);
+  return linhaArte(s) + (comVez ? `<div class="prox-wrap"><div class="t"><span class="pulso"></span>Próximo passo · sua vez</div><div class="sub2">Clique no botão ao lado da parte para avançar a etapa.</div>${linhas}</div>` : linhas) + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
 }
 // adesivo: arte e gráfica antes de virar Folder (o diretor aprova o modelo; o orçamento ele aprova por e-mail)
 const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];

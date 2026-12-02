@@ -349,6 +349,17 @@ const PROX = {
   aprovado: { cif: ['confirmar', 'Confirmado no sistema'], folder: ['confirmar', 'Confirmado no sistema'] },
   confirmado: { cif: ['carregar', 'Liberar para carregamento'], folder: ['carregar', 'Liberar para carregamento'] },
 };
+// botões do próximo passo de cada parte, para a equipe, ao lado da barra de progresso
+function botoesProxPasso(s) {
+  if (!ehEquipe() || !EM_ANDAMENTO.includes(s.status)) return null;
+  const b = {};
+  for (const p of partesDe(s)) {
+    const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
+    if (!prox || (p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala')) continue;
+    b[p] = `<button class="bt-lado" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}<span class="bola">${ICONES.seta}</span></button>`;
+  }
+  return Object.keys(b).length ? b : null;
+}
 function andamentoHTML(s) {
   const ps = partesDe(s);
   if (!ps.length || ['recusado', 'cancelado'].includes(s.status)) return '';
@@ -365,8 +376,8 @@ function andamentoHTML(s) {
     const ent = s['entrega_' + p];
     if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
       ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
-    let btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status) && !esperaArte
-      ? `<button class="pilula escura peq" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}</button>` : '';
+    let btn = ''; // o botão do próximo passo fica ao lado da barra de progresso, no topo do pedido
+    if (ehEquipe() && prox && EM_ANDAMENTO.includes(s.status) && !esperaArte) corpo += `<p class="sub">Próximo passo: <b>${prox[1]}</b> (botão no topo do pedido).</p>`;
     if (p === 'folder' && et === 'pedido' && op && EM_ANDAMENTO.includes(s.status) && !esperaArte) {
       const fob = aguardandoFob(s) ? (typeof s.fob === 'string' ? JSON.parse(s.fob) : s.fob) : null;
       if (fob) corpo += `<p class="sub">Aguardando FOB desde ${fmtDataHora(fob.quando)} (${esc(fob.quem || '')}). O aviso sai sozinho quando o Folder for marcado como separado.</p>`;
@@ -578,7 +589,7 @@ function desenharDetalhe(s) {
     const t = s.tecnico || {};
     const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
-      ${passosHTML(s)}
+      ${passosHTML(s, botoesProxPasso(s))}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
       <div class="grade">
         <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
