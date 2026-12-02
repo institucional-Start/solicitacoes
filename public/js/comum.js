@@ -291,15 +291,7 @@ function gradeAdaptativa() {
 }
 gradeAdaptativa(); addEventListener('resize', gradeAdaptativa);
 
-// ---------- rolagem suave (Lenis), com fallback se a CDN não carregar ----------
-import('https://unpkg.com/lenis@1.3.23/dist/lenis.mjs').then((m) => {
-  // janelas (modal), menu e listas com rolagem própria rolam com a rodinha do mouse normalmente
-  const ROLAGEM_PROPRIA = '#modal, .fundo-modal, #menu-cheio, .resultados, .sug-cli, .tabela-wrap, .rh-lista, textarea, select, [data-lenis-prevent]';
-  lenis = new m.default({ smoothWheel: true, prevent: (no) => !!(no && no.closest && no.closest(ROLAGEM_PROPRIA)) });
-  if (document.documentElement.style.overflow === 'hidden') lenis.stop();
-  const raf = (t) => { lenis.raf(t); requestAnimationFrame(raf); };
-  requestAnimationFrame(raf);
-}).catch(() => {});
+// rolagem: a normal do navegador (a rolagem suave da Lenis saltava para cima ao rolar rápido sobre tabelas e listas)
 
 // ---------- relógio ----------
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
