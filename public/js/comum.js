@@ -143,7 +143,11 @@ function colocarNoModal(id, titulo, html, sobr) {
   if (m && +m.dataset.sol === +id) {
     const caixa = $('.modal', m), rol = caixa.scrollTop, rolF = m.scrollTop;
     $('.modal-cab', m).innerHTML = `${sobr ? `<span class="sobr">${sobr}</span>` : ''}<h2>${titulo}</h2>`;
-    const c = $('.modal-corpo', m); c.innerHTML = html;
+    const c = $('.modal-corpo', m);
+    // arquivo já escolhido (ex.: novo espelho) não se perde quando a janela atualiza
+    const escolhidos = $$('input[type=file][id]', c).filter((i) => i.files && i.files.length).map((i) => [i.id, i.files]);
+    c.innerHTML = html;
+    for (const [idI, fs] of escolhidos) { const n = $('#' + idI, c); if (n) try { n.files = fs; } catch {} }
     caixa.scrollTop = rol; m.scrollTop = rolF;
     return c;
   }

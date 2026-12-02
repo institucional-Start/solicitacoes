@@ -790,6 +790,12 @@ async function rota(req, env, partes) {
     const a = await db.prepare('SELECT solicitacao_id, nome, tipo FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
     if (!a) falha('Arquivo não encontrado.', 404);
     await db.batch([db.prepare('DELETE FROM anexos WHERE id=?').bind(parseInt(r1, 10)), historico(db, a.solicitacao_id, user.nome, a.tipo === 'modelo' ? 'Removeu o modelo do adesivo' : 'Removeu o espelho', a.nome)]);
+    if (a.tipo === 'espelho') { // sem espelho nenhum e ainda sem aprovação: a parte CX volta para "Pedido" e sai da fila da diretoria
+      const resta = await db.prepare("SELECT 1 FROM anexos WHERE solicitacao_id=? AND tipo='espelho'").bind(a.solicitacao_id).first();
+      const sol = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(a.solicitacao_id).first();
+      if (!resta && sol && sol.st_cif === 'lancado' && !sol.aprovado_em && ATIVOS.includes(sol.status))
+        await db.prepare("UPDATE solicitacoes SET st_cif='pedido', status=?, atualizado_em=datetime('now') WHERE id=?").bind(statusPedido('pedido', sol.st_folder, false, sol.arte), a.solicitacao_id).run();
+    }
     if (a.tipo === 'modelo') { // sem modelo nenhum, sai da fila da diretoria
       const resta = await db.prepare("SELECT 1 FROM anexos WHERE solicitacao_id=? AND tipo='modelo'").bind(a.solicitacao_id).first();
       if (!resta) await db.prepare("UPDATE solicitacoes SET arte='modelo', status='aguardando_lancamento' WHERE id=? AND arte='aprov_modelo'").bind(a.solicitacao_id).run();

@@ -480,7 +480,7 @@ function ligarAndamento(s, c) {
   $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
   $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
     if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
-    try { await fetch('/api/anexos/' + b.dataset.remEsp, { method: 'DELETE', headers: { authorization: 'Bearer ' + token } }); toast('Espelho removido.', 'ok'); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+    try { await chamar('anexos/' + b.dataset.remEsp, { metodo: 'DELETE' }); toast('Espelho removido. Anexe o novo espelho.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
   }));
   const env = $('#esp-env', c);
   if (env) env.onclick = async () => {
