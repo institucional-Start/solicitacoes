@@ -32,6 +32,12 @@ function statusGeral(stCif, stFolder, aprovado) {
   const idx = Math.min(...ps.map((x) => ordem[x] ?? 0));
   return ['aprovado', 'confirmado', 'carregamento', 'concluido'][idx];
 }
+// adesivo: antes de chegar na sala, a etapa da arte decide (modelo anexado = aguardando a diretoria)
+const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
+function statusPedido(stCif, stFolder, aprovado, arte) {
+  if (arte && arte !== 'sala' && !aprovado) return arte === 'aprov_modelo' ? 'aguardando_aprovacao' : 'aguardando_lancamento';
+  return statusGeral(stCif, stFolder, aprovado);
+}
 const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
 // tipos de pedido (um tipo por pedido) e as categorias de item que cada um aceita
 const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner', 'adesivo'], material: ['camiseta', 'epi'] };
@@ -127,7 +133,7 @@ async function garantirEsquema(db) {
   const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
-  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
   for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
@@ -464,49 +470,62 @@ async function rota(req, env, partes) {
       c.itens = dividirEmCaixas(itens);
     });
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
-    const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
-      .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
-    const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto)));
-    const id = ins.meta.last_row_id;
-    await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, status='aguardando_lancamento' WHERE id=?")
-      .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, id).run();
-    try {
-      for (const c of clientes) {
-        const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo, cnpj, contato, telefone) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-          .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500),
-            c.sem_cadastro ? txt(c.cnpj, 20) || null : null, c.sem_cadastro ? txt(c.contato, 80) || null : null, c.sem_cadastro ? txt(c.telefone, 30) || null : null).run();
-        // cliente sem cadastro (prospecção): guarda os dados para sugerir da próxima vez
-        if (c.sem_cadastro && !c.proprio && txt(c.nome_cliente)) {
-          const nm = txt(c.nome_cliente, 120).toUpperCase();
-          const ja = await db.prepare('SELECT id FROM clientes_novos WHERE nome=?').bind(nm).first();
-          if (ja) await db.prepare('UPDATE clientes_novos SET cnpj=COALESCE(NULLIF(?,\'\'),cnpj), cidade=COALESCE(NULLIF(?,\'\'),cidade), contato=COALESCE(NULLIF(?,\'\'),contato), telefone=COALESCE(NULLIF(?,\'\'),telefone) WHERE id=?')
-            .bind(txt(c.cnpj, 20), txt(c.cidade, 80), txt(c.contato, 80), txt(c.telefone, 30), ja.id).run();
-          else await db.prepare('INSERT INTO clientes_novos (nome, cnpj, cidade, contato, telefone, origem) VALUES (?,?,?,?,?,?)')
-            .bind(nm, txt(c.cnpj, 20) || null, txt(c.cidade, 80) || null, txt(c.contato, 80) || null, txt(c.telefone, 30) || null, tec.nome).run();
+    // banners e adesivos juntos: o site divide em dois pedidos (o banner segue como Folder normal; o adesivo passa pela arte e pela gráfica)
+    const grupos = [];
+    if (tipo === 'divulgacao' && clientes.some((c) => c.itens.some((it) => it.categoria === 'adesivo'))) {
+      const so = (adesivo) => clientes.map((c) => ({ ...c, itens: c.itens.filter((it) => (it.categoria === 'adesivo') === adesivo) })).filter((c) => c.itens.length);
+      const ban = so(false), ade = so(true);
+      if (ban.length) grupos.push({ clientes: ban, arte: null });
+      grupos.push({ clientes: ade, arte: 'modelo' });
+    } else grupos.push({ clientes, arte: null });
+    const ids = [];
+    for (const grupo of grupos) {
+      const clientes = grupo.clientes;
+      const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
+        .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
+      const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto)));
+      const id = ins.meta.last_row_id;
+      await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, arte=?, status='aguardando_lancamento' WHERE id=?")
+        .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, grupo.arte, id).run();
+      try {
+        for (const c of clientes) {
+          const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo, cnpj, contato, telefone) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+            .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500),
+              c.sem_cadastro ? txt(c.cnpj, 20) || null : null, c.sem_cadastro ? txt(c.contato, 80) || null : null, c.sem_cadastro ? txt(c.telefone, 30) || null : null).run();
+          // cliente sem cadastro (prospecção): guarda os dados para sugerir da próxima vez
+          if (c.sem_cadastro && !c.proprio && txt(c.nome_cliente)) {
+            const nm = txt(c.nome_cliente, 120).toUpperCase();
+            const ja = await db.prepare('SELECT id FROM clientes_novos WHERE nome=?').bind(nm).first();
+            if (ja) await db.prepare('UPDATE clientes_novos SET cnpj=COALESCE(NULLIF(?,\'\'),cnpj), cidade=COALESCE(NULLIF(?,\'\'),cidade), contato=COALESCE(NULLIF(?,\'\'),contato), telefone=COALESCE(NULLIF(?,\'\'),telefone) WHERE id=?')
+              .bind(txt(c.cnpj, 20), txt(c.cidade, 80), txt(c.contato, 80), txt(c.telefone, 30), ja.id).run();
+            else await db.prepare('INSERT INTO clientes_novos (nome, cnpj, cidade, contato, telefone, origem) VALUES (?,?,?,?,?,?)')
+              .bind(nm, txt(c.cnpj, 20) || null, txt(c.cidade, 80) || null, txt(c.contato, 80) || null, txt(c.telefone, 30) || null, tec.nome).run();
+          }
+          const cid = rc.meta.last_row_id;
+          if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
+            await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
+          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
+              envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));
         }
-        const cid = rc.meta.last_row_id;
-        if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
-          await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
-        await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
-            envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));
+        await historico(db, id, quem, 'Solicitação criada', grupos.length > 1 ? (grupo.arte ? 'Parte dos adesivos (o pedido foi dividido: banners e adesivos andam separados)' : 'Parte dos banners (o pedido foi dividido: banners e adesivos andam separados)') : null).run();
+      } catch (e) {
+        await db.batch([db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM solicitacoes WHERE id=?').bind(id)]);
+        throw e;
       }
-      await historico(db, id, quem, 'Solicitação criada').run();
-    } catch (e) {
-      await db.batch([db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM solicitacoes WHERE id=?').bind(id)]);
-      throw e;
-    }
-    {
-      const link = new URL(req.url).origin + '/painel.html';
-      const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
-      for (const c of clientes) {
-        linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
-        for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}`);
+      {
+        const link = new URL(req.url).origin + '/painel.html';
+        const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
+        for (const c of clientes) {
+          linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
+          for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}`);
+        }
+        if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
+        avisarEmail(env, `Nova solicitação #${id} · ${grupo.arte ? 'Adesivos' : ROT_TIPO_PED[tipo] || tipo} · ${tec.nome}`, linhas, link);
       }
-      if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
-      avisarEmail(env, `Nova solicitação #${id} · ${ROT_TIPO_PED[tipo] || tipo} · ${tec.nome}`, linhas, link);
+      ids.push(id);
     }
-    return json({ ok: true, id });
+    return json({ ok: true, id: ids[0], ids });
   }
 
   if (r0 === 'solicitacoes' && !r1 && m === 'GET') {
@@ -581,7 +600,8 @@ async function rota(req, env, partes) {
     const obs = txt(corpo.obs, 500);
     let st = { cif: s.st_cif, folder: s.st_folder };
     const sets = ["atualizado_em=datetime('now')"], args = [];
-    let nomeAcao = '', detalhe = obs, statusFinal = null;
+    let nomeAcao = '', detalhe = obs, statusFinal = null, arte = s.arte, aprovadoAgora = !!s.aprovado_em;
+    const exigeArte = (...de) => { if (!s.arte) falha('Este pedido não tem adesivo.'); if (!de.includes(s.arte)) falha('O adesivo não está nessa etapa.'); if (!ativo) falha('Este pedido não está em andamento.'); };
     const exigeParte = (de) => {
       if (!parte || !st[parte]) falha('Escolha a parte do pedido (CX ou Folder).');
       if (st[parte] !== de) falha(`A parte ${ROT_PARTE[parte]} está em "${ROT_ETAPA[st[parte]]}".`);
@@ -596,6 +616,7 @@ async function rota(req, env, partes) {
     } else if (acao === 'lancar') {
       pode('equipe', 'admin'); if (['recusado', 'cancelado'].includes(s.status)) falha('Este pedido não está em andamento.');
       exigeParte('pedido');
+      if (parte === 'folder' && s.arte && s.arte !== 'sala') falha('O adesivo ainda não chegou na sala.');
       if (parte === 'cif') {
         const esp = await db.prepare("SELECT id FROM anexos WHERE solicitacao_id=? AND tipo='espelho' LIMIT 1").bind(id).first();
         if (!esp) falha('Anexe o PDF do espelho do orçamento: ao anexar, a parte CX fica lançada.');
@@ -604,11 +625,34 @@ async function rota(req, env, partes) {
       avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
       if (parte === 'folder' && s.fob) sets.push('fob=NULL'); // separou: o item do FOB já chegou na sala
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
+    } else if (acao === 'aprovar' && s.arte && s.arte !== 'sala') {
+      pode('diretor', 'admin'); exigeArte('aprov_modelo');
+      arte = 'orcamento'; aprovadoAgora = true;
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou o modelo do adesivo'; detalhe = obs || 'Segue para o orçamento da gráfica';
+    } else if (acao === 'recusar_modelo') {
+      pode('diretor', 'admin'); exigeArte('aprov_modelo');
+      if (!obs) falha('Conte o que precisa mudar no modelo.');
+      arte = 'modelo'; nomeAcao = 'Pediu ajuste no modelo do adesivo';
+    } else if (acao === 'orcamento_ok') {
+      pode('equipe', 'admin'); exigeArte('orcamento');
+      const prev = new Date(Date.now() + 7 * 864e5 - 3 * 36e5).toISOString().slice(0, 10); // hoje (Brasília) + 7 dias
+      arte = 'grafica'; sets.push('arte_prev=?'); args.push(prev);
+      nomeAcao = 'Orçamento da gráfica aprovado pelo diretor'; detalhe = obs || `Em produção na gráfica · previsão ${prev.split('-').reverse().join('/')}`;
+    } else if (acao === 'orcamento_recusado') {
+      pode('equipe', 'admin'); exigeArte('orcamento');
+      arte = 'modelo'; aprovadoAgora = false; sets.push('aprovado_por=NULL', 'aprovado_em=NULL');
+      nomeAcao = 'Diretor recusou o orçamento da gráfica'; detalhe = obs || 'Volta para o modelo';
+    } else if (acao === 'chegou') {
+      pode('equipe', 'admin'); exigeArte('grafica');
+      arte = 'sala'; nomeAcao = 'O adesivo chegou na sala'; detalhe = obs || 'Segue como Folder';
+    } else if (acao === 'ja_tem') {
+      pode('equipe', 'admin'); exigeArte('modelo', 'aprov_modelo');
+      arte = 'sala'; nomeAcao = 'O adesivo já tem na sala'; detalhe = obs || 'Pula a arte e a gráfica e segue como Folder';
     } else if (acao === 'aprovar') {
       pode('diretor', 'admin');
       if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a equipe anexar o espelho do orçamento.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
       for (const k of ['cif', 'folder']) if (st[k] === 'lancado') st[k] = 'aprovado'; // Folder ainda não separado continua em "Pedido" até a equipe separar
-      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou';
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); aprovadoAgora = true; nomeAcao = 'Aprovou';
     } else if (acao === 'recusar') {
       pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
       if (!obs) falha('Informe o motivo da recusa.');
@@ -632,7 +676,7 @@ async function rota(req, env, partes) {
     } else if (acao === 'reabrir') {
       pode('admin'); if (!['recusado', 'cancelado', 'concluido'].includes(s.status)) falha('Só dá para reabrir pedido recusado, cancelado ou entregue.');
       for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
-      sets.push('aprovado_por=NULL', 'aprovado_em=NULL'); nomeAcao = 'Reabriu';
+      sets.push('aprovado_por=NULL', 'aprovado_em=NULL'); aprovadoAgora = false; if (s.arte) { arte = 'modelo'; sets.push('arte_prev=NULL'); } nomeAcao = 'Reabriu';
     } else if (acao === 'contestar') {
       pode('tecnico', 'admin');
       if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para contestar o espelho antes da aprovação. Depois, use "Teve problema" na entrega.');
@@ -656,13 +700,14 @@ async function rota(req, env, partes) {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
     if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
-    const aprovadoAgora = acao === 'aprovar' || (!!s.aprovado_em && acao !== 'reabrir');
-    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao) ? s.status : statusGeral(st.cif, st.folder, aprovadoAgora));
+    if (arte !== s.arte) { sets.push('arte=?'); args.push(arte); }
+    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
-    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, 'As partes seguem para confirmar no sistema.'], link);
+    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.'], link);
+    if (acao === 'recusar_modelo') avisarEmail(env, `Pedido #${id}: ajuste no modelo do adesivo`, [...base, `<b>${escH(user.nome)} pediu:</b> ${escH(obs)}`], link);
     if (acao === 'recusar') avisarEmail(env, `Pedido #${id} recusado por ${user.nome}`, [...base, `<b>Motivo:</b> ${escH(obs)}`], link);
     if (acao === 'contestar') avisarEmail(env, `Espelho contestado · pedido #${id}`, [...base, `<b>O técnico escreveu:</b> ${escH(obs)}`], link);
     if (acao === 'entregar' && !corpo.completo) avisarEmail(env, `Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, [...base, corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : ''].filter(Boolean), link);
@@ -695,6 +740,25 @@ async function rota(req, env, partes) {
     ]);
     return json({ ok: true });
   }
+  // modelo do adesivo (PDF): anexar manda o pedido para a aprovação da diretoria
+  if (r0 === 'solicitacoes' && r1 && r2 === 'modelo' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
+    const sol = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!sol) falha('Solicitação não encontrada.', 404);
+    if (!sol.arte || !['modelo', 'aprov_modelo'].includes(sol.arte) || !ATIVOS.includes(sol.status)) falha('Este pedido não está esperando o modelo do adesivo.');
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (!buf.length) falha('Arquivo vazio.');
+    if (buf.length > 1900000) falha('O PDF passa de 1,9 MB. Reduza o arquivo.');
+    if (String.fromCharCode(...buf.slice(0, 4)) !== '%PDF') falha('O arquivo precisa ser um PDF.');
+    const nome = txt(decodeURIComponent(req.headers.get('x-nome') || 'modelo.pdf'), 120);
+    await db.batch([
+      db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'modelo', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
+      db.prepare("UPDATE solicitacoes SET arte='aprov_modelo', status='aguardando_aprovacao', responsavel_id=COALESCE(responsavel_id, ?), responsavel_nome=COALESCE(responsavel_nome, ?), atualizado_em=datetime('now') WHERE id=?").bind(user.id, user.nome, id),
+      historico(db, id, user.nome, 'Anexou o modelo do adesivo', `${nome} · enviado para a aprovação da diretoria`),
+    ]);
+    return json({ ok: true });
+  }
   if (r0 === 'anexos' && r1 && m === 'GET') {
     const papelA = exigir(user);
     const a = await db.prepare('SELECT a.nome, a.dados, s.tecnico_id FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10)).first();
@@ -704,9 +768,13 @@ async function rota(req, env, partes) {
   }
   if (r0 === 'anexos' && r1 && m === 'DELETE') {
     exigir(user, 'equipe', 'admin');
-    const a = await db.prepare('SELECT solicitacao_id, nome FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
+    const a = await db.prepare('SELECT solicitacao_id, nome, tipo FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
     if (!a) falha('Arquivo não encontrado.', 404);
-    await db.batch([db.prepare('DELETE FROM anexos WHERE id=?').bind(parseInt(r1, 10)), historico(db, a.solicitacao_id, user.nome, 'Removeu o espelho', a.nome)]);
+    await db.batch([db.prepare('DELETE FROM anexos WHERE id=?').bind(parseInt(r1, 10)), historico(db, a.solicitacao_id, user.nome, a.tipo === 'modelo' ? 'Removeu o modelo do adesivo' : 'Removeu o espelho', a.nome)]);
+    if (a.tipo === 'modelo') { // sem modelo nenhum, sai da fila da diretoria
+      const resta = await db.prepare("SELECT 1 FROM anexos WHERE solicitacao_id=? AND tipo='modelo'").bind(a.solicitacao_id).first();
+      if (!resta) await db.prepare("UPDATE solicitacoes SET arte='modelo', status='aguardando_lancamento' WHERE id=? AND arte='aprov_modelo'").bind(a.solicitacao_id).run();
+    }
     return json({ ok: true });
   }
   if (r0 === 'clientes-novos' && m === 'GET') {

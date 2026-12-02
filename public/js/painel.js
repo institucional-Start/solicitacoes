@@ -318,7 +318,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -355,15 +355,17 @@ function andamentoHTML(s) {
     let corpo = '';
     const op = veOperacional();
     if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya e anexe o <b>PDF do espelho do orçamento</b> acima. Ao anexar, a CX fica como lançada e o pedido vai para a aprovação da diretoria.</p>` : `<p class="sub">A equipe ainda vai anexar o espelho do orçamento.</p>`;
-    if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado. O Folder não precisa de espelho${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
+    const esperaArte = p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala';
+    if (esperaArte) corpo += `<p class="sub">O adesivo ainda passa pela arte e pela gráfica. Quando chegar na sala, o Folder segue daqui.</p>`;
+    else if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado. O Folder não precisa de espelho${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
     if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a aprovação da diretoria.</p>`;
     if (et === 'carregamento') corpo += `<p class="sub">Aguardando o técnico confirmar a entrega.</p>`;
     const ent = s['entrega_' + p];
     if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
       ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
-    let btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status)
+    let btn = ehEquipe() && prox && EM_ANDAMENTO.includes(s.status) && !esperaArte
       ? `<button class="pilula escura peq" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}</button>` : '';
-    if (p === 'folder' && et === 'pedido' && op && EM_ANDAMENTO.includes(s.status)) {
+    if (p === 'folder' && et === 'pedido' && op && EM_ANDAMENTO.includes(s.status) && !esperaArte) {
       const fob = aguardandoFob(s) ? (typeof s.fob === 'string' ? JSON.parse(s.fob) : s.fob) : null;
       if (fob) corpo += `<p class="sub">Aguardando FOB desde ${fmtDataHora(fob.quando)} (${esc(fob.quem || '')}). O aviso sai sozinho quando o Folder for marcado como separado.</p>`;
       btn += fob ? ` <button class="pilula clara peq" data-fob="0">Tirar aviso de FOB</button>` : ` <button class="pilula clara peq" data-fob="1">Sem estoque na sala: pedido FOB feito</button>`;
@@ -384,7 +386,48 @@ function espelhoHTML(s) {
       ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
     </div>`;
 }
+// adesivo: modelo em PDF (o técnico também vê), aprovação do modelo pela diretoria, orçamento aprovado por e-mail, gráfica
+function arteHTML(s) {
+  if (!s.arte) return '';
+  const lista = (s.anexos || []).filter((x) => x.tipo === 'modelo');
+  const vivo = EM_ANDAMENTO.includes(s.status);
+  const podeAnexar = ehEquipe() && vivo && ['modelo', 'aprov_modelo'].includes(s.arte);
+  const bt = [];
+  if (ehEquipe() && vivo) {
+    if (['modelo', 'aprov_modelo'].includes(s.arte)) bt.push('<button class="pilula clara peq" data-a="ja_tem">Já tem na sala</button>');
+    if (s.arte === 'orcamento') bt.push('<button class="pilula escura peq" data-a="orcamento_ok">Diretor aprovou o orçamento</button>', '<button class="pilula contorno peq" data-a="orcamento_recusado">Diretor recusou pelo preço</button>');
+    if (s.arte === 'grafica') bt.push('<button class="pilula escura peq" data-a="chegou">Chegou na sala</button>');
+  }
+  const dica = { modelo: ehEquipe() ? 'Anexe o modelo do adesivo em PDF: ao anexar, ele vai para a aprovação da diretoria.' : 'A equipe ainda vai anexar o modelo.',
+    aprov_modelo: 'Aguardando a diretoria aprovar o modelo.', orcamento: 'Modelo aprovado. O orçamento da gráfica vai por e-mail para o diretor: quando ele responder, marque aqui.',
+    grafica: `Na gráfica · previsão de chegada ${dataBr(s.arte_prev)}.`, sala: 'O adesivo está na sala e segue como Folder.' }[s.arte];
+  return `<span class="rot-campo" style="margin-top:1.5rem">Adesivo · arte e gráfica</span>
+    <div class="espelho-box">
+      <p class="sub" style="margin:0 0 .5rem">${dica}</p>
+      ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>Modelo · ${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
+        <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-mod="${x.id}">Remover</button>` : ''}</div>`).join('') : ''}
+      ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="mod-arq"><button class="pilula escura peq" id="mod-env">${lista.length ? 'Anexar novo modelo' : 'Anexar modelo'}</button></div>` : ''}
+      ${bt.length ? `<div class="acoes" style="margin-top:.6rem">${bt.join('')}</div>` : ''}
+    </div>`;
+}
 function ligarAndamento(s, c) {
+  $$('[data-rem-mod]', c).forEach((b) => (b.onclick = async () => {
+    if (!(await confirmar('Remover este modelo do pedido?', { titulo: 'Remover modelo', ok: 'Remover', perigo: true }))) return;
+    try { await chamar('anexos/' + b.dataset.remMod, { metodo: 'DELETE' }); toast('Modelo removido.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+  }));
+  const modEnv = $('#mod-env', c);
+  if (modEnv) modEnv.onclick = async () => {
+    const arq = $('#mod-arq', c).files[0];
+    if (!arq) return toast('Escolha o PDF do modelo.', 'erro');
+    if (arq.size > 1900000) return toast('O PDF passa de 1,9 MB. Reduza o arquivo.', 'erro');
+    modEnv.disabled = true; modEnv.textContent = 'Enviando…';
+    try {
+      const r = await fetch(`/api/solicitacoes/${s.id}/modelo`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
+      toast('Modelo anexado. Foi para a aprovação da diretoria.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
+    } catch (e) { tratarErro(e); modEnv.disabled = false; modEnv.textContent = 'Anexar modelo'; }
+  };
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
   $$('[data-fob]', c).forEach((b) => (b.onclick = async () => {
     try { await chamar(`solicitacoes/${s.id}/acao`, { metodo: 'POST', corpo: { acao: 'fob', ligar: b.dataset.fob === '1' } });
@@ -423,14 +466,21 @@ async function acao(id, nome, parte) {
   if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'comentar') { corpo.obs = await pedirTexto('Comentário', 'Escreva o comentário', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'cancelar') { corpo.obs = await pedirTexto('Cancelar solicitação #' + id, 'Motivo do cancelamento', { longo: true }); if (corpo.obs == null) return; }
-  if (nome === 'aprovar' && !(await confirmar(`Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`, { titulo: 'Aprovar pedido', ok: 'Aprovar' }))) return;
+  const sx = todas.find((x) => x.id === +id) || cacheDet.get(+id) || {};
+  const ehModelo = sx.arte === 'aprov_modelo';
+  if (nome === 'aprovar' && !(await confirmar(ehModelo ? `Aprovar o modelo do adesivo da solicitação #${id}? Ele segue para o orçamento da gráfica.` : `Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`, { titulo: ehModelo ? 'Aprovar modelo' : 'Aprovar pedido', ok: 'Aprovar' }))) return;
+  if (nome === 'recusar_modelo') { corpo.obs = await pedirTexto('Ajuste no modelo #' + id, 'O que precisa mudar no modelo?', { longo: true }); if (corpo.obs == null) return; }
+  if (nome === 'orcamento_recusado') { corpo.obs = await pedirTexto('Orçamento recusado #' + id, 'Motivo (opcional). O pedido volta para o modelo.', { longo: true, obrigatorio: false }); if (corpo.obs == null) return; }
+  if (nome === 'orcamento_ok' && !(await confirmar(`O diretor aprovou o orçamento da gráfica do pedido #${id}? O adesivo vai para produção, com previsão de chegada em 7 dias.`, { titulo: 'Orçamento aprovado', ok: 'Sim, aprovou' }))) return;
+  if (nome === 'chegou' && !(await confirmar(`O adesivo do pedido #${id} chegou na sala? Ele passa a seguir como Folder.`, { titulo: 'Chegou na sala', ok: 'Chegou' }))) return;
+  if (nome === 'ja_tem' && !(await confirmar(`O adesivo do pedido #${id} já tem na sala? Pula o modelo e a gráfica e segue como Folder normal.`, { titulo: 'Já tem na sala', ok: 'Já tem' }))) return;
   if (nome === 'assumir') {
     const s = todas.find((x) => x.id === id);
     if (s && s.responsavel_id && s.responsavel_id !== eu.id && !(await confirmar(`O pedido #${id} está com ${esc(s.responsavel_nome)}. Assumir no lugar e continuar daqui?`, { titulo: 'Assumir pedido', ok: 'Assumir' }))) return;
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.' }[nome], 'ok');
+    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', recusar_modelo: 'Ajuste pedido. Voltou para a equipe.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -486,7 +536,10 @@ function desenharDetalhe(s) {
       ${s.contestacao ? `<div class="aviso contestado" style="margin-top:1.25rem"><b>O técnico contestou o espelho:</b> ${esc(s.contestacao.texto)}<br><span class="sub">${esc(s.contestacao.quem || '')} · ${fmtDataHora(s.contestacao.quando)}</span>
         ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${espelhoHTML(s)}
-      ${ehDiretor() && s.status === 'aguardando_aprovacao' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' + (s.st_folder === 'pedido' ? ' O Folder ainda será separado pela equipe depois da aprovação.' : '') : 'Pedido só de Folder (sem espelho).'}</span>
+      ${arteHTML(s)}
+      ${ehDiretor() && s.status === 'aguardando_aprovacao' && s.arte === 'aprov_modelo' ? `<div class="aprovacao-box"><b>Modelo do adesivo para a sua análise.</b><span class="sub">Confira o PDF do modelo acima. Se pedir ajuste, a equipe corrige e manda de novo.</span>
+        <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar modelo</button><button class="pilula vermelha peq" data-a="recusar_modelo">Pedir ajuste no modelo</button></div></div>` : ''}
+      ${ehDiretor() && s.status === 'aguardando_aprovacao' && s.arte !== 'aprov_modelo' ? `<div class="aprovacao-box"><b>Tudo pronto para a sua análise.</b><span class="sub">${s.st_cif ? 'Confira os valores no espelho acima.' + (s.st_folder === 'pedido' ? ' O Folder ainda será separado pela equipe depois da aprovação.' : '') : 'Pedido só de Folder (sem espelho).'}</span>
         <div class="acoes" style="margin-top:.6rem"><button class="pilula verde peq" data-a="aprovar">Aprovar pedido</button><button class="pilula vermelha peq" data-a="recusar">Recusar</button></div></div>` : ''}
       ${andamentoHTML(s)}
       ${veOperacional() ? separacaoHTML(s) : ''}

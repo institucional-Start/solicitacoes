@@ -94,7 +94,20 @@ function passosHTML(s) {
     return `<div class="passos-parte">${ps.length > 1 || k === 'cif' ? `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>` : `<span class="rot-parte ${k}">${ROT_PARTE[k]}</span>`}
       <div class="passos-col"><div class="passos">${FLUXO_ROT.map((r, i) => `<div class="passo ${i < at || s['st_' + k] === 'entregue' ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div>
       <div class="etapa-txt">Etapa ${at + 1} de ${FLUXO_ROT.length} · <b>${FLUXO_ROT[at]}</b></div></div></div>`; };
-  return ps.map(linha).join('') + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
+  return linhaArte(s) + ps.map(linha).join('') + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
+}
+// adesivo: arte e gráfica antes de virar Folder (o diretor aprova o modelo; o orçamento ele aprova por e-mail)
+const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
+const ROT_ARTE = ['Modelo', 'Aprovação do modelo', 'Orçamento da gráfica', 'Na gráfica', 'Na sala'];
+const TXT_ARTE = { modelo: 'A equipe vai anexar o modelo do adesivo', aprov_modelo: 'Modelo aguardando a aprovação da diretoria', orcamento: 'Modelo aprovado · aguardando o orçamento da gráfica', grafica: 'Em produção na gráfica', sala: 'O adesivo está na sala e segue como Folder' };
+const dataBr = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
+function linhaArte(s) {
+  if (!s.arte) return '';
+  const at = ETAPAS_ARTE.indexOf(s.arte), fim = s.arte === 'sala';
+  return `<div class="passos-parte"><span class="rot-parte arte">Arte</span>
+    <div class="passos-col"><div class="passos">${ROT_ARTE.map((r, i) => `<div class="passo ${i < at || fim ? 'ok' : i === at ? 'atual' : ''}">${r}</div>`).join('')}</div>
+    <div class="etapa-txt">Etapa ${at + 1} de ${ROT_ARTE.length} · <b>${ROT_ARTE[at]}</b></div></div></div>`
+    + (s.arte === 'grafica' ? `<div class="aviso-fob"><b>Em produção na gráfica.</b> Previsão de chegada na sala: <b>${dataBr(s.arte_prev)}</b>. Depois a equipe envia como Folder.</div>` : '');
 }
 // aviso de FOB só vale enquanto o Folder não foi separado
 const aguardandoFob = (s) => !!(s && s.fob && s.st_folder === 'pedido' && !['recusado', 'cancelado'].includes(s.status));

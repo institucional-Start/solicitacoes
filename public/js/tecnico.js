@@ -282,9 +282,16 @@ function espelhoTecHTML(s) {
       <div id="esp-visor"></div>
     </div>`;
 }
+// adesivo: o técnico vê o modelo que foi para a aprovação
+function modeloTecHTML(s) {
+  if (!s.arte) return '';
+  const m = (s.anexos || []).filter((x) => x.tipo === 'modelo')[0];
+  return `<span class="rot-campo" style="margin-top:1.5rem">Modelo do adesivo</span>
+    <div class="espelho-box">${m ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(m.nome)}</b><small>${esc(TXT_ARTE[s.arte] || '')}</small></span><button class="pilula clara peq" data-ver-esp="${m.id}" data-nome="${esc(m.nome)}">Ver</button></div>`
+      : `<p class="sub" style="margin:0">${s.arte === 'sala' ? 'O adesivo já estava na sala.' : 'A equipe ainda vai anexar o modelo. Quando anexar, ele aparece aqui para você conferir.'}</p>`}</div>`;
+}
 function ligarEspelhoTec(s, raiz) {
-  const v = $('[data-ver-esp]', raiz);
-  if (v) v.onclick = () => abrirVisorPdf(+v.dataset.verEsp, v.dataset.nome, token);
+  $$('[data-ver-esp]', raiz).forEach((v) => (v.onclick = () => abrirVisorPdf(+v.dataset.verEsp, v.dataset.nome, token)));
   const c = $('#contestar', raiz);
   if (c) c.onclick = async () => {
     const texto = await pedirNaTela({ titulo: 'Contestar o espelho', texto: 'Conte o que está diferente do que você pediu. A equipe e a diretoria veem o aviso no pedido.', rotulo: 'O que está errado?', longo: true, ok: 'Enviar' });
@@ -347,7 +354,7 @@ async function verSolicitacao(id) {
       </div>` : '<div style="height:1rem"></div>'}
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação:</b> ${esc(s.observacao)}</p>` : ''}
-      ${espelhoTecHTML(s)}
+      ${espelhoTecHTML(s)}${modeloTecHTML(s)}
       ${entregaHTML(s)}
       <span class="rot-campo" style="margin-top:1.5rem">Andamento</span>
       ${historicoHTML(s.historico)}
@@ -865,17 +872,19 @@ function revisar() {
     try {
       form.clientes.forEach((c) => { c.cliente_novo = !c.sem_cadastro && !!String(c.cod_cliente || '').trim() && !CLIENTES.mapa.has(String(c.cod_cliente).trim()); });
       const r = await api('solicitacoes', { metodo: 'POST', token, corpo: form });
-      guardar(chRasc(), null); fecharModal(); telaOk(r.id);
+      guardar(chRasc(), null); fecharModal(); telaOk(r.id, r.ids);
     } catch (er) { tratarErro(er); b.disabled = false; $('span', b).textContent = 'Enviar solicitação'; }
   };
 }
-function telaOk(id) {
+function telaOk(id, ids) {
+  const dois = Array.isArray(ids) && ids.length > 1; // banners e adesivos juntos viram dois pedidos
   app.innerHTML = `${montarCab('nova', true)}
   <div class="shell" style="max-width:34rem;padding-block:4rem;text-align:center">
     <div class="selo-ok" data-r><img src="${LOGO}" alt=""></div>
     <span class="sobr" data-r style="--d:100ms;margin-top:1.5rem">Solicitação enviada</span>
-    <div class="resumo-num h2 rev" style="font-size:4.5rem;margin:.5rem 0">${linhas([`#${id}`], 150)}</div>
-    <h2 class="h2" data-r style="--d:250ms;font-size:1.75rem">Pedido recebido!</h2>
+    <div class="resumo-num h2 rev" style="font-size:${dois ? '3.5rem' : '4.5rem'};margin:.5rem 0">${linhas([dois ? ids.map((x) => '#' + x).join(' e ') : `#${id}`], 150)}</div>
+    <h2 class="h2" data-r style="--d:250ms;font-size:1.75rem">${dois ? 'Pedidos recebidos!' : 'Pedido recebido!'}</h2>
+    ${dois ? `<p class="sub" data-r style="--d:300ms;margin:.75rem auto 0;max-width:36ch">Seu pedido virou dois: <b>#${ids[0]}</b> com os banners, que seguem direto, e <b>#${ids[1]}</b> com os adesivos, que antes passam pela aprovação do modelo e pela gráfica.</p>` : ''}
     <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar e separar os itens e, depois, a diretoria aprova. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
     <div class="acoes" data-r style="--d:450ms;justify-content:center">
       ${MODO_EQUIPE ? `<a class="pilula escura seta" href="/painel.html"><span>Ir para o painel</span><span class="bola">${ICONES.seta}</span></a><button class="pilula contorno" id="outra">Lançar outra</button>`
