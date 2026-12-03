@@ -320,7 +320,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(q.split(' ')[0]) : ''; } catch { return ''; } })()}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -349,6 +349,25 @@ const PROX = {
   aprovado: { cif: ['confirmar', 'Confirmado no sistema'], folder: ['confirmar', 'Confirmado no sistema'] },
   confirmado: { cif: ['carregar', 'Liberar para carregamento'], folder: ['carregar', 'Liberar para carregamento'] },
 };
+// diretor pediu o espelho impresso: faixa simples para a equipe imprimir e marcar como deixado na mesa
+function avisoImpressaoHTML(s) {
+  if (!s.imprimir || ['recusado', 'cancelado'].includes(s.status)) return '';
+  const quem = (s.imprimir.quem || 'O diretor').split(' ')[0];
+  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
+  return `<div class="aviso-impr"><span><span class="ic">🖨</span><b>${esc(quem)} aprovou e pediu o espelho impresso na mesa dele.</b></span>
+    ${ehEquipe() ? `<span class="bts">${esp ? `<button class="pilula escura peq" data-imprimir="${esp.id}">Imprimir agora</button>` : ''}<button class="pilula clara peq" data-a="impresso">Já deixei na mesa</button></span>` : ''}</div>`;
+}
+async function imprimirPdf(id) {
+  try {
+    const url = await urlDoPdf(id, token);
+    const ant = $('#frame-impr'); if (ant) ant.remove();
+    const f = document.createElement('iframe');
+    f.id = 'frame-impr'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    f.src = url;
+    f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { window.open(url, '_blank'); } };
+    document.body.appendChild(f);
+  } catch (e) { tratarErro(e); }
+}
 // botões do próximo passo de cada parte, para a equipe, ao lado da barra de progresso
 function botoesProxPasso(s) {
   if (!ehEquipe() || !EM_ANDAMENTO.includes(s.status)) return null;
@@ -484,6 +503,7 @@ function ligarAndamento(s, c) {
     } catch (e) { tratarErro(e); modEnv.disabled = false; modEnv.textContent = 'Anexar modelo'; }
   };
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
+  $$('[data-imprimir]', c).forEach((b) => (b.onclick = () => imprimirPdf(+b.dataset.imprimir)));
   $$('[data-fob]', c).forEach((b) => (b.onclick = async () => {
     try { await chamar(`solicitacoes/${s.id}/acao`, { metodo: 'POST', corpo: { acao: 'fob', ligar: b.dataset.fob === '1' } });
       toast(b.dataset.fob === '1' ? 'Aviso de FOB ligado. O técnico já vê.' : 'Aviso de FOB retirado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
@@ -536,7 +556,20 @@ async function acao(id, nome, parte) {
   if (nome === 'cancelar') { corpo.obs = await pedirTexto('Cancelar solicitação #' + id, 'Motivo do cancelamento', { longo: true }); if (corpo.obs == null) return; }
   const sx = todas.find((x) => x.id === +id) || cacheDet.get(+id) || {};
   const ehModelo = sx.arte === 'aprov_modelo';
-  if (nome === 'aprovar' && !(await confirmar(ehModelo ? `Aprovar o modelo do adesivo da solicitação #${id}? Ele segue para o orçamento da gráfica.` : `Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`, { titulo: ehModelo ? 'Aprovar modelo' : 'Aprovar pedido', ok: 'Aprovar' }))) return;
+  if (nome === 'aprovar') {
+    // com espelho anexado, o diretor pode pedir o espelho impresso na mesa dele (caixinha desmarcada por padrão)
+    const det = cacheDet.get(+id) || sx;
+    const temEsp = !ehModelo && (det.anexos || []).some((x) => x.tipo === 'espelho');
+    let imprimir = false;
+    const marca = (e) => { if (e.target && e.target.id === 'chk-impr') imprimir = e.target.checked; };
+    document.addEventListener('change', marca, true);
+    const ok = await confirmar((ehModelo ? `Aprovar o modelo do adesivo da solicitação #${id}? Ele segue para o orçamento da gráfica.` : `Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`)
+      + (temEsp ? `<label class="chk-impr"><input type="checkbox" id="chk-impr"><span><b>Imprimir o espelho e deixar na minha mesa</b><small>A equipe recebe o aviso para imprimir.</small></span></label>` : ''),
+      { titulo: ehModelo ? 'Aprovar modelo' : 'Aprovar pedido', ok: 'Aprovar' });
+    document.removeEventListener('change', marca, true);
+    if (!ok) return;
+    if (imprimir) corpo.imprimir = true;
+  }
   if (nome === 'recusar_modelo') { corpo.obs = await pedirTexto('Ajuste no modelo #' + id, 'O que precisa mudar no modelo?', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'orcamento_recusado') { corpo.obs = await pedirTexto('Orçamento recusado #' + id, 'Motivo (opcional). O pedido volta para o modelo.', { longo: true, obrigatorio: false }); if (corpo.obs == null) return; }
   if (nome === 'orcamento_ok' && !(await confirmar(`O diretor aprovou o orçamento da gráfica do pedido #${id}? O adesivo vai para produção, com previsão de chegada em 7 dias.`, { titulo: 'Orçamento aprovado', ok: 'Sim, aprovou' }))) return;
@@ -548,7 +581,7 @@ async function acao(id, nome, parte) {
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', recusar_modelo: 'Ajuste pedido. Voltou para a equipe.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
+    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : corpo.imprimir ? 'Pedido aprovado. A equipe vai imprimir o espelho.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', impresso: 'Pronto. O aviso de impressão saiu.', recusar_modelo: 'Ajuste pedido. Voltou para a equipe.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -590,6 +623,7 @@ function desenharDetalhe(s) {
     const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
       ${passosHTML(s, botoesProxPasso(s))}
+      ${avisoImpressaoHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
       <div class="grade">
         <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>

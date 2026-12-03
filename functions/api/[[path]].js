@@ -136,7 +136,7 @@ async function garantirEsquema(db) {
   const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
-  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev', 'imprimir']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
   for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
@@ -591,7 +591,7 @@ async function rota(req, env, partes) {
     const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
     const parse = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
     // o técnico vê o espelho do próprio pedido (pode contestar até a aprovação)
-    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), fob: parse(s.fob), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
+    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), fob: parse(s.fob), imprimir: parse(s.imprimir), clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
   }
 
   // excluir a solicitação de vez (testes, pedido lançado por engano): só administrador; apaga itens, clientes, histórico e espelhos
@@ -672,6 +672,10 @@ async function rota(req, env, partes) {
       if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a equipe anexar o espelho do orçamento.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
       for (const k of ['cif', 'folder']) if (st[k] === 'lancado') st[k] = 'aprovado'; // Folder ainda não separado continua em "Pedido" até a equipe separar
       sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); aprovadoAgora = true; nomeAcao = 'Aprovou';
+      if (corpo.imprimir && st.cif) { // diretor pediu o espelho impresso na mesa dele (só um aviso para a equipe)
+        sets.push('imprimir=?'); args.push(JSON.stringify({ quem: user.nome, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
+        detalhe = [obs, 'Pediu o espelho impresso na mesa'].filter(Boolean).join(' · ');
+      }
     } else if (acao === 'recusar') {
       pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
       if (!obs) falha('Informe o motivo da recusa.');
@@ -712,20 +716,24 @@ async function rota(req, env, partes) {
         sets.push('fob=?'); args.push(JSON.stringify({ quem: user.nome, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
         nomeAcao = 'Marcou o Folder como aguardando FOB'; detalhe = 'Item sem estoque na sala, pedido FOB feito';
       } else { sets.push('fob=NULL'); nomeAcao = 'Tirou o aviso de FOB'; }
+    } else if (acao === 'impresso') {
+      pode('equipe', 'admin'); if (!s.imprimir) falha('Não há pedido de impressão neste pedido.');
+      sets.push('imprimir=NULL'); nomeAcao = 'Imprimiu o espelho e deixou na mesa';
+      try { const q = JSON.parse(s.imprimir).quem; if (q) detalhe = obs || `Pedido por ${q}`; } catch {}
     } else if (acao === 'resolver_contestacao') {
       pode('equipe', 'admin'); if (!s.contestacao) falha('Não há contestação aberta.');
       sets.push('contestacao=NULL'); nomeAcao = 'Resolveu a contestação do espelho';
     } else if (acao === 'comentar') {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
-    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
+    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
     if (arte !== s.arte) { sets.push('arte=?'); args.push(arte); }
-    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
+    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
-    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.'], link);
+    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
     if (acao === 'recusar_modelo') avisarEmail(env, `Pedido #${id}: ajuste no modelo do adesivo`, [...base, `<b>${escH(user.nome)} pediu:</b> ${escH(obs)}`], link);
     if (acao === 'recusar') avisarEmail(env, `Pedido #${id} recusado por ${user.nome}`, [...base, `<b>Motivo:</b> ${escH(obs)}`], link);
     if (acao === 'contestar') avisarEmail(env, `Espelho contestado · pedido #${id}`, [...base, `<b>O técnico escreveu:</b> ${escH(obs)}`], link);

@@ -719,3 +719,12 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .bt-lado .bola svg{width:.85rem;height:.85rem}
 @media (max-width:639px){.prox-wrap .passos-parte{flex-wrap:wrap}.prox-wrap .bt-lado{width:100%;justify-content:space-between;margin-top:.5rem}}
 .prox-wrap .rot-parte.folder{background:#fff}
+
+/* pedido de impressão do espelho (diretor → equipe) */
+.chk-impr{display:flex;gap:.6rem;align-items:flex-start;margin-top:1rem;padding:.75rem .9rem;border-radius:.9rem;background:#f6f6f4;font-size:.88rem;cursor:pointer;text-align:left;text-transform:none;letter-spacing:normal;font-weight:400;color:#111}
+.chk-impr input{width:1.1rem;height:1.1rem;margin-top:.1rem;accent-color:#0b1533;flex:none}
+.chk-impr small{display:block;color:rgba(17,17,17,.5);font-size:.74rem;margin-top:.1rem;text-transform:none;letter-spacing:normal}
+.tag-envio.impr{background:#ffe8d6;color:#9a3d00}
+.aviso-impr{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-top:1rem;padding:.65rem .75rem .65rem 1rem;border-radius:1rem;background:#fff4ea;border:1px solid rgba(214,100,0,.25);font-size:.85rem;color:#6b2c00}
+.aviso-impr .ic{margin-right:.4rem}
+.aviso-impr .bts{display:flex;gap:.4rem;flex:none}
