@@ -202,7 +202,8 @@ const envioDoItem = (unidade, desc, cat = 'amostra', cod = null) =>
   (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10 || vendidoEmKg(desc))) || (cat === 'peca' && PECAS_CIF.includes(parseInt(cod, 10))) ? 'CIF' : 'FOLDER';
 // unidades que completam caixa viram caixa (CIF); o que sobra fica avulso (Folder).
 // Ex.: SH 5000 4X5L — 6 unidades = 1 caixa + 2 unidades. Vale para qualquer embalagem NxV (4x5L, 6x2L, 12x1L…)
-const porCaixa = (desc) => { const m = String(desc || '').toUpperCase().match(/\b(\d+)\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/); return m ? parseInt(m[1], 10) : 0; };
+// bombona de 5L sem o "4X" no nome (ex.: LAT 200 FOAM 5L) também fecha caixa com 4 unidades
+const porCaixa = (desc) => { const d = String(desc || '').toUpperCase(); const m = d.match(/\b(\d+)\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/); return m ? parseInt(m[1], 10) : /\b5\s*(L|LT|LTS)\b/.test(d) ? 4 : 0; };
 function dividirEmCaixas(itens) {
   const out = [];
   for (const it of itens) {

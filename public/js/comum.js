@@ -421,7 +421,9 @@ function embDe(desc) {
   const m = d.match(/\b(\d+)\s*X\s*(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G|M)\b/);
   if (m) return { tipo: 'multi', n: +m[1], vol: m[2] + (m[3] === 'LT' ? 'L' : m[3]) };
   const v = [...d.matchAll(/(\d+(?:[.,]\d+)?)\s*(ML|LT|L|KG|G)\b/g)].pop();
-  return { tipo: 'single', vol: v ? v[1] + (v[2] === 'LT' ? 'L' : v[2]) : '' };
+  const vol = v ? v[1] + (v[2] === 'LT' ? 'L' : v[2]) : '';
+  if (vol === '5L') return { tipo: 'multi', n: 4, vol }; // bombona de 5L sem o "4X" no nome também fecha caixa com 4
+  return { tipo: 'single', vol };
 }
 const litrosDe = (vol) => { const m = String(vol || '').match(/^([\d.,]+)(ML|L)$/); return !m ? 0 : parseFloat(m[1].replace(',', '.')) / (m[2] === 'ML' ? 1000 : 1); };
 // a informação de caixa sai do título: ela é escolhida no botão Unidade / Caixa
