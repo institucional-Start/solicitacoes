@@ -106,12 +106,13 @@ function telaLogin() {
         <div class="acesso-equipe" id="acesso-equipe" data-r style="--y:12px;--d:600ms">
           <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e Visão Geral</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
-            <span class="sobr">Equipe Institucional e Visão Geral</span>
-            <h2>Bem-vindo!</h2>
-            <p class="intro">Entre com seu login e sua senha para acessar o painel.</p>
-            <label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required>
+            <span class="sobr" id="eq-sobr">Equipe Institucional e Visão Geral</span>
+            <div class="tabs-login" role="tablist"><button type="button" class="on" data-aba="equipe" role="tab">Equipe Institucional</button><button type="button" data-aba="visao" role="tab">Visão Geral</button></div>
+            <h2 id="eq-tit">Bem-vindo!</h2>
+            <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel.</p>
+            <div id="eq-login-campo"><label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
             <label for="l-senha">Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
-            ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn' })}
+            ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn', id: 'eq-entrar' })}
             <div class="rodape-l"><button type="button" class="link-sub" id="voltar-tec" style="padding:0">Sou técnico: voltar para o acesso do técnico</button></div>
           </form>
         </div>
@@ -132,11 +133,25 @@ function telaLogin() {
   $('#abrir-equipe').onclick = () => mostrarEquipe(true);
   $('#voltar-tec').onclick = () => mostrarEquipe(false);
   if (location.hash) history.replaceState(null, '', '/');
+  // aba fixa da Visão Geral: só a senha única (os diretores dizem quem são depois de entrar)
+  let abaVisao = false;
+  const trocarAba = (vg) => {
+    abaVisao = vg;
+    $$('[data-aba]').forEach((b) => b.classList.toggle('on', (b.dataset.aba === 'visao') === vg));
+    $('#eq-login-campo').classList.toggle('oculto', vg); $('#l-login').required = !vg;
+    $('#eq-tit').textContent = vg ? 'Visão Geral' : 'Bem-vindo!';
+    $('#eq-intro').textContent = vg ? 'Acesso de acompanhamento dos diretores. Digite a senha da Visão Geral.' : 'Entre com seu login e sua senha para acessar o painel.';
+    $('#eq-sobr').textContent = vg ? 'Acesso dos diretores' : 'Equipe Institucional e Visão Geral';
+    $('#eq-entrar span').textContent = vg ? 'Entrar na Visão Geral' : 'Entrar no painel';
+    $('#l-senha').value = ''; setTimeout(() => (vg ? $('#l-senha') : $('#l-login')).focus(), 50);
+  };
+  $$('[data-aba]').forEach((b) => (b.onclick = () => trocarAba(b.dataset.aba === 'visao')));
   $('#f-equipe').onsubmit = async (e) => {
     e.preventDefault();
     const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
-      const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
+      const r = abaVisao ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#l-senha').value } })
+        : await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
       guardar('tok_painel', r.token); guardar('tok_painel_user', r.usuario); location.href = '/painel.html';
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };

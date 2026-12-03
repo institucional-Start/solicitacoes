@@ -189,7 +189,6 @@ async function telaSolicitacoes() {
       <div class="eq-topo">
         <div><span class="sobr" data-r style="--d:200ms">Painel · ${esc(ROT_PAPEL[papel()] || '')}</span>
           <h1 class="titulo-hero eq rev">${linhas([`Olá, ${esc(primeiro)}. ${foco[0]} ${foco[1]} <em>${foco[2]}</em>`], 250)}</h1></div>
-        <div class="acoes" data-r style="--d:500ms;margin:0">${pilula('Lançar para técnico', { id: 'h-lancar' })}<button class="pilula contorno" id="exportar">Exportar (Excel)</button></div>
       </div>
       <div class="eq-nums" id="eq-nums" data-r style="--y:12px;--d:350ms"></div>
       <div class="eq-cartoes" data-r style="--y:16px;--d:450ms">
@@ -217,8 +216,6 @@ async function telaSolicitacoes() {
   </section>
   ${rodape()}`;
   ligar(); ligarRodape(); iniciarBrilho($('#hero'));
-  $('#h-lancar').onclick = () => ir('__lancar');
-  $('#exportar').onclick = exportar;
   $('#busca').oninput = (e) => { filtroQ = e.target.value; desenharLista(); };
   $('#meus').onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
   const regs = [...new Set(todas.map((x) => x.regiao).filter(Boolean))].sort();
@@ -240,8 +237,9 @@ function desenharResumo() {
   const quente = ['aguardando_lancamento', 'p_confirmar'];
   const nums = $('#eq-nums');
   if (nums) {
-    nums.innerHTML = cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && quente.includes(f) ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('');
+    nums.innerHTML = `<button type="button" class="tile-lancar" id="h-lancar"><span class="lk"><b>Lançar para técnico</b><span class="bola">${ICONES.seta}</span></span><small>Fazer um pedido em nome do técnico</small></button>` + cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && quente.includes(f) ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('');
     $$('[data-rf]', nums).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); irParaLista(); }));
+    $('#h-lancar', nums).onclick = () => ir('__lancar');
   }
   const precisa = (s) => s.status === 'aguardando_lancamento' || temParte(s, 'pedido') || temParte(s, 'aprovado') || temParte(s, 'confirmado');
   const semDono = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && !s.responsavel_id && precisa(s));
@@ -1084,17 +1082,18 @@ function mostrarPins(novos, atualizados = 0) {
 }
 
 async function telaUsuarios() {
-  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e o acesso Visão Geral (um login só, com a mesma senha, para o Spini e o Neidson acompanharem os pedidos).', '',
-    `<div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
+  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da Visão Geral (acesso de acompanhamento do Spini e do Neidson).', '',
+    `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da Visão Geral</h3></div><p class="sub">Carregando…</p></div>
+    <div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
-    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="visao">Visão Geral (diretores, só acompanha)</option><option value="admin">Administrador</option></select></div>
+    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="admin">Administrador</option></select></div>
 
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
-  desenharCfgEmail();
+  desenharCfgEmail(); desenharCfgVisao();
   ligarMostrarSenha($('#f-u'));
   $('#f-u').onsubmit = async (e) => {
     e.preventDefault();
@@ -1112,8 +1111,8 @@ async function telaUsuarios() {
     // quem pode trocar o cargo: ninguém mexe no principal nem no próprio; cargo de adm (dar ou tirar) só o principal
     const cargoHTML = (u) => {
       const rot = NOMES_PAPEL[u.papel] + (u.supremo ? ' · principal' : '');
-      if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo) || u.papel === 'diretor') return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
-      const ops = souSupremo ? ['equipe', 'visao', 'admin'] : ['equipe', 'visao'];
+      if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo) || u.papel === 'diretor' || u.papel === 'visao') return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
+      const ops = souSupremo ? ['equipe', 'admin'] : ['equipe'];
       return `<select class="sel-cargo" data-cargo="${u.id}" data-nome="${esc(u.nome)}" data-atual="${u.papel}" aria-label="Cargo de ${esc(u.nome)}">${ops.map((k) => `<option value="${k}" ${k === u.papel ? 'selected' : ''}>${NOMES_PAPEL[k]}</option>`).join('')}</select>${u.ativo ? '' : ' <span class="sub">· inativo</span>'}`;
     };
     const mexe = (u) => !u.supremo || souSupremo; // a conta do principal só ele mexe
@@ -1305,6 +1304,24 @@ async function baseClientes() {
 
 
 // liga/desliga os avisos por e-mail (só administrador). Começa desligado, para os testes não irem para o e-mail.
+// senha única da Visão Geral (aba fixa no login): os administradores definem e trocam
+async function desenharCfgVisao() {
+  const box = $('#cfg-visao'); if (!box) return;
+  try {
+    const c = await chamar('config/visao');
+    box.innerHTML = `<div class="topo-b"><h3>Senha da Visão Geral</h3></div>
+      <p class="sub">Uma senha só para o Spini e o Neidson entrarem pela aba <b>Visão Geral</b> da tela de entrada. Depois de entrar, eles escolhem quem está acessando.</p>
+      <p class="sub" style="margin-top:.4rem">${c.definida ? `Senha definida em ${fmtDataHora(c.em)}. Ao trocar, quem estiver dentro com a senha antiga sai.` : '<b class="urgente">Ainda sem senha: ninguém consegue entrar na Visão Geral.</b>'}</p>
+      <form id="f-vg" class="linha" style="align-items:flex-end;margin-top:.6rem"><div><label>${c.definida ? 'Nova senha' : 'Senha'} (mín. 6)</label><div class="campo-senha"><input type="password" id="vg-senha" minlength="6" required autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div>
+        <div style="flex:0 0 auto">${pilula(c.definida ? 'Trocar senha' : 'Definir senha', { tipo: 'submit', cls: 'escura peq' })}</div></form>`;
+    ligarMostrarSenha(box);
+    $('#f-vg', box).onsubmit = async (e) => {
+      e.preventDefault();
+      if (c.definida && !(await confirmar('Trocar a senha da Visão Geral? O Spini e o Neidson vão precisar da senha nova para entrar.', { titulo: 'Trocar senha da Visão Geral', ok: 'Trocar' }))) return;
+      try { await chamar('config/visao', { metodo: 'POST', corpo: { senha: $('#vg-senha', box).value } }); toast('Senha da Visão Geral salva.', 'ok'); desenharCfgVisao(); } catch (er) { tratarErro(er); }
+    };
+  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar a senha da Visão Geral.</p>'; }
+}
 async function desenharCfgEmail() {
   const box = $('#cfg-email'); if (!box) return;
   try {

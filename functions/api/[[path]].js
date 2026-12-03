@@ -342,7 +342,11 @@ async function rota(req, env, partes) {
   const [r0, r1, r2] = partes;
   await garantirEsquema(db);
   // usuário do painel excluído ou desativado perde o acesso na hora, mesmo com o login ainda aberto
-  if (user && user.t === 'usr') {
+  // acesso Visão Geral (senha única, sem usuário): vale enquanto a senha não for trocada
+  if (user && user.t === 'usr' && user.papel === 'visao' && user.id === 0) {
+    const v = await db.prepare("SELECT valor FROM config WHERE chave='visao_versao'").first();
+    if (!v || v.valor !== user.v) user = null;
+  } else if (user && user.t === 'usr') {
     const ok = await db.prepare('SELECT papel, login FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
     else { user.papel = ok.papel; user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; if (ok.papel !== 'visao') delete user.quem; } // cargo trocado vale na hora
@@ -401,6 +405,35 @@ async function rota(req, env, partes) {
     const dados = { t: 'usr', id: u.id, nome: u.nome, papel: u.papel, diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
+  // aba Visão Geral do login: só a senha única (definida pelos administradores em Usuários)
+  if (r0 === 'login' && r1 === 'visao' && m === 'POST') {
+    const senha = String(corpo.senha || ''), chave = 'visao';
+    if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
+    const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
+    if (!c.visao_hash) falha('A senha da Visão Geral ainda não foi definida. Peça ao administrador.', 403);
+    if (!igual((await hashSenha(senha, c.visao_salt)).hash, c.visao_hash)) { await registrarFalha(db, chave); falha('Senha incorreta.', 401); }
+    await limparFalhas(db, chave);
+    const dados = { t: 'usr', id: 0, nome: 'Visão Geral', papel: 'visao', v: c.visao_versao };
+    return json({ token: await criarToken(env, dados, 12), usuario: dados });
+  }
+  if (r0 === 'config' && r1 === 'visao' && m === 'GET') {
+    exigir(user, 'admin');
+    const c = await db.prepare("SELECT valor FROM config WHERE chave='visao_em'").first();
+    return json({ definida: !!c, em: c ? c.valor : null });
+  }
+  if (r0 === 'config' && r1 === 'visao' && m === 'POST') {
+    exigir(user, 'admin');
+    const senha = String(corpo.senha || '');
+    if (senha.length < 6) falha('A senha da Visão Geral precisa ter pelo menos 6 caracteres.');
+    const { hash, salt } = await hashSenha(senha);
+    await db.batch([
+      db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('visao_hash', ?)").bind(hash),
+      db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('visao_salt', ?)").bind(salt),
+      db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('visao_versao', ?)").bind(String(Date.now())), // quem entrou com a senha antiga sai
+      db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('visao_em', datetime('now'))"),
+    ]);
+    return json({ ok: true });
+  }
   if (r0 === 'me' && m === 'GET') {
     exigir(user);
     if (user.t === 'tec') { // devolve o código atualizado (pode ter sido cadastrado depois)
@@ -416,7 +449,7 @@ async function rota(req, env, partes) {
     exigir(user, 'visao');
     const quem = QUEM_VISAO.find((q) => q === corpo.quem);
     if (!quem) falha('Escolha Spini ou Neidson.');
-    const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'visao', quem };
+    const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'visao', quem, v: user.v };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
   // --- técnico: trocar PIN e clientes recentes ---
@@ -1074,7 +1107,7 @@ async function rota(req, env, partes) {
     exigir(user, 'admin');
     const login = txt(corpo.login, 40).toLowerCase(), nome = txt(corpo.nome, 80), papel = corpo.papel, senha = String(corpo.senha || '');
     if (!/^[a-z0-9._-]{3,}$/.test(login)) falha('Login: use pelo menos 3 letras/números, sem espaço.');
-    if (!nome || !['admin', 'equipe', 'visao'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
+    if (!nome || !['admin', 'equipe'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
     if (papel === 'admin' && !user.supremo) falha('Só o administrador principal pode criar administradores.', 403);
     const diretor_de = null; // todos os diretores aprovam qualquer pedido
     const { hash, salt } = await hashSenha(senha);
@@ -1091,7 +1124,7 @@ async function rota(req, env, partes) {
     if (alvo.login === ADMIN_SUPREMO && !user.supremo) falha('Só o próprio administrador principal mexe na conta dele.', 403);
     if (corpo.papel !== undefined) { // troca de cargo
       const novo = corpo.papel;
-      if (!['admin', 'equipe', 'visao'].includes(novo)) falha('Cargo inválido.');
+      if (!['admin', 'equipe'].includes(novo)) falha('Cargo inválido.');
       if (alvo.login === ADMIN_SUPREMO) falha('O cargo do administrador principal não muda.');
       if (id === user.id) falha('Você não pode trocar o próprio cargo.');
       if ((alvo.papel === 'admin' || novo === 'admin') && !user.supremo) falha('Só o administrador principal dá ou tira o cargo de administrador.', 403);

@@ -913,3 +913,17 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .tag-fb{display:inline-flex;background:#fff6d6;color:#7a5700;border-radius:9999px;padding:.15rem .6rem;font-size:.7rem;font-weight:700}
 .eq-cartoes>*,.vg-grade>*,.vg-det>*{min-width:0}
 .av-lista .rh-t b{white-space:normal}
+/* login: abas Equipe Institucional | Visão Geral */
+.tabs-login{display:grid;grid-template-columns:1fr 1fr;background:var(--surface);border-radius:9999px;padding:.25rem;margin:.9rem 0 .5rem}
+.tabs-login button{border-radius:9999px;padding:.55rem .5rem;font-size:.85rem;font-weight:600;color:#666;line-height:1.2;transition:background .2s,color .2s}
+.tabs-login button.on{background:#fff;color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.08)}
+/* equipe: "Lançar para técnico" em destaque, primeiro cartão da faixa */
+.tile-lancar{display:flex;flex-direction:column;justify-content:space-between;gap:.35rem;background:var(--ink);color:#fff;border-radius:1.1rem;padding:.8rem .9rem;text-align:left;transition:transform .2s,box-shadow .2s}
+.tile-lancar .lk{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.tile-lancar b{font-size:1rem;font-weight:600}
+.tile-lancar small{font-size:.72rem;color:rgba(255,255,255,.72)}
+.tile-lancar .bola{flex:none;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--amarelo);color:var(--ink);display:grid;place-items:center}
+.tile-lancar .bola svg{width:1rem;height:1rem}
+@media (hover:hover){.tile-lancar:hover{transform:translateY(-2px);box-shadow:0 12px 26px rgba(11,22,51,.28)}}
+.eq-nums .tile-lancar{grid-column:1/-1}
+@media (min-width:768px){.eq-nums{grid-template-columns:1.3fr repeat(4,1fr)}.eq-nums .tile-lancar{grid-column:auto}}
