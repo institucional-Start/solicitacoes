@@ -37,6 +37,13 @@ function ir(id) {
   if (id === '__sair') return sair();
   irPara(id);
 }
+// leva até os pedidos: no celular direto para o primeiro pedido (os filtros ocupam a tela toda); no computador mostra filtros + lista
+function irParaLista() {
+  const alvo = window.innerWidth < 768 ? $('#lista') : $('#sec-lista');
+  if (!alvo) return;
+  const cabH = ($('.cab') || $('header') || { offsetHeight: 70 }).offsetHeight || 70;
+  window.scrollTo({ top: alvo.getBoundingClientRect().top + window.scrollY - cabH - 12, behavior: 'smooth' });
+}
 function irPara(aba) {
   abaAtual = aba; clearInterval(timerAtualiza);
   if (aba === 'solicitacoes') telaSolicitacoes();
@@ -62,7 +69,7 @@ const rodape = () => rodapeHTML({
 });
 function ligarRodape() {
   const a = $('#rod-lancar'); if (a) a.onclick = () => ir('__lancar');
-  const b = $('#rod-pend'); if (b) b.onclick = () => { filtroSt = 'aguardando_aprovacao'; desenharLista(); rolarPara($('#sec-lista')); };
+  const b = $('#rod-pend'); if (b) b.onclick = () => { filtroSt = 'aguardando_aprovacao'; desenharLista(); irParaLista(); };
 }
 
 // ---------------- login / configuração ----------------
@@ -212,7 +219,7 @@ async function telaSolicitacoes() {
   ${rodape()}`;
   ligar(); ligarRodape(); iniciarBrilho($('#hero'));
   const hl = $('#h-lancar'); if (hl) hl.onclick = () => ir('__lancar');
-  const hp = $('#h-pend'); if (hp) hp.onclick = () => { filtroSt = pend ? 'aguardando_aprovacao' : 'ativos'; desenharLista(); rolarPara($('#sec-lista')); };
+  const hp = $('#h-pend'); if (hp) hp.onclick = () => { filtroSt = pend ? 'aguardando_aprovacao' : 'ativos'; desenharLista(); irParaLista(); };
   $('#exportar').onclick = exportar;
   $('#busca').oninput = (e) => { filtroQ = e.target.value; desenharLista(); };
   const m = $('#meus'); if (m) m.onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
@@ -222,7 +229,7 @@ async function telaSolicitacoes() {
   let ci = 0; const its = $$('#carrossel .item'), pts = $$('#carrossel .pontos span');
   $('#carrossel').onclick = (e) => {
     const b = e.target.closest('[data-p]');
-    if (!b) { filtroSt = its[ci].dataset.f; desenharLista(); rolarPara($('#sec-lista')); return; }
+    if (!b) { filtroSt = its[ci].dataset.f; desenharLista(); irParaLista(); return; }
     const ant = ci; ci = (ci + Number(b.dataset.p) + its.length) % its.length;
     its.forEach((el, k) => { el.classList.remove('fora', 'antes'); if (k === ant) el.classList.add('fora'); else if (k !== ci) el.classList.add('antes'); });
     pts.forEach((el, k) => el.classList.toggle('at', k === ci));
@@ -266,7 +273,7 @@ function desenharResumo() {
       <span class="rh-t"><b>${esc(s.tecnico_nome.split(' ').slice(0, 2).join(' '))}</b><small>${esc(ROT_TIPO(s.tipo))} · ${partesDe(s).map((p) => ROT_PARTE[p] + ': ' + ROT_ETAPA[s['st_' + p]]).join(' · ')}</small></span>
       ${botao(s)}
     </li>`).join('') || `<li class="vazio">${vazio || 'Nada por aqui.'}</li>`}</ul>`;
-  $$('[data-rf]', box).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); rolarPara($('#sec-lista')); }));
+  $$('[data-rf]', box).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); irParaLista(); }));
   $$('[data-rh-ac]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); acao(+b.dataset.id, b.dataset.rhAc); }));
   $$('[data-rh-ver]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); abrirDetalhe(+b.dataset.rhVer); }));
   $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
@@ -280,7 +287,7 @@ function desenharNums() {
     ['carregamento', 'Aguardando entrega', k((s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'carregamento')), ''],
     ['concluido', 'Entregues no mês', k((s) => s.status === 'concluido' && (s.atualizado_em || '').startsWith(mes)), ''],
   ].map(([f, r, v, c], i) => `<li class="clica" data-f="${f}" data-r style="--y:20px;--d:${i * 90}ms"><div class="n tab ${c}" data-contar="${v}">0</div><div class="r">${r}</div></li>`).join('');
-  $$('#nums li').forEach((el) => (el.onclick = () => { filtroSt = el.dataset.f; desenharLista(); rolarPara($('#sec-lista')); }));
+  $$('#nums li').forEach((el) => (el.onclick = () => { filtroSt = el.dataset.f; desenharLista(); irParaLista(); }));
   revelar($('#nums')); contar($('#nums'));
 }
 async function atualizarLista(silencioso) {
