@@ -773,7 +773,7 @@ function paginaInterna(sobr, titulo, sub, extra, corpo) {
 let tecs = [], equipePlan = null, filtroRegTec = '';
 async function telaTecnicos() {
   paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CX e Folder) e na etiqueta da caixa.',
-    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="base-cli">Base de clientes</button><button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
+    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="base-cli">Base de clientes</button><button class="pilula contorno" id="estoque-cam">Estoque de camisetas</button><button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
     `<div id="aviso-equipe"></div>
     <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem">
       <input type="search" id="bt" placeholder="Buscar por nome, código, cidade ou região…" style="border-radius:9999px;max-width:28rem">
@@ -784,6 +784,7 @@ async function telaTecnicos() {
   $('#importar').onclick = importarTecnicos;
   $('#aplicar-senhas').onclick = aplicarListaSenhas;
   $('#base-cli').onclick = baseClientes;
+  $('#estoque-cam').onclick = estoqueCamisetas;
   $('#add').onclick = () => editarTecnico(null);
   $('#bt').oninput = desenharTecnicos;
   $('#f-reg-tec').onchange = (e) => { filtroRegTec = e.target.value; desenharTecnicos(); };
@@ -1116,6 +1117,24 @@ async function lerArquivoClientes(arq) {
   const ano = (d) => (d instanceof Date ? d.getFullYear() : parseInt(String(d || '').slice(-4), 10) || 0);
   return linhas.filter((r) => r['Cód. Parceiro'] && r['Razão social'] && (!temData || ano(r['Data Ult. Venda']) >= ANO_MIN_CLIENTES))
     .map((r) => [parseInt(r['Cód. Parceiro'], 10), String(r['Razão social']).replace(/\s+/g, ' ').trim().toUpperCase()]).filter((x) => x[0]);
+}
+// estoque das camisetas da sala: a equipe vê e corrige; cada pedido desconta, cancelado/recusado/excluído devolve
+async function estoqueCamisetas() {
+  try {
+    const mods = (await chamar('estoque-camisetas')).filter((m) => m.estoque);
+    const c = abrirModal('Estoque de camisetas', `<p class="sub" style="margin-top:0">Quantidade na sala. Cada pedido desconta sozinho; pedido cancelado, recusado ou excluído devolve. A polo Start/Qualifood azul vai direto pelo sistema e não tem estoque aqui.</p>
+      ${mods.map((m) => `<span class="rot-campo" style="margin-top:1.25rem">${esc(m.nome)}</span>
+        <div class="est-grade">${m.tams.map((t) => `<label class="est-cel"><span>${t}</span><input type="number" min="0" max="9999" inputmode="numeric" data-num="int" value="${m.qtd[t]}" data-mod="${m.modelo}" data-tam="${t}" data-orig="${m.qtd[t]}"></label>`).join('')}</div>`).join('')}
+      <div class="acoes" style="margin-top:1.25rem">${pilula('Salvar estoque', { id: 'est-salvar', cls: 'escura' })}</div>`, { sobr: 'Sala' });
+    $('#est-salvar', c).onclick = async () => {
+      const mud = $$('input[data-mod]', c).filter((i) => i.value !== i.dataset.orig);
+      if (!mud.length) return toast('Nada mudou.', 'ok');
+      try {
+        for (const i of mud) await chamar('estoque-camisetas', { metodo: 'POST', corpo: { modelo: i.dataset.mod, tamanho: i.dataset.tam, qtd: parseInt(i.value, 10) || 0 } });
+        toast('Estoque salvo.', 'ok'); fecharModal();
+      } catch (e) { tratarErro(e); }
+    };
+  } catch (e) { tratarErro(e); }
 }
 async function baseClientes() {
   const c = abrirModal('Base de clientes', `

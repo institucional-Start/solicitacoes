@@ -49,6 +49,14 @@ const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner',
 const FIN_TIPO = { peca: 'pecas', divulgacao: 'divulgacao', material: 'uso_proprio' };
 const CAMISETAS = { P: [34359, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)'], M: [24646, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)'],
   G: [24647, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)'], XG: [24648, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)'] };
+// modelos de camiseta: a polo Start/Qualifood azul vai direto pelo sistema (CX); as outras saem do estoque da sala (Folder)
+const MODELOS_CAMISETA = {
+  polo_start: { nome: 'Camiseta polo Start/Qualifood azul', tams: Object.keys(CAMISETAS), estoque: false },
+  polo_indy: { nome: 'Camiseta polo Indy Studio', tams: ['M', 'G', 'GG'], estoque: true },
+  social_start: { nome: 'Camiseta social Start', tams: ['P', 'G', 'GG', 'EGG'], estoque: true },
+};
+const ESTOQUE_INICIAL = { polo_indy: { M: 3, G: 11, GG: 6 }, social_start: { P: 2, G: 1, GG: 2, EGG: 2 } };
+const CODS_POLO_START = Object.values(CAMISETAS).map((x) => x[0]);
 
 // ---------- utilidades ----------
 const json = (data, status = 200) =>
@@ -139,11 +147,12 @@ async function garantirEsquema(db) {
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
   for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev', 'imprimir']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  if (!sc.includes('estoque_baixado')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN estoque_baixado INTEGER DEFAULT 0'));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
   for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
-  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT' };
+  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT' };
   const altIt = Object.entries(novasIt).filter(([c]) => !ic.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE sol_itens ADD COLUMN ${c} ${t}`));
   if (altIt.length) await db.batch(altIt);
   if (!ic.includes('envio')) {
@@ -165,6 +174,9 @@ async function garantirEsquema(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS idx_anexo_sol ON anexos(solicitacao_id)'),
     db.prepare("CREATE TABLE IF NOT EXISTS clientes_novos ( id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, cnpj TEXT, cidade TEXT, contato TEXT, telefone TEXT, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
   ]);
+  // estoque das camisetas da sala (só cria as linhas que faltam; o que a equipe editar fica)
+  await db.prepare('CREATE TABLE IF NOT EXISTS estoque_camisetas ( modelo TEXT NOT NULL, tamanho TEXT NOT NULL, qtd INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (modelo, tamanho) )').run();
+  await db.batch(Object.entries(ESTOQUE_INICIAL).flatMap(([m, ts]) => Object.entries(ts).map(([t, q]) => db.prepare('INSERT OR IGNORE INTO estoque_camisetas (modelo, tamanho, qtd) VALUES (?,?,?)').bind(m, t, q))));
   // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
@@ -199,11 +211,38 @@ const vendidoEmKg = (desc) => /\d\s*KG\b/i.test(String(desc || ''));
 // peças grandes que vão CIF (geradores de espuma móveis 30L/60L); para incluir outra, é só pôr o código aqui
 const PECAS_CIF = [34326, 34327, 38436];
 const envioDoItem = (unidade, desc, cat = 'amostra', cod = null) =>
-  (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10 || vendidoEmKg(desc))) || (cat === 'peca' && PECAS_CIF.includes(parseInt(cod, 10))) ? 'CIF' : 'FOLDER';
+  (cat === 'camiseta' && CODS_POLO_START.includes(parseInt(cod, 10))) || (cat === 'amostra' && (unidade === 'CX' || ehCaixa(desc) || volumeLitros(desc) >= 10 || vendidoEmKg(desc))) || (cat === 'peca' && PECAS_CIF.includes(parseInt(cod, 10))) ? 'CIF' : 'FOLDER';
 // unidades que completam caixa viram caixa (CIF); o que sobra fica avulso (Folder).
 // Ex.: SH 5000 4X5L — 6 unidades = 1 caixa + 2 unidades. Vale para qualquer embalagem NxV (4x5L, 6x2L, 12x1L…)
 // bombona de 5L sem o "4X" no nome (ex.: LAT 200 FOAM 5L) também fecha caixa com 4 unidades
 const porCaixa = (desc) => { const d = String(desc || '').toUpperCase(); const m = d.match(/\b(\d+)\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/); return m ? parseInt(m[1], 10) : /\b5\s*(L|LT|LTS)\b/.test(d) ? 4 : 0; };
+// ---------- estoque das camisetas da sala ----------
+async function itensDeEstoque(db, id) {
+  const r = (await db.prepare("SELECT modelo, tamanho, SUM(qtd) q FROM sol_itens WHERE solicitacao_id=? AND categoria='camiseta' AND modelo IS NOT NULL GROUP BY modelo, tamanho").bind(id).all()).results;
+  return r.filter((x) => MODELOS_CAMISETA[x.modelo] && MODELOS_CAMISETA[x.modelo].estoque);
+}
+async function faltaEstoque(db, pedidos) { // pedidos: [{modelo, tamanho, q}] → mensagem de erro ou null
+  for (const p of pedidos) {
+    const e = await db.prepare('SELECT qtd FROM estoque_camisetas WHERE modelo=? AND tamanho=?').bind(p.modelo, p.tamanho).first();
+    const tem = e ? e.qtd : 0;
+    if (p.q > tem) return `Só ${tem === 1 ? 'tem 1' : 'tem ' + tem} ${MODELOS_CAMISETA[p.modelo].nome.toLowerCase()} tamanho ${p.tamanho} no estoque da sala.`;
+  }
+  return null;
+}
+async function baixarEstoque(db, id) {
+  const its = await itensDeEstoque(db, id);
+  if (!its.length) return;
+  const erro = await faltaEstoque(db, its); if (erro) falha(erro);
+  await db.batch([...its.map((x) => db.prepare('UPDATE estoque_camisetas SET qtd=MAX(0, qtd-?) WHERE modelo=? AND tamanho=?').bind(x.q, x.modelo, x.tamanho)),
+    db.prepare('UPDATE solicitacoes SET estoque_baixado=1 WHERE id=?').bind(id)]);
+}
+async function devolverEstoque(db, id) {
+  const s = await db.prepare('SELECT estoque_baixado FROM solicitacoes WHERE id=?').bind(id).first();
+  if (!s || !Number(s.estoque_baixado)) return;
+  const its = await itensDeEstoque(db, id);
+  await db.batch([...its.map((x) => db.prepare('UPDATE estoque_camisetas SET qtd=qtd+? WHERE modelo=? AND tamanho=?').bind(x.q, x.modelo, x.tamanho)),
+    db.prepare('UPDATE solicitacoes SET estoque_baixado=0 WHERE id=?').bind(id)]);
+}
 function dividirEmCaixas(itens) {
   const out = [];
   for (const it of itens) {
@@ -477,7 +516,12 @@ async function rota(req, env, partes) {
         if (!['UN', 'CX'].includes(it.unidade)) falha(n + 'unidade inválida.');
         it.categoria = it.categoria || 'amostra';
         if (!TIPOS_PED[tipo].includes(it.categoria)) falha(n + `"${txt(it.descricao, 40)}" não pode entrar num pedido de ${{ amostra: 'amostras', peca: 'peças', divulgacao: 'banners e adesivos', material: "EPI's e camisetas" }[tipo]}. Faça um pedido separado.`);
-        if (it.categoria === 'camiseta') { if (!TAMANHOS.includes(it.tamanho)) falha('Escolha o tamanho da camiseta.'); [it.cod_produto, it.descricao] = CAMISETAS[it.tamanho]; }
+        if (it.categoria === 'camiseta') {
+          const mod = MODELOS_CAMISETA[it.modelo] ? it.modelo : 'polo_start'; it.modelo = mod;
+          if (!MODELOS_CAMISETA[mod].tams.includes(it.tamanho)) falha('Escolha o tamanho da camiseta.');
+          if (mod === 'polo_start') [it.cod_produto, it.descricao] = CAMISETAS[it.tamanho];
+          else { it.cod_produto = null; it.descricao = `${MODELOS_CAMISETA[mod].nome} TAM ${it.tamanho}`; it.qtd = Math.floor(Number(it.qtd)); }
+        }
         if ((it.categoria || 'amostra') !== 'amostra') it.unidade = 'UN';
         else if (ehCaixa(it.descricao)) it.unidade = 'CX';
         else if (volumeLitros(it.descricao) >= 10 && !/\d\s*X\s*\d/i.test(it.descricao)) it.unidade = 'UN'; // não existe caixa de 10L ou mais
@@ -485,6 +529,11 @@ async function rota(req, env, partes) {
       c.itens = dividirEmCaixas(itens);
     });
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
+    // camisetas da sala: confere o estoque antes de criar o pedido
+    const pedEst = {};
+    for (const c of clientes) for (const it of c.itens) if (it.categoria === 'camiseta' && MODELOS_CAMISETA[it.modelo].estoque) { const k = it.modelo + '|' + it.tamanho; pedEst[k] = (pedEst[k] || 0) + Number(it.qtd); }
+    const errEst = await faltaEstoque(db, Object.entries(pedEst).map(([k, q]) => ({ modelo: k.split('|')[0], tamanho: k.split('|')[1], q })));
+    if (errEst) falha(errEst);
     // banners e adesivos juntos: o site divide em dois pedidos (o banner segue como Folder normal; o adesivo passa pela arte e pela gráfica)
     const grupos = [];
     if (tipo === 'divulgacao' && clientes.some((c) => c.itens.some((it) => it.categoria === 'adesivo'))) {
@@ -519,10 +568,11 @@ async function rota(req, env, partes) {
           const cid = rc.meta.last_row_id;
           if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
             await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
-          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
-              envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null)));
+              envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null, it.categoria === 'camiseta' ? it.modelo : null)));
         }
+        await baixarEstoque(db, id); // camisetas da sala saem do estoque
         await historico(db, id, quem, 'Solicitação criada', grupos.length > 1 ? (grupo.arte ? 'Parte dos adesivos (o pedido foi dividido: banners e adesivos andam separados)' : 'Parte dos banners (o pedido foi dividido: banners e adesivos andam separados)') : null).run();
       } catch (e) {
         await db.batch([db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM solicitacoes WHERE id=?').bind(id)]);
@@ -603,6 +653,7 @@ async function rota(req, env, partes) {
     const id = parseInt(r1, 10);
     const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s) falha('Solicitação não encontrada.', 404);
+    await devolverEstoque(db, id);
     await db.batch([
       db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id),
       db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id),
@@ -701,6 +752,7 @@ async function rota(req, env, partes) {
       statusFinal = 'cancelado'; nomeAcao = 'Cancelou';
     } else if (acao === 'reabrir') {
       pode('admin'); if (!['recusado', 'cancelado', 'concluido'].includes(s.status)) falha('Só dá para reabrir pedido recusado, cancelado ou entregue.');
+      if (!Number(s.estoque_baixado)) await baixarEstoque(db, id); // camisetas voltam a sair do estoque (se tiver)
       for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
       sets.push('aprovado_por=NULL', 'aprovado_em=NULL'); aprovadoAgora = false; if (s.arte) { arte = 'modelo'; sets.push('arte_prev=NULL'); } nomeAcao = 'Reabriu';
     } else if (acao === 'contestar') {
@@ -734,6 +786,7 @@ async function rota(req, env, partes) {
     const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
+    if (['recusado', 'cancelado'].includes(novo)) await devolverEstoque(db, id); // camisetas da sala voltam para o estoque
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
     if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
@@ -1026,6 +1079,21 @@ async function rota(req, env, partes) {
       db.prepare('UPDATE solicitacoes SET responsavel_id=NULL WHERE responsavel_id=?').bind(id),
       db.prepare('DELETE FROM usuarios WHERE id=?').bind(id),
     ]);
+    return json({ ok: true });
+  }
+  // estoque das camisetas da sala: todos veem; a equipe ajusta
+  if (r0 === 'estoque-camisetas' && m === 'GET') {
+    if (!user) falha('Faça login.', 401);
+    const r = (await db.prepare('SELECT modelo, tamanho, qtd FROM estoque_camisetas').all()).results;
+    return json(Object.entries(MODELOS_CAMISETA).map(([k, mo]) => ({ modelo: k, nome: mo.nome, tams: mo.tams, estoque: mo.estoque,
+      qtd: mo.estoque ? Object.fromEntries(mo.tams.map((t) => [t, (r.find((x) => x.modelo === k && x.tamanho === t) || {}).qtd || 0])) : null })));
+  }
+  if (r0 === 'estoque-camisetas' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const mo = MODELOS_CAMISETA[corpo.modelo];
+    if (!mo || !mo.estoque || !mo.tams.includes(corpo.tamanho)) falha('Modelo ou tamanho inválido.');
+    const q = parseInt(corpo.qtd, 10); if (!(q >= 0 && q <= 9999)) falha('Quantidade inválida.');
+    await db.prepare('INSERT INTO estoque_camisetas (modelo, tamanho, qtd) VALUES (?,?,?) ON CONFLICT(modelo, tamanho) DO UPDATE SET qtd=excluded.qtd').bind(corpo.modelo, corpo.tamanho, q).run();
     return json({ ok: true });
   }
   if (r0 === 'minha-senha' && m === 'POST') {

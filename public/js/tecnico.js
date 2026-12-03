@@ -377,7 +377,7 @@ async function verSolicitacao(id) {
       novaSolicitacao(false, {
         tipo: TIPOS[s.tipo] ? s.tipo : 'amostra', data_necessaria: '', observacao: '',
         clientes: s.clientes.map((c) => ({ cod_cliente: c.cod_cliente, nome_cliente: c.nome_cliente, cidade: c.cidade, sem_cadastro: !c.cod_cliente, finalidade: c.finalidade, data_teste: '', motivo: c.motivo,
-          itens: c.itens.filter((i) => (TIPOS[s.tipo] || TIPOS.amostra).cats.includes(i.categoria || 'amostra')).map((i) => ({ categoria: i.categoria || 'amostra', detalhe: i.detalhe || '', cod_produto: i.cod_produto, descricao: i.descricao, qtd: i.qtd, unidade: i.unidade, fora_catalogo: !!i.fora_catalogo, fornecedor: i.fornecedor || '', tamanho: i.tamanho || '', emb: (PRODUTOS.find((p) => p.c === i.cod_produto) || {}).e })) })),
+          itens: c.itens.filter((i) => (TIPOS[s.tipo] || TIPOS.amostra).cats.includes(i.categoria || 'amostra')).map((i) => ({ categoria: i.categoria || 'amostra', detalhe: i.detalhe || '', cod_produto: i.cod_produto, descricao: i.descricao, qtd: i.qtd, unidade: i.unidade, fora_catalogo: !!i.fora_catalogo, fornecedor: i.fornecedor || '', tamanho: i.tamanho || '', modelo: i.modelo || '', emb: (PRODUTOS.find((p) => p.c === i.cod_produto) || {}).e })) })),
       });
     };
   } catch (e) { if (meu === verPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
@@ -597,6 +597,12 @@ function desenharClientes() {
   }));
 }
 
+// estoque das camisetas da sala (atualiza toda vez que abre a aba de camisetas)
+let ESTOQUE_CAM = null;
+async function carregarEstoqueCam() {
+  try { ESTOQUE_CAM = await api('estoque-camisetas', { token }); }
+  catch { ESTOQUE_CAM = [{ modelo: 'polo_start', nome: NOMES_CAMISETA.polo_start, tams: CAMISETAS.map((x) => x.t), estoque: false, qtd: null }]; }
+}
 // ---------- itens ----------
 function itemHTML(it, j) {
   const cat = it.categoria || 'amostra';
@@ -609,7 +615,7 @@ function itemHTML(it, j) {
     const cx = `<button type="button" data-u="CX" class="${it.unidade === 'CX' ? 'ativo' : ''}">${multi ? 'Caixa ' + e.n + 'x' + esc(e.vol) : 'Caixa'}</button>`;
     seg = `<div class="seg">${soCaixa(it.descricao) ? cx : semCaixa(it.descricao) ? un : un + cx}</div>`;
   } else if (cat === 'camiseta') seg = `<span class="tam-it">Tamanho <b>${esc(it.tamanho)}</b></span>`;
-  const nome = cat === 'camiseta' ? 'Camiseta polo Start/Qualifood azul' : nomeLimpo(it.descricao, cat);
+  const nome = cat === 'camiseta' ? nomeCamiseta(it) : nomeLimpo(it.descricao, cat);
   const meta = [it.cod_produto ? 'Cód. ' + it.cod_produto : it.fora_catalogo && (cat === 'amostra' || cat === 'peca') ? 'Fora do catálogo' : '', it.fornecedor ? 'Fornecedor ' + esc(it.fornecedor) : '', it.detalhe ? esc(it.detalhe) : ''].filter(Boolean).join(' · ');
   return `<div class="it" data-j="${j}">
     <div class="desc">${TIPOS[form.tipo].cats.length > 1 ? tagCat(cat) : ''}${esc(nome)}<small>${meta}</small></div>
@@ -645,7 +651,7 @@ function ligarCliente(el, c) {
     ant.itens.forEach((it) => { if (!c.itens.find((x) => mesmoItem(x, it))) c.itens.push({ ...it }); });
     salvarRascunho(); redesenharItens(el, c);
   };
-  el._pk = { aberto: !c.itens.length, cat: TIPOS[form.tipo].cats[0], filtro: '', forn: '', tam: '' };
+  el._pk = { aberto: !c.itens.length, cat: TIPOS[form.tipo].cats[0], filtro: '', forn: '', tam: '', modelo: '' };
   redesenharItens(el, c);
 }
 function mostrarSugestoes(el, c, inp, porCodigo) {
@@ -730,11 +736,20 @@ function desenharSeletor(el, c) {
       <div class="resultados"></div>
       <button type="button" class="link-sub" data-outro style="margin-top:.6rem">Não achou? Adicionar item que não está na lista</button>`;
   } else if (pk.cat === 'camiseta') {
-    corpo = `<p class="sub" style="margin:0">Camiseta polo Start/Qualifood azul</p>
-      <span class="rot-mini">Tamanho</span>
-      <div class="chips" data-tams>${TAMANHOS.map((t) => `<button type="button" class="chip tam ${pk.tam === t ? 'ativo' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
-      <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
-        <div>${pilula('Adicionar camiseta', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
+    // modelos: a polo azul vai direto pelo sistema; as outras saem do estoque da sala (mostra quantas tem e trava no que tem)
+    if (!ESTOQUE_CAM) { corpo = '<p class="sub" style="margin:0">Carregando as camisetas…</p>'; carregarEstoqueCam().then(() => desenharSeletor(el, c)); }
+    else {
+      const mods = ESTOQUE_CAM, mo = mods.find((x) => x.modelo === pk.modelo);
+      const noCarrinho = (m, t) => c.itens.filter((i) => i.categoria === 'camiseta' && (i.modelo || 'polo_start') === m && i.tamanho === t).reduce((a, i) => a + Number(i.qtd), 0);
+      const disp = (m, t) => (m.estoque ? Math.max(0, (m.qtd[t] || 0) - noCarrinho(m.modelo, t)) : 999);
+      corpo = `<span class="rot-mini" style="margin-top:0">Modelo</span>
+        <div class="chips">${mods.map((m) => `<button type="button" class="chip ${pk.modelo === m.modelo ? 'ativo' : ''}" data-mod="${m.modelo}">${esc(m.nome)}</button>`).join('')}</div>
+        ${mo ? `<p class="sub" style="margin:.5rem 0 0">${mo.estoque ? 'Sai do estoque da sala.' : 'Vai direto pelo sistema.'}</p>
+          <span class="rot-mini">Tamanho</span>
+          <div class="chips" data-tams>${mo.tams.map((t) => { const d = disp(mo, t); return `<button type="button" class="chip tam ${pk.tam === t ? 'ativo' : ''}" data-t="${t}" ${mo.estoque && !d ? 'disabled title="Sem estoque"' : ''}>${t}${mo.estoque ? ` <span class="n">${d ? d + (d === 1 ? ' disponível' : ' disponíveis') : 'esgotado'}</span>` : ''}</button>`; }).join('')}</div>
+          <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="${pk.tam && mo.estoque ? disp(mo, pk.tam) || 1 : 999}" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
+            <div>${pilula('Adicionar camiseta', { cls: 'escura peq', id: 'add-livre' })}</div></div>` : '<p class="sub" style="margin:.5rem 0 0">Escolha o modelo.</p>'}`;
+    }
   } else if (pk.cat === 'adesivo') {
     corpo = `<label>O que precisa estar escrito no adesivo? <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: SABONETE ÁLCOOL" maxlength="120">
       <label>Onde vai colar? (opcional)</label><input type="text" class="txt-onde" placeholder="Ex.: dispenser de sabonete do banheiro" maxlength="120">
@@ -750,18 +765,29 @@ function desenharSeletor(el, c) {
     ${TIPOS[form.tipo].cats.length > 1 ? `<div class="abas-cat">${TIPOS[form.tipo].cats.map((k) => `<button type="button" class="${pk.cat === k ? 'ativo' : ''}" data-cat="${k}">${CATEGORIAS[k]}</button>`).join('')}</div>` : ''}
     <div class="sel-corpo">${corpo}</div></div>`;
   const f = $('[data-fechar]', area); if (f) f.onclick = () => { pk.aberto = false; desenharSeletor(el, c); };
-  $$('[data-cat]', area).forEach((b) => (b.onclick = () => { pk.cat = b.dataset.cat; desenharSeletor(el, c); const x = $('.busca, .txt-livre', area); if (x) x.focus(); }));
+  $$('[data-cat]', area).forEach((b) => (b.onclick = () => { pk.cat = b.dataset.cat; if (pk.cat === 'camiseta') ESTOQUE_CAM = null; desenharSeletor(el, c); const x = $('.busca, .txt-livre', area); if (x) x.focus(); }));
   if (pk.cat === 'amostra' || pk.cat === 'peca') ligarBusca(el, c, area);
   else {
-    $$('[data-t]', area).forEach((b) => (b.onclick = () => { pk.tam = b.dataset.t; $$('[data-t]', area).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+    $$('[data-t]', area).forEach((b) => (b.onclick = () => { pk.tam = b.dataset.t; if (pk.cat === 'camiseta') return desenharSeletor(el, c); $$('[data-t]', area).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+    $$('[data-mod]', area).forEach((b) => (b.onclick = () => { pk.modelo = b.dataset.mod; pk.tam = ''; desenharSeletor(el, c); }));
     const txtIn = $('.txt-livre', area) || { value: '', focus() {}, set onkeydown(_) {} };
     const add = () => {
+      if (!$('.qtd-livre', area)) return;
       const qtd = Math.max(1, Math.min(999, parseInt($('.qtd-livre', area).value, 10) || 1));
       const t = txtIn.value.trim().toUpperCase();
       if (pk.cat === 'camiseta') {
+        if (!pk.modelo) return toast('Escolha o modelo da camiseta.', 'erro');
         if (!pk.tam) return toast('Escolha o tamanho da camiseta.', 'erro');
-        const cm = CAMISETAS.find((x) => x.t === pk.tam);
-        incluirItem(el, c, { categoria: 'camiseta', cod_produto: cm.c, descricao: cm.d, tamanho: pk.tam, qtd });
+        const mo = ESTOQUE_CAM.find((x) => x.modelo === pk.modelo);
+        if (mo.estoque) {
+          const ja = c.itens.filter((i) => i.categoria === 'camiseta' && i.modelo === pk.modelo && i.tamanho === pk.tam).reduce((a, i) => a + Number(i.qtd), 0);
+          const tem = (mo.qtd[pk.tam] || 0) - ja;
+          if (qtd > tem) return toast(tem > 0 ? `Só tem ${tem} ${mo.nome.toLowerCase()} tamanho ${pk.tam} no estoque.` : `Acabou a ${mo.nome.toLowerCase()} tamanho ${pk.tam}.`, 'erro');
+          incluirItem(el, c, { categoria: 'camiseta', modelo: pk.modelo, cod_produto: null, descricao: `${mo.nome.toUpperCase()} TAM ${pk.tam}`, tamanho: pk.tam, qtd });
+        } else {
+          const cm = CAMISETAS.find((x) => x.t === pk.tam);
+          incluirItem(el, c, { categoria: 'camiseta', modelo: 'polo_start', cod_produto: cm.c, descricao: cm.d, tamanho: pk.tam, qtd });
+        }
       } else if (pk.cat === 'adesivo') {
         if (!t) { txtIn.focus(); return toast('Escreva o texto do adesivo.', 'erro'); }
         const onde = $('.txt-onde', area).value.trim();
@@ -771,7 +797,7 @@ function desenharSeletor(el, c) {
         incluirItem(el, c, { categoria: pk.cat, descricao: t, qtd, fora_catalogo: true });
       }
     };
-    $('#add-livre', area).onclick = add;
+    const btAdd = $('#add-livre', area); if (btAdd) btAdd.onclick = add;
     txtIn.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   }
 }

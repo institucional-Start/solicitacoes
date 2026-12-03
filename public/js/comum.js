@@ -413,6 +413,9 @@ const CATEGORIAS = { amostra: 'Amostras', peca: 'Peças', epi: "EPI's", banner: 
 // camisetas do estoque (código por tamanho)
 const CAMISETAS = [{ t: 'P', c: 34359, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)' }, { t: 'M', c: 24646, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)' },
   { t: 'G', c: 24647, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)' }, { t: 'XG', c: 24648, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)' }];
+// modelos de camiseta (o estoque da sala vem do servidor em /api/estoque-camisetas)
+const NOMES_CAMISETA = { polo_start: 'Camiseta polo Start/Qualifood azul', polo_indy: 'Camiseta polo Indy Studio', social_start: 'Camiseta social Start' };
+const nomeCamiseta = (it) => NOMES_CAMISETA[it.modelo] || NOMES_CAMISETA.polo_start;
 const CAT_ITEM = { amostra: 'Amostra', peca: 'Peça', epi: 'EPI', banner: 'Banner', adesivo: 'Adesivo', camiseta: 'Camiseta' };
 const TAMANHOS = ['P', 'M', 'G', 'XG'];
 // embalagem a partir do nome: "SH 5000 4X5L" -> {n:4, vol:'5L'}; "ACIDO 20L" -> {vol:'20L'}
