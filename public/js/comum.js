@@ -545,3 +545,12 @@ document.addEventListener('input', (e) => {
   const limpo = filtrarNum(el.dataset.num, el.value);
   if (limpo !== el.value) { const pos = Math.max(0, (el.selectionStart || 0) - (el.value.length - limpo.length)); el.value = limpo; try { el.setSelectionRange(pos, pos); } catch {} }
 }, true);
+
+// campo de data: clicar em qualquer parte do campo (não só no iconezinho) abre o calendário
+document.addEventListener('click', (e) => {
+  const el = e.target;
+  if (!el || el.tagName !== 'INPUT' || !['date', 'time', 'month'].includes(el.type) || el.disabled || el.readOnly) return;
+  if (el._abriu && Date.now() - el._abriu < 400) return; // um clique, uma abertura
+  el._abriu = Date.now();
+  try { if (typeof el.showPicker === 'function') el.showPicker(); } catch {}
+});
