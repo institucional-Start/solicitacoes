@@ -728,3 +728,16 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .aviso-impr{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-top:1rem;padding:.65rem .75rem .65rem 1rem;border-radius:1rem;background:#fff4ea;border:1px solid rgba(214,100,0,.25);font-size:.85rem;color:#6b2c00}
 .aviso-impr .ic{margin-right:.4rem}
 .aviso-impr .bts{display:flex;gap:.4rem;flex:none}
+
+/* códigos para copiar e colar no Sankhya (parceiro, item, PLT) */
+.cp{display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .55rem .3rem .65rem;border-radius:.6rem;background:#f1f3f9;border:1px solid rgba(11,21,51,.14);font:inherit;font-weight:700;font-size:.85rem;color:#0b1533;cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:normal;transition:background .15s,border-color .15s}
+.cp svg{opacity:.55}
+.cp:hover{background:#e6eaf5}
+.cp.ok{background:#ecfdf3;border-color:rgba(5,96,58,.3);color:#05603a}
+.sep-parc{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin:.6rem 0 .4rem;padding:.55rem .7rem;border-radius:.8rem;background:#f7f7f5}
+.sep-parc .rot{font-size:.6rem;letter-spacing:.06em;text-transform:uppercase;color:rgba(17,17,17,.45);font-weight:600}
+.sep-parc .det{font-size:.72rem;color:rgba(17,17,17,.55)}
+.sep-parc.fob{background:#fff4ea}
+.dica-cp{font-size:.7rem;color:rgba(17,17,17,.45);margin-top:.4rem}
+.plt-nome{font-size:.72rem;color:rgba(17,17,17,.55);margin-top:.25rem;font-weight:400}
+.separacao.uma,.separacao.uma{grid-template-columns:1fr!important}

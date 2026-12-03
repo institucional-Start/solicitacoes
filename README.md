@@ -46,23 +46,22 @@ No projeto do Pages, vá em **Settings**:
 
 ---
 
-## Separação para o Sankhya (CIF x Folder)
-Ao abrir um pedido no painel, a parte **Separação para o Sankhya** divide os itens:
-- **CIF**: itens pedidos em **caixa fechada**, produtos com **CX/CAIXA** no nome (o técnico só consegue pedi-los em caixa) e **todo item de 10L ou mais** (20L, 50L, 200L…), mesmo que seja 1 unidade. Vão direto para o endereço do técnico ou GM. O botão copia código e quantidade.
-- **Retira na empresa**: quem está marcado assim (Danillo, João Paulo e René) busca os itens na empresa. O pedido dele não mostra PLT nem etiqueta.
-- **Folder**: itens **avulsos**, separados e montados na sala. O site conta as bombonas de 5L (4 por caixa) e sugere o número de caixas. A equipe pode corrigir e salvar. Também mostra o **PLT** da região de quem pediu e o fechamento de carga.
-  - **Copiar linha do PLT**: código do PLT, quantidade de caixas, unidade PC e nome do PLT, prontos para lançar no Sankhya.
+## Separação para o Sankhya (CX x Folder)
+Ao abrir um pedido no painel, a parte **Separação para o Sankhya** (só a equipe Institucional vê) divide os itens. Os códigos que vão no Sankhya aparecem como botões: **clique no código para copiar só ele**.
+- **Parceiro**: o código do técnico ou da pessoa que pediu (amostras, camisetas, EPI's, banners, adesivos). Em **peças** é o **código do cliente** (bonificação FOB, com a verba e o saldo flex do cliente), uma linha por cliente.
+- **CX**: itens pedidos em **caixa fechada**, produtos com **CX/CAIXA** no nome e **todo item de 10L ou mais**. No Sankhya vão o parceiro e o **código de cada item** (copiáveis).
+- **Retira na empresa**: quem está marcado assim busca os itens na empresa. O pedido não mostra PLT nem etiqueta.
+- **Folder**: itens **avulsos**, separados e montados na sala. No Sankhya vão o parceiro, o **código do PLT** (copiável) e a quantidade de caixas. O site conta as bombonas de 5L (4 por caixa) e sugere o número de caixas; a equipe pode corrigir e salvar.
   - **Imprimir etiqueta**: o papel da caixa (COD PARCEIRO, NOME DO PARCEIRO, CÓD PALETE, NOME PALETE, QNTD VOL, CIDADE e RAMAL 6191), com uma folha por caixa.
 
 O cadastro de cada técnico ou GM (**Técnicos → Editar**) guarda código Sankhya, papel (Técnico/GM), cidade, região, PLT e fechamento de carga. A planilha de códigos PLT da equipe Spini já está no site: em **Técnicos**, clique em **Carregar cadastro da planilha**.
 
 ## Fluxo de status
-`Aguardando aprovação → Aprovado → Em lançamento (alguém assumiu) → Lançado no Sankhya (nº orçamento) → Separado → Faturado (nº NF) → Enviado/concluído`
-Também existem os status Recusado (com motivo, que o técnico vê) e Cancelado. O técnico só cancela antes da aprovação.
+Cada parte (CX e Folder) tem a sua barra: `Pedido → Lançado/Separado → Aprovado → Confirmado no sistema → Aguardando carregamento → Entregue`.
+Anexar o espelho do orçamento lança a parte CX e manda o pedido para a diretoria. Adesivos passam antes pela arte (modelo aprovado pela diretoria, orçamento da gráfica e produção). Também existem os status Recusado (com motivo, que o técnico vê) e Cancelado.
 
 ## Recursos úteis
 - **Lançar para técnico** (painel): quando o pedido ainda chegar pelo WhatsApp, a equipe cadastra no site em nome do técnico.
-- **Copiar texto p/ WhatsApp** e **Copiar códigos e quantidades**: facilitam postar no grupo "Amostras sala" e lançar no Sankhya.
 - **Exportar planilha**: CSV com todas as solicitações, uma linha por item, que abre no Excel.
 - **Repetir este pedido** (técnico): copia um pedido antigo e só pede as datas novas.
 - O rascunho do técnico fica salvo no celular até ele enviar.

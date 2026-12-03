@@ -643,15 +643,12 @@ function desenharDetalhe(s) {
       ${veOperacional() ? separacaoHTML(s) : ''}
       ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && EM_ANDAMENTO.includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você nas mesmas etapas e fica registrado no histórico.</div>` : ''}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
-      ${veOperacional() ? '<div class="acoes" style="margin-top:.75rem"><button class="link-sub" id="cp-zap">Copiar texto para o WhatsApp</button><button class="link-sub" id="cp-cod">Copiar códigos e quantidades</button></div>' : ''}
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}
       ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
     $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
     ligarAndamento(s, c);
-    if ($('#cp-zap', c)) $('#cp-zap', c).onclick = () => copiar(textoWhatsApp(s));
     ligarSeparacao(s, c);
-    if ($('#cp-cod', c)) $('#cp-cod', c).onclick = () => copiar(s.clientes.map((cl) => `${cl.cod_cliente || 'SEM CAD.'} ${cl.nome_cliente}\n` + cl.itens.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${i.descricao}`).join('\n')).join('\n\n'));
   }
 }
 async function exportar() {
@@ -682,31 +679,43 @@ function calcularFolder(s) {
   const ehCx = (i) => i.unidade === 'CX' || /\b(CX|CAIXA)\b/i.test(i.descricao);
   return { cif, caixasF: cif.filter(ehCx), grandes: cif.filter((i) => !ehCx(i)), folder, bombonas, outros, sugestao, caixas: s.folder_caixas != null ? s.folder_caixas : sugestao };
 }
+// botão que copia só um código (parceiro, item, PLT) para colar no Sankhya
+const ICO_COPIA = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+const btCopia = (v) => (v || v === 0 ? `<button class="cp" data-copiar="${esc(String(v))}" title="Copiar ${esc(String(v))}">${esc(String(v))}${ICO_COPIA}</button>` : '—');
+// parceiro no Sankhya: o técnico/pessoa que pediu; em peça é o cliente (bonificação FOB, verba e saldo flex dele), um por cliente
+function parceiroHTML(s) {
+  const t = s.tecnico || {};
+  if (s.tipo === 'peca') return (s.clientes || []).map((c) => `<div class="sep-parc fob"><div><div class="rot">Parceiro (cliente) · bonificação FOB</div><div class="det">${esc(c.nome_cliente || '')} · usa a verba e o saldo flex do cliente</div></div>${c.cod_cliente ? btCopia(c.cod_cliente) : '<span class="sub">cliente sem cadastro</span>'}</div>`).join('');
+  return `<div class="sep-parc"><div><div class="rot">Parceiro (técnico)</div><div class="det">${esc(s.tecnico_nome || '')}</div></div>${t.cod ? btCopia(t.cod) : '<span class="urgente">sem código Sankhya</span>'}</div>`;
+}
 function separacaoHTML(s) {
   const t = s.tecnico || {}, f = calcularFolder(s);
   const linhaIt = (i) => linhaItem(i, `<div class="sub">${esc(i.cliente)}</div>`);
+  const linhaCod = (i) => linhaIt(i).replace(/^<tr><td class="mono" style="width:4.5rem">[^<]*<\/td>/, `<tr><td style="width:6rem">${btCopia(i.cod_produto)}</td>`); // código copiável
   const falta = [!t.cod && 'código Sankhya', !t.plt_cod && 'PLT'].filter(Boolean);
   if (t.retira_local) {
     const todos = [...f.cif, ...f.folder];
     return `<span class="rot-campo" style="margin-top:1.5rem">Separação para o Sankhya</span>
     <div class="sep-bloco"><div class="sep-cab"><span class="tag-envio retira">Retira na empresa</span><b>${esc(s.tecnico_nome)} busca os itens aqui</b><span class="sub">não precisa de envio, PLT nem etiqueta</span></div>
-      <table><tbody>${todos.map(linhaIt).join('')}</tbody></table></div>`;
+      ${parceiroHTML(s)}<table><tbody>${todos.map(linhaCod).join('')}</tbody></table></div>`;
   }
   return `<span class="rot-campo" style="margin-top:1.5rem">Separação para o Sankhya</span>
-  <div class="separacao">
-    <div class="sep-bloco">
+  <div class="separacao${f.cif.length && f.folder.length ? '' : ' uma'}">
+    ${f.cif.length ? `<div class="sep-bloco">
       <div class="sep-cab"><span class="tag-envio cif">CX</span><b>Itens em caixa ou maiores que 10L</b></div>
-      ${f.cif.length ? `${f.caixasF.length ? `<span class="sep-sub">Caixas fechadas</span><table><tbody>${f.caixasF.map(linhaIt).join('')}</tbody></table>` : ''}
-        ${f.grandes.length ? `<span class="sep-sub">Bombonas de 10L ou mais (unidade)</span><table><tbody>${f.grandes.map(linhaIt).join('')}</tbody></table>` : ''}
-        <div class="acoes" style="margin-top:.6rem"><button class="link-sub" id="cp-cif">Copiar itens CX (código e quantidade)</button></div>` : '<p class="sub">Nenhum item em caixa ou maior que 10L.</p>'}
-    </div>
-    <div class="sep-bloco">
+      ${parceiroHTML(s)}
+      ${f.caixasF.length ? `<span class="sep-sub">Caixas fechadas</span><table><tbody>${f.caixasF.map(linhaCod).join('')}</tbody></table>` : ''}
+      ${f.grandes.length ? `<span class="sep-sub">Bombonas de 10L ou mais (unidade)</span><table><tbody>${f.grandes.map(linhaCod).join('')}</tbody></table>` : ''}
+      <div class="dica-cp">Clique no código para copiar.</div>
+    </div>` : ''}
+    ${f.folder.length ? `<div class="sep-bloco">
       <div class="sep-cab"><span class="tag-envio folder">Folder</span><b>Itens avulsos</b><span class="sub">separados e montados na sala</span></div>
-      ${f.folder.length ? `<table><tbody>${f.folder.map(linhaIt).join('')}</tbody></table>
+      ${parceiroHTML(s)}
+      <table><tbody>${f.folder.map(linhaIt).join('')}</tbody></table>
         <div class="grade" style="margin:.75rem 0">
           <div class="campo"><div class="rot">Bombonas de 5L</div><div class="val">${fmtQtd(f.bombonas)} → sugestão ${f.sugestao} caixa${f.sugestao === 1 ? '' : 's'}</div></div>
           ${f.outros.length ? `<div class="campo"><div class="rot">Outros itens</div><div class="val">${f.outros.length} ite${f.outros.length === 1 ? 'm' : 'ns'} (peças, materiais etc.) — confira o espaço</div></div>` : ''}
-          <div class="campo"><div class="rot">Palete (PLT)</div><div class="val">${t.plt_cod ? `${t.plt_cod} · ${esc(t.plt_nome || '')}` : '<span class="urgente">sem PLT cadastrado</span>'}</div></div>
+          <div class="campo"><div class="rot">Palete (PLT)</div><div class="val">${t.plt_cod ? `${btCopia(t.plt_cod)}<div class="plt-nome">${esc(t.plt_nome || '')}</div>` : '<span class="urgente">sem PLT cadastrado</span>'}</div></div>
           ${t.carga_dias || t.carga_horario ? `<div class="campo"><div class="rot">Fechamento de carga</div><div class="val">${esc(t.carga_dias || '')}${t.carga_horario ? ' · ' + esc(t.carga_horario) : ''}</div></div>` : ''}
         </div>
         ${falta.length ? `<div class="aviso" style="margin-bottom:.75rem">Falta cadastrar ${falta.join(' e ')} de ${esc(s.tecnico_nome)} (Painel → Técnicos → Editar).</div>` : ''}
@@ -714,18 +723,19 @@ function separacaoHTML(s) {
           <div style="flex:0 0 9rem"><label for="f-cx">Caixas (volumes)</label><input type="number" min="0" max="99" inputmode="numeric" data-num="int" id="f-cx" value="${f.caixas}" ${ehEquipe() ? '' : 'disabled'}></div>
           <div class="acoes" style="margin-top:0;flex:3">
             ${ehEquipe() ? '<button class="pilula clara peq" id="f-salvar">Salvar caixas</button>' : ''}
-            <button class="pilula clara peq" id="cp-plt" ${t.plt_cod ? '' : 'disabled'}>Copiar linha do PLT</button>
             <button class="pilula escura peq seta" id="etiqueta" ${t.plt_cod ? '' : 'disabled'}><span>Imprimir etiqueta</span><span class="bola">${ICONES.diag}</span></button>
           </div>
-        </div>` : '<p class="sub">Nenhum item avulso.</p>'}
-    </div>
+        </div>
+    </div>` : ''}
   </div>`;
 }
 function ligarSeparacao(s, raiz) {
   const t = s.tecnico || {}, f = calcularFolder(s);
   const cx = () => Math.max(0, parseInt($('#f-cx', raiz)?.value, 10) || 0);
-  const b1 = $('#cp-cif', raiz); if (b1) b1.onclick = () => copiar(f.cif.map((i) => `${i.cod_produto || ''}\t${fmtQtd(i.qtd)}\t${i.unidade}\t${nomeLimpo(i.descricao, i.categoria)}`).join('\n'));
-  const b2 = $('#cp-plt', raiz); if (b2) b2.onclick = () => copiar(`${t.plt_cod}\t${cx()}\tPC\t${t.plt_nome || ''}`);
+  $$('[data-copiar]', raiz).forEach((b) => (b.onclick = async () => {
+    await copiar(b.dataset.copiar);
+    b.classList.add('ok'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('ok'), 1500);
+  }));
   const b3 = $('#f-salvar', raiz); if (b3) b3.onclick = async () => {
     try { await chamar(`solicitacoes/${s.id}/folder`, { metodo: 'POST', corpo: { caixas: cx() } }); toast('Caixas salvas.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); }
     catch (e) { tratarErro(e); }
