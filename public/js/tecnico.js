@@ -63,7 +63,7 @@ function ir(id) {
 }
 function montarCab(ativo, fixo) {
   const usuario = !eu || !token ? null : MODO_EQUIPE
-    ? { nome: eu.nome, papel: { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[eu.papel] || '', acoes: [{ id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair' }] }
+    ? { nome: eu.nome, papel: { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral' }[eu.papel] || '', acoes: [{ id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair' }] }
     : { nome: eu.nome, papel: eu.papel === 'GM' ? 'GM' : 'Técnico', acoes: [{ id: 'pin', rot: 'Trocar minha senha' }, { id: 'sair', rot: 'Sair' }] };
   return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo, usuario });
 }
@@ -104,9 +104,9 @@ function telaLogin() {
           <div class="rodape-l"><span>Seu nome não aparece ou esqueceu a senha? Fale com a equipe Institucional.</span></div>
         </form>
         <div class="acesso-equipe" id="acesso-equipe" data-r style="--y:12px;--d:600ms">
-          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></button>
+          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e Visão Geral</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
-            <span class="sobr">Equipe Institucional e diretoria</span>
+            <span class="sobr">Equipe Institucional e Visão Geral</span>
             <h2>Bem-vindo!</h2>
             <p class="intro">Entre com seu login e sua senha para acessar o painel.</p>
             <label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required>
@@ -125,7 +125,7 @@ function telaLogin() {
     $('#f-login').classList.toggle('oculto', sim); $('#abrir-equipe').classList.toggle('oculto', sim);
     $('#f-equipe').classList.toggle('oculto', !sim);
     const box = $('#acesso-equipe'); box.classList.add('in'); box.classList.toggle('so-equipe', sim);
-    const sub = $('.cab .marca small'); if (sub) sub.textContent = sim ? 'Equipe e diretoria' : 'Área do técnico';
+    const sub = $('.cab .marca small'); if (sub) sub.textContent = sim ? 'Equipe e Visão Geral' : 'Área do técnico';
     if (sim) setTimeout(() => $('#l-login').focus(), 100); else $('#tec-login').focus();
     if (innerWidth < 1024) rolarPara(sim ? $('#f-equipe') : $('#f-login'));
   };
@@ -221,7 +221,7 @@ async function telaInicio() {
     const n = (f) => minhas.filter(f).length;
     const and = n((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
     desenharResumoTec();
-    $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
+    $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A equipe Institucional prepara e envia.';
     $('#nums').innerHTML = [
       [n((s) => ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)), 'Em preparação', 'amarelo'],
       [n((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), 'Aprovadas, a caminho', ''],
@@ -252,38 +252,25 @@ function desenharResumoTec() {
   const lista = (ativas.length ? ativas : minhas).slice(0, 4);
   box.innerHTML = `
     <div class="rh-cont tres">${cont.map(([r, v]) => `<div class="rh-n"><b class="tab">${v}</b><span>${r}</span></div>`).join('')}</div>
+    ${(() => { const fb = minhas.filter((s) => s.fb_faltam > 0 && s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue')); return fb.length ? `<button type="button" class="aviso-fb" data-fb-ir="${fb[0].id}"><span>⭐</span><span><b>Como foi o teste?</b> ${fb.length === 1 ? `Conte como foi o pedido #${fb[0].id}` : `${fb.length} pedidos esperando o seu feedback`}.</span></button>` : ''; })()}
     ${confirmar_.length ? `<div class="aviso-entrega">Chegou? Confirme a entrega de <b>${confirmar_.length}</b> solicitaç${confirmar_.length === 1 ? 'ão' : 'ões'}: toque nela e diga se veio tudo certo.</div>` : ''}
     <div class="rh-cab"><span>${ativas.length ? 'Em andamento' : 'Últimas solicitações'}</span>${minhas.length > 4 ? '<button type="button" class="link-sub" id="rh-todas">ver todas</button>' : ''}</div>
     <ul class="rh-lista">${lista.map((s) => `<li data-id="${s.id}"><span class="idx tab">#${s.id}</span>
-      <span class="rh-t"><b>${esc(ROT_TIPO(s.tipo))}</b><small>${s.tipo === 'material' ? 'Para você' : esc((s.clientes || '').slice(0, 42))}</small></span>${badge(s.status)}</li>`).join('')
+      <span class="rh-t"><b>${esc(ROT_TIPO(s.tipo))}</b><small>${s.tipo === 'material' || s.tipo === 'ferramenta' ? 'Para você' : esc((s.clientes || '').slice(0, 42))}</small></span>${badge(s.status)}</li>`).join('')
       || '<li class="vazio">Você ainda não fez nenhuma solicitação. Toque em <b>Nova solicitação</b> para começar.</li>'}</ul>`;
   $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => verSolicitacao(+li.dataset.id)));
+  const fbIr = $('[data-fb-ir]', box); if (fbIr) fbIr.onclick = () => verSolicitacao(+fbIr.dataset.fbIr);
   const t = $('#rh-todas', box); if (t) t.onclick = () => rolarPara($('#minhas'));
 }
 function linhaSol(s, k) {
   return `<li data-r style="--y:24px;--d:${Math.min(k, 8) * 80}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
-    <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : esc(s.clientes || '')}</div>
-      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
-      ${passosHTML(s)}</div>
+    <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : s.tipo === 'ferramenta' ? 'Ferramentas para você' : esc(s.clientes || '')}</div>
+      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || s.tipo === 'ferramenta' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
+      ${passosHTML(s)}${s.fb_faltam > 0 && s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue') ? '<div class="meta"><span class="tag-fb">⭐ Conte como foi o teste</span></div>' : ''}</div>
     <div class="lado">${badge(s.status)}</div>
     <span class="bola-seta">${ICONES.diag}</span>
   </div></li>`;
-}
-// espelho do orçamento: o técnico confere o que a equipe lançou e pode contestar até a aprovação
-function espelhoTecHTML(s) {
-  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
-  if (!s.st_cif) return '';
-  const podeContestar = lista.length && ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status);
-  const ct = s.contestacao;
-  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
-    <div class="espelho-box">
-      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${lista[0].id}" data-nome="${esc(lista[0].nome)}">Ver</button></div>`
-        : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
-      ${ct ? `<div class="aviso" style="margin-top:.75rem"><b>Você contestou:</b> ${esc(ct.texto)}<br><span class="sub">${fmtDataHora(ct.quando)} · a equipe foi avisada</span></div>` : ''}
-      ${podeContestar ? `<div class="acoes" style="margin-top:.75rem"><button class="pilula contorno peq" id="contestar">${ct ? 'Contestar de novo' : 'Algo errado? Contestar o espelho'}</button></div>` : ''}
-      <div id="esp-visor"></div>
-    </div>`;
 }
 // adesivo: o técnico vê o modelo que foi para a aprovação
 function modeloTecHTML(s) {
@@ -295,13 +282,6 @@ function modeloTecHTML(s) {
 }
 function ligarEspelhoTec(s, raiz) {
   $$('[data-ver-esp]', raiz).forEach((v) => (v.onclick = () => abrirVisorPdf(+v.dataset.verEsp, v.dataset.nome, token)));
-  const c = $('#contestar', raiz);
-  if (c) c.onclick = async () => {
-    const texto = await pedirNaTela({ titulo: 'Contestar o espelho', texto: 'Conte o que está diferente do que você pediu. A equipe e a diretoria veem o aviso no pedido.', rotulo: 'O que está errado?', longo: true, ok: 'Enviar' });
-    if (texto == null) return;
-    try { await api(`solicitacoes/${s.id}/acao`, { metodo: 'POST', token, corpo: { acao: 'contestar', obs: texto } }); toast('Contestação enviada para a equipe.', 'ok'); verSolicitacao(s.id); }
-    catch (e) { tratarErro(e); }
-  };
 }
 // o técnico confirma a entrega de cada parte (CIF / Folder) e conta se faltou algo ou veio errado
 function entregaHTML(s) {
@@ -337,6 +317,52 @@ function ligarEntrega(s, raiz) {
     };
   });
 }
+// feedback do teste: depois da entrega de amostras, o técnico conta como o produto foi no cliente (brinde não tem)
+const FB_FIN = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
+const podeFeedback = (s) => s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue');
+const estrelas = (n) => '★'.repeat(n) + `<span class="apag">${'★'.repeat(5 - n)}</span>`;
+function feedbackHTML(s) {
+  if (!podeFeedback(s)) return '';
+  const cls = s.clientes.filter((c) => FB_FIN.includes(c.finalidade));
+  if (!cls.length) return '';
+  const falta = cls.some((c) => !c.feedback);
+  return `<span class="rot-campo" style="margin-top:1.5rem">Como foi o teste?</span>
+    ${falta ? '<div class="nota-fb">Seu pedido foi entregue. Conte como o produto se saiu no cliente: leva 1 minuto.</div>' : ''}
+    ${cls.map((c) => c.feedback ? `<div class="fb-box feito"><div class="fb-cab"><b>${esc(c.nome_cliente)}</b><span class="fb-res ${c.feedback.resultado}">${c.feedback.resultado === 'aprovado' ? '✓ Aprovado' : '✕ Não aprovado'}</span></div>
+        <div class="fb-est">${estrelas(c.feedback.nota)}</div>${c.feedback.comentario ? `<p class="sub" style="margin:.35rem 0 0">${esc(c.feedback.comentario)}</p>` : ''}
+        <button type="button" class="link-sub" data-fb-edit="${c.id}" style="padding:0;margin-top:.4rem">Alterar</button></div>`
+      : fbFormHTML(c)).join('')}`;
+}
+function fbFormHTML(c, fb = {}) {
+  return `<div class="fb-box" data-fb="${c.id}"><div class="fb-cab"><b>${esc(c.nome_cliente)}</b><span class="sub">${c.itens.map((i) => esc(nomeLimpo(i.descricao))).slice(0, 2).join(', ')}</span></div>
+    <span class="rot-mini">Desempenho do produto</span>
+    <div class="fb-notas" role="radiogroup" aria-label="Nota de 1 a 5">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" class="${fb.nota >= n ? 'on' : ''}" aria-label="${n} de 5">★</button>`).join('')}</div>
+    <span class="rot-mini">Resultado final</span>
+    <div class="fb-res-esc"><button type="button" data-res="aprovado" class="${fb.resultado === 'aprovado' ? 'on' : ''}">✓ Aprovado</button><button type="button" data-res="reprovado" class="${fb.resultado === 'reprovado' ? 'on' : ''}">✕ Não aprovado</button></div>
+    <label>Comentário (opcional)</label><textarea data-fb-com rows="3" placeholder="Ex.: cliente gostou, vai pedir 4 caixas no mês que vem">${esc(fb.comentario || '')}</textarea>
+    <div class="acoes">${pilula('Enviar feedback', { cls: 'escura peq', attrs: 'data-fb-env' })}</div></div>`;
+}
+function ligarFeedback(s, raiz) {
+  $$('[data-fb-edit]', raiz).forEach((b) => (b.onclick = () => {
+    const c = s.clientes.find((x) => x.id === +b.dataset.fbEdit);
+    const box = b.closest('.fb-box'); box.outerHTML = fbFormHTML(c, c.feedback); ligarFeedback(s, raiz);
+  }));
+  $$('[data-fb]', raiz).forEach((box) => {
+    if (box._ligado) return; box._ligado = true;
+    const c = s.clientes.find((x) => x.id === +box.dataset.fb);
+    const st = { nota: (c.feedback || {}).nota || 0, resultado: (c.feedback || {}).resultado || '' };
+    $$('[data-n]', box).forEach((b) => (b.onclick = () => { st.nota = +b.dataset.n; $$('[data-n]', box).forEach((x) => x.classList.toggle('on', +x.dataset.n <= st.nota)); }));
+    $$('[data-res]', box).forEach((b) => (b.onclick = () => { st.resultado = b.dataset.res; $$('[data-res]', box).forEach((x) => x.classList.toggle('on', x === b)); }));
+    $('[data-fb-env]', box).onclick = async (e) => {
+      if (!st.nota) return toast('Dê uma nota de 1 a 5 para o desempenho.', 'erro');
+      if (!st.resultado) return toast('Diga se o produto foi aprovado ou não.', 'erro');
+      const bt = e.currentTarget; bt.disabled = true;
+      try { await api(`solicitacoes/${s.id}/feedback`, { metodo: 'POST', token, corpo: { cliente_id: c.id, nota: st.nota, resultado: st.resultado, comentario: $('[data-fb-com]', box).value.trim() } });
+        toast('Obrigado pelo feedback!', 'ok'); verSolicitacao(s.id); if ($('#lista')) telaInicio(); }
+      catch (er) { tratarErro(er); bt.disabled = false; }
+    };
+  });
+}
 // abre na hora (com esqueleto) e completa no lugar; vários toques seguidos não abrem várias janelas
 let verPedido = 0;
 async function verSolicitacao(id) {
@@ -357,15 +383,16 @@ async function verSolicitacao(id) {
       </div>` : '<div style="height:1rem"></div>'}
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação:</b> ${esc(s.observacao)}</p>` : ''}
-      ${espelhoTecHTML(s)}${modeloTecHTML(s)}
+      ${modeloTecHTML(s)}
       ${entregaHTML(s)}
+      ${feedbackHTML(s)}
       <span class="rot-campo" style="margin-top:1.5rem">Andamento</span>
       ${historicoHTML(s.historico)}
       <div class="acoes">
         ${pilula('Repetir este pedido', { id: 'repetir', cls: 'escura' })}
         ${['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status) ? '<button class="pilula vermelha peq" id="cancelar">Cancelar solicitação</button>' : ''}
       </div>`, ROT_TIPO(s.tipo));
-    ligarEntrega(s, corpo); ligarEspelhoTec(s, corpo);
+    ligarEntrega(s, corpo); ligarEspelhoTec(s, corpo); ligarFeedback(s, corpo);
     const c = $('#cancelar', corpo);
     if (c) c.onclick = async () => {
       if (!(await confirmar('Cancelar esta solicitação? A equipe deixa de preparar o envio.', { titulo: 'Cancelar solicitação', ok: 'Cancelar solicitação', perigo: true }))) return;
@@ -412,6 +439,7 @@ const ICONE_TIPO = {
   peca: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
   divulgacao: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h16v11H4z"/><path d="M12 15v5M8 20h8M8 8h8M8 11h5"/></svg>',
   material: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3c-.5 1.7-2.1 3-4 3S8.5 4.7 8 3Z"/></svg>',
+  ferramenta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3.5 17.2a1.8 1.8 0 0 0 2.5 2.5l5.8-5.8a4 4 0 0 0 5.1-5.4l-2.5 2.5-2.1-.4-.4-2.1z"/></svg>',
 };
 function telaTipo(tid = '') {
   app.innerHTML = `
@@ -442,12 +470,13 @@ async function descartarRascunho() {
   guardar(chRasc(), null); form = null; toast('Solicitação excluída.', 'ok');
   if (MODO_EQUIPE) novaSolicitacao(false); else telaInicio();
 }
-const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peças para', 'o seu cliente'], divulgacao: ['Banners e adesivos', 'para o cliente'], material: ["EPI's e camisetas", 'para você'] };
+const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peças para', 'o seu cliente'], divulgacao: ['Banners e adesivos', 'para o cliente'], material: ["EPI's e camisetas", 'para você'], ferramenta: ['Qual ferramenta', 'você precisa?'] };
 const TEXTO_TIPO = {
   amostra: 'Preencha um bloco para cada cliente: código, data do teste, o motivo e os produtos.',
   peca: 'Preencha um bloco para cada cliente: código, data da instalação ou troca, o motivo e as peças.',
   divulgacao: 'Preencha um bloco para cada cliente: código, o motivo e os banners ou adesivos (a data é opcional). No adesivo, escreva exatamente o texto que vai nele.',
   material: 'Itens para o seu uso: escolha os EPI\'s e as camisetas. Não precisa informar cliente.',
+  ferramenta: 'Escreva qual ferramenta você precisa e para quê. Vai no Folder, junto com o seu carregamento.',
 };
 
 function desenharForm() {
@@ -468,7 +497,6 @@ function desenharForm() {
     <div id="clientes"></div>
     ${TIPOS[form.tipo].cliente ? `<button class="pilula contorno cheia" id="add-cli" style="justify-content:center;margin-bottom:1rem">${ICONES.mais} Adicionar outro cliente</button>` : ''}
     <div class="bloco"><div class="topo-b"><h3>Entrega e observações</h3></div>
-      <div class="linha"><div><label for="data-nec">Precisa receber até (opcional)</label><input type="date" id="data-nec" min="${hojeISO()}" value="${esc(form.data_necessaria)}"></div></div>
       <label for="obs">Observação (opcional)</label>
       <textarea id="obs" placeholder="Ex.: entregar junto com o pedido do cliente, enviar para outro endereço…">${esc(form.observacao)}</textarea>
     </div>
@@ -485,7 +513,6 @@ function desenharForm() {
     const tid = form.tecnico_id; guardar(chRasc(), null); telaTipo(tid);
   };
   if ($('#add-cli')) $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
-  $('#data-nec').onchange = (e) => { form.data_necessaria = e.target.value; salvarRascunho(); };
   $('#obs').oninput = (e) => { form.observacao = e.target.value; salvarRascunho(); };
   if (MODO_EQUIPE) {
     $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); carregarMaisPedidos(); desenharClientes(); };
@@ -552,7 +579,7 @@ function desenharClientes() {
   const temCarteira = carteiraDe(nomeTecnicoAtual()).length > 0;
   const tp = form.tipo;
   if (!TIPOS[tp].cliente) {
-    box.innerHTML = `<div class="cliente bloco" data-i="0"><div class="topo-b"><h3><span class="num">${ICONES.ponto}</span>Itens para você</h3></div>
+    box.innerHTML = `<div class="cliente bloco" data-i="0"><div class="topo-b"><h3><span class="num">${ICONES.ponto}</span>${tp === 'ferramenta' ? 'Ferramentas' : 'Itens para você'}</h3></div>
       <div class="itens-sel"></div><div class="area-add"></div></div>`;
     const el = $('.cliente', box); ligarCliente(el, form.clientes[0]); return;
   }
@@ -580,10 +607,14 @@ function desenharClientes() {
         <div><label>Telefone (opcional)</label><input type="tel" data-num="tel" data-f="telefone" value="${esc(c.telefone || '')}" placeholder="(34) 99999-9999"></div></div></div>` : ''}
     ${tp === 'amostra' ? `<span class="rot-campo">Para quê?</span>
     <div class="chips" data-fin>${Object.entries(FINALIDADE).map(([k, v]) => `<button type="button" class="chip ${c.finalidade === k ? 'ativo' : ''}" data-v="${k}">${v}</button>`).join('')}</div>` : ''}
-    <div class="linha">
+    ${tp === 'amostra' && c.finalidade === 'brinde' ? `<div class="dest-brinde"><label>Para que é o brinde? <span class="obrig">*</span></label>
+      <textarea data-f="motivo" rows="3" placeholder="Ex.: cliente fechou contrato anual, vou levar como agradecimento" required>${esc(c.motivo)}</textarea>
+      <div class="dica-cli">Obrigatório. Conte o motivo do brinde.</div></div>
+    <div class="linha"><div><label>Para quando? (opcional)</label><input type="date" data-f="data_teste" min="${hojeISO(-30)}" value="${esc(c.data_teste)}"></div></div>`
+    : `<div class="linha">
       <div><label>${ROT_DATA[tp]}</label><input type="date" data-f="data_teste" min="${hojeISO(-30)}" value="${esc(c.data_teste)}"></div>
       <div style="flex:2"><label>${ROT_MOT[tp]} <span class="obrig">*</span></label><input type="text" data-f="motivo" value="${esc(c.motivo)}" placeholder="${PH_MOT[tp]}" required></div>
-    </div>
+    </div>`}
     <span class="rot-campo" style="margin-top:1.5rem">${{ amostra: 'Produtos', peca: 'Peças', divulgacao: 'Banners e adesivos' }[tp]}</span>
     <div class="itens-sel"></div>
     <div class="area-add"></div>
@@ -644,7 +675,12 @@ function ligarCliente(el, c) {
     });
   });
   $$('[data-f=cod_cliente], [data-f=nome_cliente]', el).forEach((inp) => inp.addEventListener('blur', () => setTimeout(() => { const s = $('[data-sug]', el); if (s) s.classList.add('oculto'); }, 200)));
-  $$('[data-fin] .chip', el).forEach((b) => (b.onclick = () => { c.finalidade = b.dataset.v; salvarRascunho(); $$('[data-fin] .chip', el).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+  $$('[data-fin] .chip', el).forEach((b) => (b.onclick = () => {
+    const mudouBrinde = (c.finalidade === 'brinde') !== (b.dataset.v === 'brinde');
+    c.finalidade = b.dataset.v; salvarRascunho();
+    if (mudouBrinde) { desenharClientes(); const m = $$('.cliente')[+el.dataset.i]; if (m && c.finalidade === 'brinde') $('[data-f=motivo]', m).focus(); return; } // brinde troca o campo do motivo
+    $$('[data-fin] .chip', el).forEach((x) => x.classList.toggle('ativo', x === b));
+  }));
   const cp = $('[data-copiar]', el);
   if (cp) cp.onclick = () => {
     const ant = form.clientes[+el.dataset.i - 1];
@@ -716,7 +752,8 @@ function ligarItens(el, c) {
 // seletor de itens: abas por categoria, aparece embaixo dos itens
 const PLACEHOLDER = { epi: 'Ex.: Bota de segurança nº 41, luva nitrílica M, óculos', banner: 'Ex.: Banner linha Profissional 80x120 cm' };
 const ROT_ADD = { amostra: ['Adicionar produto', 'Adicionar mais um produto', 'Busque pelo nome ou código'], peca: ['Adicionar peça', 'Adicionar mais uma peça', 'Escolha pelo fornecedor ou busque'],
-  banner: ['Adicionar item', 'Adicionar mais um item', 'Banner ou adesivo'], material: ['Adicionar item', 'Adicionar mais um item', "EPI's ou camisetas"] };
+  banner: ['Adicionar item', 'Adicionar mais um item', 'Banner ou adesivo'], material: ['Adicionar item', 'Adicionar mais um item', "EPI's ou camisetas"],
+  ferramenta: ['Adicionar ferramenta', 'Adicionar outra ferramenta', 'Parafusadeira, chave de fenda, chave philips…'] };
 function desenharSeletor(el, c) {
   const area = $('.area-add', el), pk = el._pk;
   if (!pk.aberto) {
@@ -750,6 +787,11 @@ function desenharSeletor(el, c) {
           <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="${pk.tam && mo.estoque ? disp(mo, pk.tam) || 1 : 999}" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
             <div>${pilula('Adicionar camiseta', { cls: 'escura peq', id: 'add-livre' })}</div></div>` : '<p class="sub" style="margin:.5rem 0 0">Escolha o modelo.</p>'}`;
     }
+  } else if (pk.cat === 'ferramenta') {
+    corpo = `<label>Ferramenta <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: Parafusadeira a bateria" maxlength="120">
+      <label>Para que você precisa? <span class="obrig">*</span></label><input type="text" class="txt-pq" placeholder="Ex.: instalar os dosadores nos clientes da rota" maxlength="200">
+      <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="99" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
+        <div>${pilula('Adicionar ferramenta', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
   } else if (pk.cat === 'adesivo') {
     corpo = `<label>O que precisa estar escrito no adesivo? <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: SABONETE ÁLCOOL" maxlength="120">
       <label>Onde vai colar? (opcional)</label><input type="text" class="txt-onde" placeholder="Ex.: dispenser de sabonete do banheiro" maxlength="120">
@@ -788,6 +830,11 @@ function desenharSeletor(el, c) {
           const cm = CAMISETAS.find((x) => x.t === pk.tam);
           incluirItem(el, c, { categoria: 'camiseta', modelo: 'polo_start', cod_produto: cm.c, descricao: cm.d, tamanho: pk.tam, qtd });
         }
+      } else if (pk.cat === 'ferramenta') {
+        if (!t) { txtIn.focus(); return toast('Escreva qual ferramenta você precisa.', 'erro'); }
+        const pq = $('.txt-pq', area).value.trim();
+        if (!pq) { $('.txt-pq', area).focus(); return toast('Conte para que você precisa da ferramenta.', 'erro'); }
+        incluirItem(el, c, { categoria: 'ferramenta', descricao: t, detalhe: 'Para: ' + pq, qtd, fora_catalogo: true });
       } else if (pk.cat === 'adesivo') {
         if (!t) { txtIn.focus(); return toast('Escreva o texto do adesivo.', 'erro'); }
         const onde = $('.txt-onde', area).value.trim();
@@ -875,8 +922,9 @@ function validar() {
     const n = `Cliente ${i + 1}: `;
     if (!c.sem_cadastro && !/^\d+$/.test(String(c.cod_cliente).trim())) return n + 'informe o código do cliente (ou marque "ainda não tem cadastro").';
     if (!c.nome_cliente.trim()) return n + 'informe o nome do cliente.';
-    if (!c.data_teste && form.tipo !== 'divulgacao') return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
-    if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
+    const brinde = form.tipo === 'amostra' && c.finalidade === 'brinde';
+    if (!c.data_teste && form.tipo !== 'divulgacao' && !brinde) return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
+    if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (brinde ? 'conte para que é o brinde.' : form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
     if (!c.itens.length) return n + 'adicione pelo menos um item.';
   }
   return '';
@@ -889,7 +937,6 @@ function revisar() {
     <div class="grade">
       ${tec ? `<div class="campo"><div class="rot">Técnico</div><div class="val">${esc(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}</div></div>` : ''}
       <div class="campo"><div class="rot">Tipo do pedido</div><div class="val">${TIPOS[form.tipo].rot}</div></div>
-      ${form.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(form.data_necessaria)}</div></div>` : ''}
     </div>
     ${TIPOS[form.tipo].cliente ? form.clientes.map((c) => blocoCliente({ ...c, itens: dividirEmCaixas(c.itens), finalidade: form.tipo === 'amostra' ? c.finalidade : { peca: 'pecas', divulgacao: 'divulgacao' }[form.tipo], cod_cliente: c.sem_cadastro ? '' : c.cod_cliente })).join('')
       : blocoCliente({ finalidade: 'uso_proprio', itens: form.clientes[0].itens })}
@@ -914,7 +961,7 @@ function telaOk(id, ids) {
     <div class="resumo-num h2 rev" style="font-size:${dois ? '3.5rem' : '4.5rem'};margin:.5rem 0">${linhas([dois ? ids.map((x) => '#' + x).join(' e ') : `#${id}`], 150)}</div>
     <h2 class="h2" data-r style="--d:250ms;font-size:1.75rem">${dois ? 'Pedidos recebidos!' : 'Pedido recebido!'}</h2>
     ${dois ? `<p class="sub" data-r style="--d:300ms;margin:.75rem auto 0;max-width:36ch">Seu pedido virou dois: <b>#${ids[0]}</b> com os banners, que seguem direto, e <b>#${ids[1]}</b> com os adesivos, que antes passam pela aprovação do modelo e pela gráfica.</p>` : ''}
-    <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar e separar os itens e, depois, a diretoria aprova. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
+    <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar, separar e enviar os itens. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
     <div class="acoes" data-r style="--d:450ms;justify-content:center">
       ${MODO_EQUIPE ? `<a class="pilula escura seta" href="/painel.html"><span>Ir para o painel</span><span class="bola">${ICONES.seta}</span></a><button class="pilula contorno" id="outra">Lançar outra</button>`
         : pilula('Ver minhas solicitações', { id: 'inicio', cls: 'escura' }) + '<button class="pilula contorno" id="outra">Fazer outro pedido</button>'}

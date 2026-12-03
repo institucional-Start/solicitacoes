@@ -2,7 +2,6 @@
 // Todas as rotas /api/* passam por aqui.
 // Precisa de: binding D1 chamado "DB" e variável secreta "AUTH_SECRET".
 import CARTEIRAS from '../../lib/carteiras.js';
-import { lerEspelhoSankhya } from '../../lib/espelho.js';
 
 // ---------- fluxo de status (ordem e quem pode mudar) ----------
 export const STATUS = {
@@ -37,16 +36,19 @@ function statusGeral(stCif, stFolder, aprovado) {
 const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
 // administrador supremo: o único que cria/promove administradores, tira o cargo de adm e mexe na própria conta dele
 const ADMIN_SUPREMO = 'gabriel.caldeira';
-// só o Spini (diretor que fica na sala da equipe) pode pedir o espelho impresso na mesa dele
-const PEDE_IMPRESSAO = 'spini';
+// acesso Visão Geral (senha única dos diretores): depois de entrar, a pessoa diz quem é; o nome vai nos comentários e travas
+const QUEM_VISAO = ['Spini', 'Neidson'];
+// pedido travado pela Visão Geral: a equipe não avança as etapas; estas ações continuam liberadas
+const LIVRE_NA_TRAVA = ['assumir', 'comentar', 'cancelar', 'entregar', 'fob', 'reabrir'];
 function statusPedido(stCif, stFolder, aprovado, arte) {
   if (arte && arte !== 'sala' && !aprovado) return arte === 'aprov_modelo' ? 'aguardando_aprovacao' : 'aguardando_lancamento';
   return statusGeral(stCif, stFolder, aprovado);
 }
-const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
+const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao', 'brinde'];
 // tipos de pedido (um tipo por pedido) e as categorias de item que cada um aceita
-const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner', 'adesivo'], material: ['camiseta', 'epi'] };
-const FIN_TIPO = { peca: 'pecas', divulgacao: 'divulgacao', material: 'uso_proprio' };
+const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner', 'adesivo'], material: ['camiseta', 'epi'], ferramenta: ['ferramenta'] };
+const FIN_TIPO = { peca: 'pecas', divulgacao: 'divulgacao', material: 'uso_proprio', ferramenta: 'uso_proprio' };
+const SEM_CLIENTE = ['material', 'ferramenta']; // pedidos para o próprio técnico
 const CAMISETAS = { P: [34359, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)'], M: [24646, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)'],
   G: [24647, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)'], XG: [24648, 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)'] };
 // modelos de camiseta: a polo Start/Qualifood azul vai direto pelo sistema (CX); as outras saem do estoque da sala (Folder)
@@ -146,10 +148,10 @@ async function garantirEsquema(db) {
   const sc = (await db.prepare('PRAGMA table_info(solicitacoes)').all()).results.map((c) => c.name);
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
-  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev', 'imprimir']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev', 'imprimir', 'trava']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
   if (!sc.includes('estoque_baixado')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN estoque_baixado INTEGER DEFAULT 0'));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
-  for (const c of ['cnpj', 'contato', 'telefone']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
+  for (const c of ['cnpj', 'contato', 'telefone', 'feedback']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
   const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT' };
@@ -177,9 +179,23 @@ async function garantirEsquema(db) {
   // estoque das camisetas da sala (só cria as linhas que faltam; o que a equipe editar fica)
   await db.prepare('CREATE TABLE IF NOT EXISTS estoque_camisetas ( modelo TEXT NOT NULL, tamanho TEXT NOT NULL, qtd INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (modelo, tamanho) )').run();
   await db.batch(Object.entries(ESTOQUE_INICIAL).flatMap(([m, ts]) => Object.entries(ts).map(([t, q]) => db.prepare('INSERT OR IGNORE INTO estoque_camisetas (modelo, tamanho, qtd) VALUES (?,?,?)').bind(m, t, q))));
-  // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
-  const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
-  if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
+  // comentários e travas da Visão Geral (só a equipe vê; o técnico não)
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS avisos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT, quem TEXT NOT NULL, origem TEXT, lido_em TEXT, lido_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_aviso_sol ON avisos(solicitacao_id)'),
+  ]);
+  // usuários: o banco antigo só aceitava os cargos admin/equipe/diretor; refaz a tabela para aceitar o acesso Visão Geral
+  const tu = await db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='usuarios'").first();
+  if (tu && /CHECK/i.test(tu.sql) && !/visao/.test(tu.sql)) {
+    await db.batch([
+      db.prepare("CREATE TABLE usuarios_novo ( id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL UNIQUE, nome TEXT NOT NULL, papel TEXT NOT NULL CHECK (papel IN ('admin','equipe','visao','diretor')), diretor_de TEXT, senha_hash TEXT NOT NULL, senha_salt TEXT NOT NULL, ativo INTEGER NOT NULL DEFAULT 1, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+      db.prepare('INSERT INTO usuarios_novo (id, login, nome, papel, diretor_de, senha_hash, senha_salt, ativo, criado_em) SELECT id, login, nome, papel, diretor_de, senha_hash, senha_salt, ativo, criado_em FROM usuarios'),
+      db.prepare('DROP TABLE usuarios'),
+      db.prepare('ALTER TABLE usuarios_novo RENAME TO usuarios'),
+    ]);
+  }
+  // o cargo diretor deixou de existir (agora é o acesso Visão Geral): os logins antigos ficam desativados
+  await db.prepare("UPDATE usuarios SET ativo=0 WHERE papel='diretor' AND ativo=1").run();
   // pedidos feitos antes das etapas por parte: calcula CIF/Folder pelos itens e converte o status antigo
   if (migrarEtapas) {
     const sols = (await db.prepare(`SELECT s.id, s.status, (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND i.envio='CIF') ncif,
@@ -262,7 +278,7 @@ function dividirEmCaixas(itens) {
   }
   return final;
 }
-const CATEGORIAS = ['amostra', 'peca', 'epi', 'banner', 'adesivo', 'camiseta'];
+const CATEGORIAS = ['amostra', 'peca', 'epi', 'banner', 'adesivo', 'camiseta', 'ferramenta'];
 const TAMANHOS = Object.keys(CAMISETAS);
 const CAMPOS_TEC = ['retira_local', 'papel', 'cidade', 'regiao', 'plt_cod', 'plt_nome', 'carga_dias', 'carga_horario'];
 function camposTec(l) { // normaliza os campos de cadastro vindos do painel/planilha
@@ -305,7 +321,15 @@ function enviarEmail(env, assunto, linhas, link) {
     .catch((e) => { console.error('e-mail não enviado:', e.message); return { ok: false, erro: e.message }; });
   return envio;
 }
-const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners e adesivos', material: "EPI's e camisetas" };
+const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners e adesivos', material: "EPI's e camisetas", ferramenta: 'Ferramentas' };
+const agoraTxt = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+const lerJson = (x) => { try { return x ? (typeof x === 'string' ? JSON.parse(x) : x) : null; } catch { return null; } };
+// nome de quem faz a ação: no acesso Visão Geral é quem a pessoa disse que é (Spini ou Neidson)
+function nomeDeQuem(user) {
+  if (user.papel !== 'visao') return user.nome;
+  if (!QUEM_VISAO.includes(user.quem)) falha('Escolha quem está acessando (Spini ou Neidson) antes de continuar.', 409);
+  return user.quem;
+}
 
 // ---------- rotas ----------
 async function rota(req, env, partes) {
@@ -321,7 +345,7 @@ async function rota(req, env, partes) {
   if (user && user.t === 'usr') {
     const ok = await db.prepare('SELECT papel, login FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
-    else { user.papel = ok.papel; user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; } // cargo trocado vale na hora
+    else { user.papel = ok.papel; user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; if (ok.papel !== 'visao') delete user.quem; } // cargo trocado vale na hora
   }
   // técnico excluído ou desativado também perde o acesso na hora
   if (user && user.t === 'tec') {
@@ -372,6 +396,7 @@ async function rota(req, env, partes) {
       await registrarFalha(db, chave);
       falha('Login ou senha incorretos.', 401);
     }
+    if (u.papel === 'diretor') falha('Este login de diretor foi desativado. Use o acesso Visão Geral.', 403);
     await limparFalhas(db, chave);
     const dados = { t: 'usr', id: u.id, nome: u.nome, papel: u.papel, diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
@@ -386,6 +411,14 @@ async function rota(req, env, partes) {
     return json({ usuario: user });
   }
 
+  // acesso Visão Geral: depois da senha, a pessoa escolhe quem é (vale para os comentários e travas)
+  if (r0 === 'visao' && r1 === 'quem' && m === 'POST') {
+    exigir(user, 'visao');
+    const quem = QUEM_VISAO.find((q) => q === corpo.quem);
+    if (!quem) falha('Escolha Spini ou Neidson.');
+    const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'visao', quem };
+    return json({ token: await criarToken(env, dados, 12), usuario: dados });
+  }
   // --- técnico: trocar PIN e clientes recentes ---
   if (r0 === 'tecnico' && r1 === 'pin' && m === 'POST') {
     exigir(user, 'tecnico');
@@ -434,7 +467,7 @@ async function rota(req, env, partes) {
     return json({ ok: true });
   }
   if (r0 === 'clientes' && r1 === 'info' && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'diretor');
+    exigir(user, 'equipe', 'admin', 'visao');
     const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave LIKE 'clientes_%'").all()).results.map((x) => [x.chave, x.valor]));
     const n = await db.prepare('SELECT COUNT(*) n FROM clientes_extra').first();
     return json({ qtd: +(c.clientes_qtd || 0), em: c.clientes_em || null, extra: n.n });
@@ -490,7 +523,7 @@ async function rota(req, env, partes) {
     if (!tec) falha('Técnico não encontrado.');
     const tipo = TIPOS_PED[corpo.tipo] ? corpo.tipo : 'amostra';
     let clientes = Array.isArray(corpo.clientes) ? corpo.clientes.slice(0, 20) : [];
-    if (tipo === 'material') { // EPI's e camisetas são do próprio técnico: sem cliente
+    if (SEM_CLIENTE.includes(tipo)) { // EPI's, camisetas e ferramentas são do próprio técnico: sem cliente
       const itens = clientes.flatMap((c) => (Array.isArray(c.itens) ? c.itens : []));
       clientes = [{ cod_cliente: '', nome_cliente: 'USO PRÓPRIO DO TÉCNICO', cidade: '', finalidade: 'uso_proprio', data_teste: new Date().toISOString().slice(0, 10), motivo: txt(corpo.motivo, 500), itens, sem_cadastro: true, proprio: true }];
     } else if (FIN_TIPO[tipo]) clientes.forEach((c) => (c.finalidade = FIN_TIPO[tipo]));
@@ -503,19 +536,20 @@ async function rota(req, env, partes) {
       if (!txt(c.nome_cliente)) falha(n + 'informe o nome do cliente.');
       if (!c.sem_cadastro && !/^\d+$/.test(txt(c.cod_cliente))) falha(n + 'informe o código do cliente (ou marque "cliente sem cadastro").');
       if (![...FINALIDADES, 'pecas', 'divulgacao'].includes(c.finalidade)) falha(n + 'escolha a finalidade.');
-      if (tipo === 'divulgacao' && !dataValida(c.data_teste)) c.data_teste = ''; // banners/adesivos: data opcional
+      if ((tipo === 'divulgacao' || c.finalidade === 'brinde') && !dataValida(c.data_teste)) c.data_teste = ''; // banners/adesivos e brinde: data opcional
       else if (!dataValida(c.data_teste)) falha(n + 'informe a data.');
-      if (!txt(c.motivo)) falha(n + (tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'));
+      if (!txt(c.motivo)) falha(n + (c.finalidade === 'brinde' ? 'conte para que é o brinde.' : tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'));
       }
       const itens = Array.isArray(c.itens) ? c.itens : [];
       if (!itens.length) falha(n + 'adicione pelo menos um item.');
       itens.forEach((it) => {
         if (!txt(it.descricao)) falha(n + 'item sem descrição.');
         if (it.categoria === 'adesivo' && !txt(it.detalhe)) falha(n + 'informe o que precisa estar escrito no adesivo.');
+        if (it.categoria === 'ferramenta' && !txt(it.detalhe)) falha(`Conte para que você precisa de "${txt(it.descricao, 40)}".`);
         if (!(Number(it.qtd) > 0 && Number(it.qtd) <= 999)) falha(n + `quantidade inválida em "${txt(it.descricao, 40)}".`);
         if (!['UN', 'CX'].includes(it.unidade)) falha(n + 'unidade inválida.');
         it.categoria = it.categoria || 'amostra';
-        if (!TIPOS_PED[tipo].includes(it.categoria)) falha(n + `"${txt(it.descricao, 40)}" não pode entrar num pedido de ${{ amostra: 'amostras', peca: 'peças', divulgacao: 'banners e adesivos', material: "EPI's e camisetas" }[tipo]}. Faça um pedido separado.`);
+        if (!TIPOS_PED[tipo].includes(it.categoria)) falha(n + `"${txt(it.descricao, 40)}" não pode entrar num pedido de ${{ amostra: 'amostras', peca: 'peças', divulgacao: 'banners e adesivos', material: "EPI's e camisetas", ferramenta: 'ferramentas' }[tipo]}. Faça um pedido separado.`);
         if (it.categoria === 'camiseta') {
           const mod = MODELOS_CAMISETA[it.modelo] ? it.modelo : 'polo_start'; it.modelo = mod;
           if (!MODELOS_CAMISETA[mod].tams.includes(it.tamanho)) falha('Escolha o tamanho da camiseta.');
@@ -546,7 +580,7 @@ async function rota(req, env, partes) {
     for (const grupo of grupos) {
       const clientes = grupo.clientes;
       const ins = await db.prepare(`INSERT INTO solicitacoes (tecnico_id, tecnico_cod, tecnico_nome, diretor, tipo, data_necessaria, observacao) VALUES (?,?,?,?,?,?,?)`)
-        .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, dataValida(corpo.data_necessaria) ? corpo.data_necessaria : null, txt(corpo.observacao, 1000)).run();
+        .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, null, txt(corpo.observacao, 1000)).run(); // "precisa receber até" saiu do pedido
       const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto)));
       const id = ins.meta.last_row_id;
       await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, arte=?, status='aguardando_lancamento' WHERE id=?")
@@ -615,9 +649,18 @@ async function rota(req, env, partes) {
         (SELECT GROUP_CONCAT(DISTINCT COALESCE(i.categoria,'amostra')) FROM sol_itens i WHERE i.solicitacao_id=s.id) categorias,
         (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio, CASE i.unidade WHEN 'CX' THEN 'CIF' ELSE 'FOLDER' END)='CIF') n_cx,
         (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND COALESCE(i.envio, CASE i.unidade WHEN 'CX' THEN 'CIF' ELSE 'FOLDER' END)='FOLDER') n_un,
+        (SELECT GROUP_CONCAT(DISTINCT c.finalidade) FROM sol_clientes c WHERE c.solicitacao_id=s.id) finalidades,
+        (SELECT GROUP_CONCAT(x.qtd || '|' || x.unidade || '|' || x.descricao, '¦') FROM (SELECT i.qtd, i.unidade, i.descricao FROM sol_itens i WHERE i.solicitacao_id=s.id ORDER BY i.id LIMIT 3) x) itens_resumo,
+        (SELECT GROUP_CONCAT(json_extract(c.feedback, '$.resultado') || '|' || json_extract(c.feedback, '$.nota'), ',') FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.feedback IS NOT NULL) fb_resumo,
+        (SELECT COUNT(*) FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.feedback IS NULL AND c.finalidade IN ('teste','prospeccao','demonstracao','reposicao')) fb_faltam,
+        (SELECT COUNT(*) FROM avisos a WHERE a.solicitacao_id=s.id AND a.tipo='comentario') n_coment,
+        (SELECT a.texto || '¦' || a.quem FROM avisos a WHERE a.solicitacao_id=s.id AND a.tipo='comentario' ORDER BY a.id DESC LIMIT 1) ult_coment,
         t.regiao, t.plt_cod, t.papel, t.retira_local
       FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`;
     const r = await db.prepare(sql).bind(...args).all();
+    // comentários e travas da Visão Geral são só da equipe: o técnico não recebe
+    if (papel === 'tecnico') r.results.forEach((x) => { delete x.trava; delete x.n_coment; delete x.ult_coment; });
+    else r.results.forEach((x) => { x.trava = lerJson(x.trava); });
     return json(r.results);
   }
 
@@ -626,25 +669,24 @@ async function rota(req, env, partes) {
     const id = parseInt(r1, 10);
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
-    let anx = { results: [] };
-    const [cl, it, hi, tec] = await db.batch([
+    const [cl, it, hi, tec, anx, avs] = await db.batch([
       db.prepare('SELECT * FROM sol_clientes WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM sol_itens WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
-      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em, leitura FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
-    ]).then((r) => r.length === 4 ? [...r, { results: [] }] : r).then((r) => { anx = r[4]; return r; });
-    // espelho anexado antes da leitura automática existir: lê agora uma vez e guarda
-    const espSemLer = anx.results.find((a) => a.tipo === 'espelho' && a.leitura == null);
-    if (espSemLer) {
-      const b = await db.prepare('SELECT dados FROM anexos WHERE id=?').bind(espSemLer.id).first();
-      if (b) { const l = await lerEspelhoSankhya(new Uint8Array(b.dados)); espSemLer.leitura = JSON.stringify(l); await db.prepare('UPDATE anexos SET leitura=? WHERE id=?').bind(espSemLer.leitura, espSemLer.id).run(); }
-    }
-    anx.results.forEach((a) => { try { a.leitura = a.leitura ? JSON.parse(a.leitura) : null; } catch { a.leitura = null; } });
-    const clientes = cl.results.map((c) => ({ ...c, itens: it.results.filter((i) => i.cliente_id === c.id) }));
-    const parse = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
-    // o técnico vê o espelho do próprio pedido (pode contestar até a aprovação)
-    return json({ ...s, entrega_cif: parse(s.entrega_cif), entrega_folder: parse(s.entrega_folder), contestacao: parse(s.contestacao), fob: parse(s.fob), imprimir: parse(s.imprimir), podeImprimir: user.t === 'usr' && user.login === PEDE_IMPRESSAO, clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results });
+      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
+      db.prepare('SELECT id, tipo, texto, quem, origem, lido_em, lido_por, criado_em FROM avisos WHERE solicitacao_id=? ORDER BY id').bind(id),
+    ]);
+    // a equipe abriu o pedido (fora do modo Visão Geral): os avisos dele contam como lidos
+    if (['equipe', 'admin'].includes(papel) && url.searchParams.get('modo') !== 'visao' && avs.results.some((a) => !a.lido_em))
+      await db.prepare("UPDATE avisos SET lido_em=datetime('now'), lido_por=? WHERE solicitacao_id=? AND lido_em IS NULL").bind(user.nome, id).run();
+    const clientes = cl.results.map((c) => ({ ...c, feedback: lerJson(c.feedback), itens: it.results.filter((i) => i.cliente_id === c.id) }));
+    const base = { ...s, entrega_cif: lerJson(s.entrega_cif), entrega_folder: lerJson(s.entrega_folder), contestacao: lerJson(s.contestacao), fob: lerJson(s.fob), trava: lerJson(s.trava),
+      clientes, historico: hi.results, tecnico: tec.results[0] || null, anexos: anx.results, avisos: avs.results };
+    // o técnico não vê comentários, travas nem o espelho (o espelho agora vai pelo WhatsApp)
+    if (papel === 'tecnico') { delete base.trava; delete base.avisos; delete base.imprimir; base.anexos = base.anexos.filter((a) => a.tipo !== 'espelho'); }
+    delete base.imprimir;
+    return json(base);
   }
 
   // excluir a solicitação de vez (testes, pedido lançado por engano): só administrador; apaga itens, clientes, histórico e espelhos
@@ -669,6 +711,9 @@ async function rota(req, env, partes) {
     const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
     const pode = (...ps) => { if (!ps.includes(papel)) falha('Você não tem permissão para essa ação.', 403); };
+    if (papel === 'visao') falha('No acesso Visão Geral dá para comentar ou travar o pedido, não mudar as etapas.', 403);
+    const trava = lerJson(s.trava);
+    if (trava && !LIVRE_NA_TRAVA.includes(acao)) falha(`Pedido travado pela Visão Geral (${trava.quem}): ${trava.motivo}. Destrave para continuar.`, 409);
     const quem = papel === 'tecnico' ? `Téc. ${user.nome}` : user.nome;
     const obs = txt(corpo.obs, 500);
     let st = { cif: s.st_cif, folder: s.st_folder };
@@ -690,20 +735,17 @@ async function rota(req, env, partes) {
       pode('equipe', 'admin'); if (['recusado', 'cancelado'].includes(s.status)) falha('Este pedido não está em andamento.');
       exigeParte('pedido');
       if (parte === 'folder' && s.arte && s.arte !== 'sala') falha('O adesivo ainda não chegou na sala.');
-      if (parte === 'cif') {
-        const esp = await db.prepare("SELECT id FROM anexos WHERE solicitacao_id=? AND tipo='espelho' LIMIT 1").bind(id).first();
-        if (!esp) falha('Anexe o PDF do espelho do orçamento: ao anexar, a parte CX fica lançada.');
-      }
       // Folder separado depois que o pedido já foi aprovado segue direto como aprovado
-      avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
+      avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX no Sankhya' : 'Separou a parte Folder';
+      if (parte === 'cif' && !s.aprovado_em) detalhe = obs || 'Espelho enviado no WhatsApp para o diretor';
       if (parte === 'folder' && s.fob) sets.push('fob=NULL'); // separou: o item do FOB já chegou na sala
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
     } else if (acao === 'aprovar' && s.arte && s.arte !== 'sala') {
-      pode('diretor', 'admin'); exigeArte('aprov_modelo');
+      pode('equipe', 'admin'); exigeArte('aprov_modelo');
       arte = 'orcamento'; aprovadoAgora = true;
       sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou o modelo do adesivo'; detalhe = obs || 'Segue para o orçamento da gráfica';
     } else if (acao === 'recusar_modelo') {
-      pode('diretor', 'admin'); exigeArte('aprov_modelo');
+      pode('equipe', 'admin'); exigeArte('aprov_modelo');
       if (!obs) falha('Conte o que precisa mudar no modelo.');
       arte = 'modelo'; nomeAcao = 'Pediu ajuste no modelo do adesivo';
     } else if (acao === 'orcamento_ok') {
@@ -722,16 +764,13 @@ async function rota(req, env, partes) {
       pode('equipe', 'admin'); exigeArte('modelo', 'aprov_modelo');
       arte = 'sala'; nomeAcao = 'O adesivo já tem na sala'; detalhe = obs || 'Pula a arte e a gráfica e segue como Folder';
     } else if (acao === 'aprovar') {
-      pode('diretor', 'admin');
-      if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a equipe anexar o espelho do orçamento.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
+      // a equipe aprova depois de ver a resposta do diretor no grupo de WhatsApp
+      pode('equipe', 'admin');
+      if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a parte CX for lançada no Sankhya.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
       for (const k of ['cif', 'folder']) if (st[k] === 'lancado') st[k] = 'aprovado'; // Folder ainda não separado continua em "Pedido" até a equipe separar
-      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); aprovadoAgora = true; nomeAcao = 'Aprovou';
-      if (corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO) { // diretor pediu o espelho impresso na mesa dele (só um aviso para a equipe)
-        sets.push('imprimir=?'); args.push(JSON.stringify({ quem: user.nome, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
-        detalhe = [obs, 'Pediu o espelho impresso na mesa'].filter(Boolean).join(' · ');
-      }
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); aprovadoAgora = true; nomeAcao = 'Aprovou'; detalhe = obs || 'Diretor aprovou no WhatsApp';
     } else if (acao === 'recusar') {
-      pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
+      pode('equipe', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
       if (!obs) falha('Informe o motivo da recusa.');
       sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = 'Recusou';
     } else if (acao === 'confirmar') {
@@ -755,14 +794,6 @@ async function rota(req, env, partes) {
       if (!Number(s.estoque_baixado)) await baixarEstoque(db, id); // camisetas voltam a sair do estoque (se tiver)
       for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
       sets.push('aprovado_por=NULL', 'aprovado_em=NULL'); aprovadoAgora = false; if (s.arte) { arte = 'modelo'; sets.push('arte_prev=NULL'); } nomeAcao = 'Reabriu';
-    } else if (acao === 'contestar') {
-      pode('tecnico', 'admin');
-      if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para contestar o espelho antes da aprovação. Depois, use "Teve problema" na entrega.');
-      const esp = await db.prepare("SELECT id FROM anexos WHERE solicitacao_id=? AND tipo='espelho' LIMIT 1").bind(id).first();
-      if (!esp) falha('Ainda não há espelho anexado.');
-      if (!obs) falha('Conte o que está errado no espelho.');
-      sets.push('contestacao=?'); args.push(JSON.stringify({ texto: obs, quem, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
-      nomeAcao = 'Contestou o espelho';
     } else if (acao === 'fob') {
       // aviso "aguardando FOB": item do Folder sem estoque na sala, pedido FOB feito; não muda etapa
       pode('equipe', 'admin'); if (!ativo) falha('Este pedido não está em andamento.');
@@ -771,59 +802,25 @@ async function rota(req, env, partes) {
         sets.push('fob=?'); args.push(JSON.stringify({ quem: user.nome, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
         nomeAcao = 'Marcou o Folder como aguardando FOB'; detalhe = 'Item sem estoque na sala, pedido FOB feito';
       } else { sets.push('fob=NULL'); nomeAcao = 'Tirou o aviso de FOB'; }
-    } else if (acao === 'impresso') {
-      pode('equipe', 'admin'); if (!s.imprimir) falha('Não há pedido de impressão neste pedido.');
-      sets.push('imprimir=NULL'); nomeAcao = 'Imprimiu o espelho e deixou na mesa';
-      try { const q = JSON.parse(s.imprimir).quem; if (q) detalhe = obs || `Pedido por ${q}`; } catch {}
     } else if (acao === 'resolver_contestacao') {
       pode('equipe', 'admin'); if (!s.contestacao) falha('Não há contestação aberta.');
       sets.push('contestacao=NULL'); nomeAcao = 'Resolveu a contestação do espelho';
     } else if (acao === 'comentar') {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
-    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
+    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'resolver_contestacao', 'fob'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
     if (arte !== s.arte) { sets.push('arte=?'); args.push(arte); }
-    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
+    const novo = statusFinal || (['assumir', 'comentar', 'resolver_contestacao', 'fob'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
     if (['recusado', 'cancelado'].includes(novo)) await devolverEstoque(db, id); // camisetas da sala voltam para o estoque
-    // avisos por e-mail para a equipe Institucional
+    // avisos por e-mail para a equipe Institucional (aprovação e recusa agora são da própria equipe: sem e-mail)
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
-    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${user.nome}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
-    if (acao === 'recusar_modelo') avisarEmail(env, `Pedido #${id}: ajuste no modelo do adesivo`, [...base, `<b>${escH(user.nome)} pediu:</b> ${escH(obs)}`], link);
-    if (acao === 'recusar') avisarEmail(env, `Pedido #${id} recusado por ${user.nome}`, [...base, `<b>Motivo:</b> ${escH(obs)}`], link);
-    if (acao === 'contestar') avisarEmail(env, `Espelho contestado · pedido #${id}`, [...base, `<b>O técnico escreveu:</b> ${escH(obs)}`], link);
     if (acao === 'entregar' && !corpo.completo) avisarEmail(env, `Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, [...base, corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : ''].filter(Boolean), link);
     return json({ ok: true, status: novo });
   }
 
-  // espelho do orçamento (PDF gerado no Sankhya): a equipe anexa, a diretoria e a equipe veem
-  if (r0 === 'solicitacoes' && r1 && r2 === 'espelho' && m === 'POST') {
-    exigir(user, 'equipe', 'admin');
-    const id = parseInt(r1, 10);
-    const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
-    if (!s) falha('Solicitação não encontrada.', 404);
-    const buf = new Uint8Array(await req.arrayBuffer());
-    if (!buf.length) falha('Arquivo vazio.');
-    if (buf.length > 1900000) falha('O PDF passa de 1,9 MB. Gere o espelho de novo ou reduza o arquivo.');
-    if (String.fromCharCode(...buf.slice(0, 4)) !== '%PDF') falha('O arquivo precisa ser um PDF.');
-    const nome = txt(decodeURIComponent(req.headers.get('x-nome') || 'espelho.pdf'), 120);
-    const sol = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
-    const extra = [];
-    if (sol.st_cif === 'pedido' && ATIVOS.includes(sol.status)) {
-      const novo = statusGeral('lancado', sol.st_folder, !!sol.aprovado_em);
-      extra.push(db.prepare("UPDATE solicitacoes SET st_cif='lancado', status=?, responsavel_id=COALESCE(responsavel_id, ?), responsavel_nome=COALESCE(responsavel_nome, ?), atualizado_em=datetime('now') WHERE id=?").bind(novo, user.id, user.nome, id));
-      extra.push(historico(db, id, user.nome, 'Lançou a parte CX (espelho anexado)', 'Enviado para a aprovação da diretoria'));
-    }
-    await db.batch([
-      ...extra,
-      db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por, leitura) VALUES (?, 'espelho', ?, ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome, JSON.stringify(await lerEspelhoSankhya(buf))),
-      db.prepare('UPDATE solicitacoes SET contestacao=NULL WHERE id=?').bind(id), // espelho corrigido encerra a contestação
-      historico(db, id, user.nome, 'Anexou o espelho do orçamento', nome),
-    ]);
-    return json({ ok: true });
-  }
-  // modelo do adesivo (PDF): anexar manda o pedido para a aprovação da diretoria
+  // modelo do adesivo (PDF): anexar deixa o pedido aguardando a aprovação do modelo (o diretor responde no WhatsApp, a equipe marca)
   if (r0 === 'solicitacoes' && r1 && r2 === 'modelo' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
     const id = parseInt(r1, 10);
@@ -838,7 +835,7 @@ async function rota(req, env, partes) {
     await db.batch([
       db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'modelo', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
       db.prepare("UPDATE solicitacoes SET arte='aprov_modelo', status='aguardando_aprovacao', responsavel_id=COALESCE(responsavel_id, ?), responsavel_nome=COALESCE(responsavel_nome, ?), atualizado_em=datetime('now') WHERE id=?").bind(user.id, user.nome, id),
-      historico(db, id, user.nome, 'Anexou o modelo do adesivo', `${nome} · enviado para a aprovação da diretoria`),
+      historico(db, id, user.nome, 'Anexou o modelo do adesivo', `${nome} · aguardando a aprovação do diretor (WhatsApp)`),
     ]);
     return json({ ok: true });
   }
@@ -866,6 +863,55 @@ async function rota(req, env, partes) {
     }
     return json({ ok: true });
   }
+  // Visão Geral (e a equipe no modo Visão Geral): comentar, travar e destravar o pedido. O técnico não vê.
+  if (r0 === 'solicitacoes' && r1 && r2 === 'aviso' && m === 'POST') {
+    const papel = exigir(user, 'visao', 'equipe', 'admin');
+    const id = parseInt(r1, 10), tipo = corpo.tipo, texto = txt(corpo.texto, 600);
+    const s = await db.prepare('SELECT id, trava, status FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!s) falha('Solicitação não encontrada.', 404);
+    const quem = nomeDeQuem(user), origem = papel === 'visao' ? 'visao' : corpo.modo === 'visao' ? 'equipe_visao' : 'equipe';
+    const ins = (t, tx) => db.prepare('INSERT INTO avisos (solicitacao_id, tipo, texto, quem, origem) VALUES (?,?,?,?,?)').bind(id, t, tx, quem, origem);
+    if (tipo === 'comentario') {
+      if (!texto) falha('Escreva o comentário.');
+      await ins('comentario', texto).run();
+    } else if (tipo === 'trava') {
+      if (s.trava) falha('Este pedido já está travado.');
+      if (!ATIVOS.includes(s.status)) falha('Só dá para travar pedido em andamento.');
+      if (!texto) falha('Explique o motivo da trava.');
+      await db.batch([db.prepare('UPDATE solicitacoes SET trava=? WHERE id=?').bind(JSON.stringify({ motivo: texto, quem, quando: agoraTxt() }), id), ins('trava', texto)]);
+    } else if (tipo === 'destrava') {
+      if (!s.trava) falha('Este pedido não está travado.');
+      await db.batch([db.prepare('UPDATE solicitacoes SET trava=NULL WHERE id=?').bind(id), ins('destrava', texto || null)]);
+    } else falha('Ação desconhecida.');
+    return json({ ok: true });
+  }
+  // avisos recentes da Visão Geral (cartão da tela inicial da equipe)
+  if (r0 === 'avisos' && m === 'GET') {
+    exigir(user, 'visao', 'equipe', 'admin');
+    const r = await db.prepare(`SELECT a.id, a.solicitacao_id, a.tipo, a.texto, a.quem, a.origem, a.lido_em, a.criado_em, s.tecnico_nome, s.trava IS NOT NULL travado
+      FROM avisos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.criado_em > datetime('now','-30 days') ORDER BY a.id DESC LIMIT 40`).all();
+    return json(r.results);
+  }
+  // feedback do teste: depois da entrega, o técnico conta como o produto foi no cliente
+  if (r0 === 'solicitacoes' && r1 && r2 === 'feedback' && m === 'POST') {
+    const papel = exigir(user, 'tecnico', 'admin');
+    const id = parseInt(r1, 10);
+    const s = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!s || (papel === 'tecnico' && s.tecnico_id !== user.id)) falha('Solicitação não encontrada.', 404);
+    if (s.tipo !== 'amostra') falha('O feedback é só para pedidos de amostras.');
+    if (s.st_cif !== 'entregue' && s.st_folder !== 'entregue') falha('O feedback abre depois que o pedido for entregue.');
+    const c = await db.prepare('SELECT id, nome_cliente, finalidade FROM sol_clientes WHERE id=? AND solicitacao_id=?').bind(parseInt(corpo.cliente_id, 10) || 0, id).first();
+    if (!c) falha('Cliente não encontrado neste pedido.');
+    if (c.finalidade === 'brinde') falha('Brinde não tem feedback de teste.');
+    const nota = parseInt(corpo.nota, 10), resultado = corpo.resultado;
+    if (!(nota >= 1 && nota <= 5)) falha('Dê uma nota de 1 a 5 para o desempenho do produto.');
+    if (!['aprovado', 'reprovado'].includes(resultado)) falha('Diga se o produto foi aprovado ou não.');
+    const quem = papel === 'tecnico' ? `Téc. ${user.nome}` : user.nome;
+    const fb = { nota, resultado, comentario: txt(corpo.comentario, 600), quando: agoraTxt(), quem };
+    await db.batch([db.prepare('UPDATE sol_clientes SET feedback=? WHERE id=?').bind(JSON.stringify(fb), c.id),
+      historico(db, id, quem, 'Enviou o feedback do teste', `${c.nome_cliente}: ${resultado === 'aprovado' ? 'aprovado' : 'não aprovado'} · nota ${nota}${fb.comentario ? ' · ' + fb.comentario : ''}`)]);
+    return json({ ok: true });
+  }
   if (r0 === 'clientes-novos' && m === 'GET') {
     exigir(user);
     return json((await db.prepare('SELECT nome, cnpj, cidade, contato, telefone FROM clientes_novos ORDER BY nome').all()).results);
@@ -883,7 +929,7 @@ async function rota(req, env, partes) {
 
   // --- técnicos (cadastro) ---
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'diretor');
+    exigir(user, 'equipe', 'admin');
     const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, (pin_hash IS NOT NULL) tem_pin,
       (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
@@ -1028,7 +1074,7 @@ async function rota(req, env, partes) {
     exigir(user, 'admin');
     const login = txt(corpo.login, 40).toLowerCase(), nome = txt(corpo.nome, 80), papel = corpo.papel, senha = String(corpo.senha || '');
     if (!/^[a-z0-9._-]{3,}$/.test(login)) falha('Login: use pelo menos 3 letras/números, sem espaço.');
-    if (!nome || !['admin', 'equipe', 'diretor'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
+    if (!nome || !['admin', 'equipe', 'visao'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
     if (papel === 'admin' && !user.supremo) falha('Só o administrador principal pode criar administradores.', 403);
     const diretor_de = null; // todos os diretores aprovam qualquer pedido
     const { hash, salt } = await hashSenha(senha);
@@ -1045,7 +1091,7 @@ async function rota(req, env, partes) {
     if (alvo.login === ADMIN_SUPREMO && !user.supremo) falha('Só o próprio administrador principal mexe na conta dele.', 403);
     if (corpo.papel !== undefined) { // troca de cargo
       const novo = corpo.papel;
-      if (!['admin', 'equipe', 'diretor'].includes(novo)) falha('Cargo inválido.');
+      if (!['admin', 'equipe', 'visao'].includes(novo)) falha('Cargo inválido.');
       if (alvo.login === ADMIN_SUPREMO) falha('O cargo do administrador principal não muda.');
       if (id === user.id) falha('Você não pode trocar o próprio cargo.');
       if ((alvo.papel === 'admin' || novo === 'admin') && !user.supremo) falha('Só o administrador principal dá ou tira o cargo de administrador.', 403);
@@ -1057,6 +1103,7 @@ async function rota(req, env, partes) {
       await db.prepare('UPDATE usuarios SET senha_hash=?, senha_salt=? WHERE id=?').bind(hash, salt, id).run();
     }
     if (corpo.ativo !== undefined) {
+      if (alvo.papel === 'diretor' && corpo.ativo) falha('O cargo diretor não existe mais. Exclua este login e use o acesso Visão Geral.');
       if (id === user.id && !corpo.ativo) falha('Você não pode desativar o próprio usuário.');
       await db.prepare('UPDATE usuarios SET ativo=? WHERE id=?').bind(corpo.ativo ? 1 : 0, id).run();
     }
@@ -1097,7 +1144,7 @@ async function rota(req, env, partes) {
     return json({ ok: true });
   }
   if (r0 === 'minha-senha' && m === 'POST') {
-    exigir(user, 'admin', 'equipe', 'diretor');
+    exigir(user, 'admin', 'equipe'); // a senha do acesso Visão Geral é de todos: só o administrador troca
     const u = await db.prepare('SELECT * FROM usuarios WHERE id=?').bind(user.id).first();
     if (!igual((await hashSenha(String(corpo.atual || ''), u.senha_salt)).hash, u.senha_hash)) falha('Senha atual incorreta.');
     if (String(corpo.nova || '').length < 6) falha('A nova senha precisa ter pelo menos 6 caracteres.');
@@ -1108,7 +1155,7 @@ async function rota(req, env, partes) {
 
   // --- exportar (planilha) ---
   if (r0 === 'exportar' && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'diretor');
+    exigir(user, 'equipe', 'admin', 'visao');
     const r = await db.prepare(`SELECT s.id, s.criado_em, s.status, s.tecnico_cod, s.tecnico_nome, t.papel, t.regiao, t.plt_cod, t.plt_nome, s.folder_caixas, s.st_cif, s.st_folder, s.aprovado_por, s.responsavel_nome,
         c.cod_cliente, c.nome_cliente, c.cidade, c.finalidade, c.data_teste, c.motivo,
         i.cod_produto, i.descricao, i.qtd, i.unidade, i.envio

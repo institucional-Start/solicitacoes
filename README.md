@@ -3,7 +3,7 @@
 O sistema tem duas telas:
 
 - **`/`**: tela do técnico, para celular ou notebook. O técnico escolhe o nome dele numa lista e digita a senha de 4 números definida pela equipe, faz o pedido (clientes, itens e data do teste) e acompanha cada etapa.
-- **`/painel.html`**: painel da equipe e da diretoria. A diretoria (Spini e Neidson, com o mesmo poder) aprova ou recusa. A equipe assume o envio, informa o nº do orçamento no Sankhya, marca como separado, informa a NF e conclui. Tudo fica registrado no histórico: quem fez e quando.
+- **`/painel.html`**: painel da equipe Institucional e do acesso **Visão Geral** (Spini e Neidson, só acompanhamento: comentam e travam). A equipe aprova ou recusa depois de ver a resposta do diretor no grupo de WhatsApp. A equipe assume o envio, informa o nº do orçamento no Sankhya, marca como separado, informa a NF e conclui. Tudo fica registrado no histórico: quem fez e quando.
 
 Tudo roda no **Cloudflare Pages + D1** (plano gratuito). Não precisa instalar nada no computador: dá para fazer tudo pelo navegador (GitHub e painel da Cloudflare).
 
@@ -37,12 +37,12 @@ No projeto do Pages, vá em **Settings**:
 
 ### 5. Primeiro acesso
 1. Abra `https://SEU-SITE.pages.dev/painel.html`. Na primeira vez, aparece a tela **Configuração inicial**: crie o seu usuário administrador.
-2. Na aba **Usuários**, crie a equipe (José Nelson, Helena, Fabiana etc.) como **Equipe**, e o Spini e o Neidson como **Diretor**.
+2. Na aba **Usuários**, crie a equipe (José Nelson, Helena, Fabiana etc.) como **Equipe** e **um** login com o cargo **Visão Geral** (a mesma senha para o Spini e o Neidson; ao entrar, eles escolhem quem está acessando).
 3. Na aba **Técnicos**, os 30 técnicos da planilha aparecem embaixo. Digite a senha de 4 números de cada um e clique na seta: o nome passa a aparecer na lista da tela de login. Também dá para colar uma planilha em **Importar lista**, nesta ordem:
    `Nome · Senha · Cód. Sankhya · GM · Telefone` (só o nome é obrigatório)
    O código Sankhya é opcional. Quando chegar, preencha em **Editar** ou cole a lista em **Importar lista**; os pedidos já feitos recebem o código automaticamente.
 
-> Qualquer diretor aprova ou recusa qualquer pedido.
+> A Visão Geral só acompanha: comenta e trava o andamento (o técnico não vê). A equipe também pode entrar no modo Visão Geral pelo menu do nome.
 
 ---
 
@@ -58,7 +58,7 @@ O cadastro de cada técnico ou GM (**Técnicos → Editar**) guarda código Sank
 
 ## Fluxo de status
 Cada parte (CX e Folder) tem a sua barra: `Pedido → Lançado/Separado → Aprovado → Confirmado no sistema → Aguardando carregamento → Entregue`.
-Anexar o espelho do orçamento lança a parte CX e manda o pedido para a diretoria. Adesivos passam antes pela arte (modelo aprovado pela diretoria, orçamento da gráfica e produção). Também existem os status Recusado (com motivo, que o técnico vê) e Cancelado.
+A equipe lança a parte CX no Sankhya, manda o espelho no grupo de WhatsApp e marca a CX como lançada; quando o diretor responde, a equipe aprova ou recusa no site. Adesivos passam antes pela arte (modelo aprovado pelo diretor no WhatsApp, orçamento da gráfica e produção), sempre marcados pela equipe. Também existem os status Recusado (com motivo, que o técnico vê) e Cancelado.
 
 ## Recursos úteis
 - **Lançar para técnico** (painel): quando o pedido ainda chegar pelo WhatsApp, a equipe cadastra no site em nome do técnico.
@@ -98,7 +98,7 @@ Ao tocar em **Nova solicitação**, o técnico escolhe o tipo. Cada pedido é de
 | **Banners e adesivos** | sim | para quando, motivo | banner (descrição livre) e adesivo (texto que vai escrito + onde colar) |
 | **EPI's e camisetas** | não (uso do técnico) | — | camiseta polo Start/Qualifood azul P 34359, M 24646, G 24647, XG 24648; EPI com descrição livre |
 
-O motivo é obrigatório nos pedidos com cliente. Todos passam pela aprovação da diretoria. Na separação, o bloco **CIF · Envio direto** mostra separado o que é **caixa fechada** e o que é **bombona de 10L ou mais**; peças, banners, adesivos, EPI's e camisetas vão no **folder**.
+O motivo é obrigatório nos pedidos com cliente. Todos passam pela aprovação (a equipe marca, conforme a resposta do diretor no WhatsApp). Na separação, o bloco **CIF · Envio direto** mostra separado o que é **caixa fechada** e o que é **bombona de 10L ou mais**; peças, banners, adesivos, EPI's e camisetas vão no **folder**.
 
 ## Andamento do pedido (desde dez/2026)
 
@@ -106,9 +106,9 @@ Cada pedido pode ter duas partes, **CIF** (caixas fechadas e bombonas de 10L ou 
 
 **Pedido → Lançado/Separado → Aprovado → Confirmado no sistema → Aguardando carregamento → Entregue**
 
-- **Lançado/Separado (equipe):** na parte CIF, a equipe lança no Sankhya e anexa o **PDF do espelho do orçamento** (até 1,9 MB). Sem o espelho, o botão não libera. A parte Folder é só marcada como separada, sem espelho.
-- **Aprovado (diretoria):** uma aprovação só para o pedido inteiro, liberada quando todas as partes estão lançadas/separadas. O diretor vê o espelho dentro do próprio pedido.
+- **Lançado/Separado (equipe):** na parte CX, a equipe lança no Sankhya, manda o espelho no WhatsApp para o diretor e marca como lançada. A parte Folder é marcada como separada.
+- **Aprovado (equipe):** uma aprovação só para o pedido inteiro, marcada pela equipe depois da resposta do diretor no grupo de WhatsApp. Pedido **travado** pela Visão Geral não avança até destravar.
 - **Confirmado no sistema** e **Aguardando carregamento:** a equipe avança cada parte.
 - **Entregue (técnico):** o técnico confirma o recebimento de cada parte e informa se faltou algo ou veio algo errado (erro da equipe).
 
-O técnico não vê o espelho, porque ele tem os preços. As confirmações aparecem dentro do site, sem as janelas do navegador.
+O técnico não vê o espelho nem os comentários e travas da Visão Geral. Depois da entrega de amostras, ele conta como foi o teste (nota de 1 a 5, aprovado ou não e comentário).

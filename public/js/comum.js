@@ -15,7 +15,7 @@ const FLUXO_ROT = ['Pedido', 'Lançado/Separado', 'Aprovado', 'Confirmado no sis
 const ROT_ETAPA = Object.fromEntries(ETAPAS.map((e, i) => [e, FLUXO_ROT[i]]));
 const ROT_PARTE = { cif: 'CX', folder: 'Folder' };
 const partesDe = (s) => ['cif', 'folder'].filter((k) => s && s['st_' + k]);
-const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste' };
+const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste', brinde: 'Brinde' };
 // rótulos internos dos outros tipos de pedido (não aparecem como escolha para o técnico)
 const FINALIDADE_TIPO = { pecas: 'Instalação/troca', divulgacao: 'Divulgação', uso_proprio: 'Uso próprio' };
 const ROT_FIN = (f) => FINALIDADE[f] || FINALIDADE_TIPO[f] || f || '';
@@ -25,6 +25,7 @@ const TIPOS = {
   peca: { rot: 'Peças', sub: 'Dosadores, bombas e kits de reparo para o cliente', cats: ['peca'], cliente: true },
   divulgacao: { rot: 'Banners e adesivos', sub: 'Material de divulgação para o cliente', cats: ['banner', 'adesivo'], cliente: true },
   material: { rot: "EPI's e camisetas", sub: 'Para você usar no dia a dia', cats: ['camiseta', 'epi'], cliente: false },
+  ferramenta: { rot: 'Ferramentas', sub: 'Parafusadeira, chaves e outras para o seu trabalho', cats: ['ferramenta'], cliente: false },
 };
 const ROT_TIPO = (t) => (TIPOS[t] ? TIPOS[t].rot : t === 'misto' ? 'Vários tipos' : 'Amostras');
 const LOGO = '/img/logo-start.png';
@@ -99,10 +100,10 @@ function passosHTML(s, botoes = null) {
   const comVez = botoes && ps.some((k) => botoes[k]);
   return linhaArte(s) + (comVez ? `<div class="prox-wrap"><div class="t"><span class="pulso"></span>Próximo passo · sua vez</div><div class="sub2">Clique no botão ao lado da parte para avançar a etapa.</div>${linhas}</div>` : linhas) + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
 }
-// adesivo: arte e gráfica antes de virar Folder (o diretor aprova o modelo; o orçamento ele aprova por e-mail)
+// adesivo: arte e gráfica antes de virar Folder (o diretor aprova o modelo no WhatsApp e o orçamento por e-mail; a equipe marca no site)
 const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
 const ROT_ARTE = ['Modelo', 'Aprovação do modelo', 'Orçamento da gráfica', 'Na gráfica', 'Na sala'];
-const TXT_ARTE = { modelo: 'A equipe vai anexar o modelo do adesivo', aprov_modelo: 'Modelo aguardando a aprovação da diretoria', orcamento: 'Modelo aprovado · aguardando o orçamento da gráfica', grafica: 'Em produção na gráfica', sala: 'O adesivo está na sala e segue como Folder' };
+const TXT_ARTE = { modelo: 'A equipe vai anexar o modelo do adesivo', aprov_modelo: 'Modelo aguardando a aprovação do diretor', orcamento: 'Modelo aprovado · aguardando o orçamento da gráfica', grafica: 'Em produção na gráfica', sala: 'O adesivo está na sala e segue como Folder' };
 const dataBr = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '');
 function linhaArte(s) {
   if (!s.arte) return '';
@@ -358,7 +359,7 @@ function chipUsuarioHTML(u) {
   return `<div class="chip-user-wrap"><button class="chip-user" id="chip-user" aria-haspopup="true" aria-expanded="false" aria-label="Conta de ${esc(nomeCurto(u.nome))}">
     <span class="av">${esc(iniciaisUsuario(u.nome))}</span><span class="tx"><b>${esc(nomeCurto(u.nome))}</b><small>${esc(u.papel || '')}</small></span></button>
     <div class="menu-user" id="menu-user" hidden><div class="mu-cab"><b>${esc(nomeCurto(u.nome))}</b><small>${esc(u.papel || '')}</small></div>
-      ${(u.acoes || []).map((a) => `<button data-mu="${a.id}">${esc(a.rot)}</button>`).join('')}</div></div>`;
+      ${(u.acoes || []).map((a) => `<button data-mu="${a.id}" class="${a.destaque ? 'mu-dest' : ''}">${esc(a.rot)}${a.sub ? `<small>${esc(a.sub)}</small>` : ''}</button>`).join('')}</div></div>`;
 }
 function cabecalhoHTML({ titulo, sub, itens, ativo, fixo = false, botaoExtra = '', usuario = null }) {
   return `<header class="cab ${fixo ? 'fixo' : ''}" data-r style="--y:-14px;--d:150ms"><div class="shell in-cab">
@@ -409,14 +410,14 @@ function rodapeHTML({ titulo, botao, colunas }) {
 }
 
 // ---------- categorias e nomes de itens ----------
-const CATEGORIAS = { amostra: 'Amostras', peca: 'Peças', epi: "EPI's", banner: 'Banners', adesivo: 'Adesivos', camiseta: 'Camisetas' };
+const CATEGORIAS = { amostra: 'Amostras', peca: 'Peças', epi: "EPI's", banner: 'Banners', adesivo: 'Adesivos', camiseta: 'Camisetas', ferramenta: 'Ferramentas' };
 // camisetas do estoque (código por tamanho)
 const CAMISETAS = [{ t: 'P', c: 34359, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)' }, { t: 'M', c: 24646, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)' },
   { t: 'G', c: 24647, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)' }, { t: 'XG', c: 24648, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)' }];
 // modelos de camiseta (o estoque da sala vem do servidor em /api/estoque-camisetas)
 const NOMES_CAMISETA = { polo_start: 'Camiseta polo Start/Qualifood azul', polo_indy: 'Camiseta polo Indy Studio', social_start: 'Camiseta social Start' };
 const nomeCamiseta = (it) => NOMES_CAMISETA[it.modelo] || NOMES_CAMISETA.polo_start;
-const CAT_ITEM = { amostra: 'Amostra', peca: 'Peça', epi: 'EPI', banner: 'Banner', adesivo: 'Adesivo', camiseta: 'Camiseta' };
+const CAT_ITEM = { amostra: 'Amostra', peca: 'Peça', epi: 'EPI', banner: 'Banner', adesivo: 'Adesivo', camiseta: 'Camiseta', ferramenta: 'Ferramenta' };
 const TAMANHOS = ['P', 'M', 'G', 'XG'];
 // embalagem a partir do nome: "SH 5000 4X5L" -> {n:4, vol:'5L'}; "ACIDO 20L" -> {vol:'20L'}
 function embDe(desc) {
@@ -496,12 +497,12 @@ function textoWhatsApp(s) {
   return l.join('\n');
 }
 function blocoCliente(c) {
-  if (c.finalidade === 'uso_proprio') return `<div class="bloco-cli"><div class="cab-cli"><b>Para uso do próprio técnico</b><span>EPI's e camisetas</span></div>
+  if (c.finalidade === 'uso_proprio') return `<div class="bloco-cli"><div class="cab-cli"><b>Para uso do próprio técnico</b><span>${c.itens.some((i) => i.categoria === 'ferramenta') ? 'Ferramentas' : "EPI's e camisetas"}</span></div>
     <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
   return `<div class="bloco-cli"><div class="cab-cli"><b>${esc(c.nome_cliente)}</b>
     <span>${c.cod_cliente ? 'Cód. ' + esc(c.cod_cliente) : 'Sem cadastro'}${c.cidade ? ' · ' + esc(c.cidade) : ''}${c.cnpj ? ' · CNPJ ' + esc(c.cnpj) : ''}${c.contato ? ' · ' + esc(c.contato) : ''}${c.telefone ? ' · ' + esc(c.telefone) : ''}</span>
     <span>${ROT_FIN(c.finalidade)}${c.data_teste ? ` em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b>` : ''}</span></div>
-    ${c.motivo ? `<div style="padding:.6rem 1rem 0" class="sub">Motivo: ${esc(c.motivo)}</div>` : ''}
+    ${c.motivo ? `<div style="padding:.6rem 1rem 0" class="sub ${c.finalidade === 'brinde' ? 'mot-brinde' : ''}">${c.finalidade === 'brinde' ? '<b>Para que é o brinde:</b>' : 'Motivo:'} ${esc(c.motivo)}</div>` : ''}
     <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
 }
 function linhaItem(i, extra = '') {

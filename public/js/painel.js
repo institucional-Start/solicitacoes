@@ -1,4 +1,4 @@
-// Painel da equipe Institucional e da diretoria — estilo Lumora com cores Start
+// Painel da equipe Institucional e do acesso Visão Geral (diretores) — estilo Lumora com cores Start
 let token = ler('tok_painel');
 let eu = ler('tok_painel_user');
 let abaAtual = 'solicitacoes';
@@ -9,9 +9,12 @@ const app = $('#app');
 
 const papel = () => (eu ? eu.papel : '');
 const ehEquipe = () => ['equipe', 'admin'].includes(papel());
-const ehDiretor = () => ['diretor', 'admin'].includes(papel());
-// separação, cópias para o Sankhya e WhatsApp: só para a equipe Institucional (a diretoria só acompanha e aprova)
-const veOperacional = () => ['equipe', 'admin'].includes(papel());
+// Visão Geral: acesso só de acompanhamento (senha única do Spini e do Neidson). A equipe também pode trocar para esse modo.
+const ehVisao = () => papel() === 'visao';
+const emVisao = () => ehVisao() || (ehEquipe() && sessionStorage.getItem('modo_visao') === '1');
+const quemAgora = () => (ehVisao() ? eu.quem || '' : eu ? eu.nome : '');
+// separação e cópias para o Sankhya: só para a equipe Institucional
+const veOperacional = () => ['equipe', 'admin'].includes(papel()) && !emVisao();
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
@@ -20,6 +23,11 @@ function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirad
 
 function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
+  if (emVisao()) return [
+    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' },
+    ...(ehVisao() ? [{ id: '__quem', rot: 'Trocar quem está acessando', soMenu: true }] : [{ id: '__sairvisao', rot: 'Voltar para a equipe' }]),
+    { id: '__sair', rot: 'Sair' },
+  ];
   return [
     { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' },
     ...(ehEquipe() ? [{ id: '__lancar', rot: 'Lançar para técnico' }, { id: 'tecnicos', rot: 'Técnicos' }] : []),
@@ -35,6 +43,10 @@ function ir(id) {
   if (id === '__exportar') return exportar();
   if (id === '__senha') return trocarSenha();
   if (id === '__sair') return sair();
+  if (id === '__visao') { sessionStorage.setItem('modo_visao', '1'); filtroVG = 'andamento'; window.scrollTo(0, 0); return irPara('solicitacoes'); }
+  if (id === '__sairvisao') { sessionStorage.removeItem('modo_visao'); window.scrollTo(0, 0); return irPara('solicitacoes'); }
+  if (id === '__quem') return telaQuem();
+  if (id === '__todos') { filtroVG = 'todos'; if (abaAtual !== 'solicitacoes' || !$('#vg-grade')) { irPara('solicitacoes'); setTimeout(() => irParaGrade(), 300); } else { desenharGradeVG(); irParaGrade(); } return; }
   irPara(id);
 }
 // leva até os pedidos: no celular direto para o primeiro pedido (os filtros ocupam a tela toda); no computador mostra filtros + lista
@@ -50,9 +62,14 @@ function irPara(aba) {
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
 }
-const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
-const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
-  usuario: eu && { nome: eu.nome, papel: ROT_PAPEL[eu.papel] || '', acoes: [{ id: '__senha', rot: 'Trocar minha senha' }, { id: '__sair', rot: 'Sair' }] } });
+const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral' };
+function acoesUsuario() {
+  if (ehVisao()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, { id: '__sair', rot: 'Sair' }];
+  if (emVisao()) return [{ id: '__sairvisao', rot: '← Voltar para a equipe' }, { id: '__sair', rot: 'Sair' }];
+  return [{ id: '__visao', rot: '👁 Modo Visão Geral', sub: 'Ver como os diretores e comentar ou travar com o seu nome', destaque: true }, { id: '__senha', rot: 'Trocar minha senha' }, { id: '__sair', rot: 'Sair' }];
+}
+const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: emVisao() ? 'Visão Geral' : ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
+  usuario: eu && { nome: quemAgora() || eu.nome, papel: ehVisao() ? 'Visão Geral' : emVisao() ? 'Modo Visão Geral' : ROT_PAPEL[eu.papel] || '', acoes: acoesUsuario() } });
 function ligar() {
   ligarCabecalho(app, ITENS(), ir);
   $$('.rodape [data-m]', app).forEach((b) => (b.onclick = () => ir(b.dataset.m)));
@@ -156,48 +173,30 @@ const GRUPOS = [
   ['todas', 'Todas', () => true],
 ];
 async function telaSolicitacoes() {
-  if (!filtroSt) filtroSt = papel() === 'diretor' ? 'aguardando_aprovacao' : 'ativos';
+  if (emVisao()) return telaVisao();
+  if (!filtroSt) filtroSt = 'ativos';
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
   const primeiro = (eu.nome || '').split(' ')[0];
-  const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   const semDono = todas.filter((s) => s.status === 'aguardando_lancamento').length;
-  const fat = todas.filter((s) => temParte(s, 'carregamento')).length;
   const andamento = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length;
   // título: o que precisa da pessoa agora; quando não há nada, mostra o que segue em andamento (não parece que acabou tudo)
-  const foco = papel() === 'diretor'
-    ? (pend ? [pend, pend === 1 ? 'pedido esperando' : 'pedidos esperando', 'sua aprovação.'] : ['Nada', 'para aprovar agora.', `${andamento} em andamento.`])
-    : (semDono ? [semDono, semDono === 1 ? 'pedido para' : 'pedidos para', 'lançar ou separar.'] : ['Nada', 'para lançar agora.', `${andamento} em andamento.`]);
-  const DICAS = [
-    { cap: 'Aguardando aprovação', tt: `${pend} pedido${pend === 1 ? '' : 's'}`, f: 'aguardando_aprovacao' },
-    { cap: 'Para lançar', tt: `${semDono} pedido(s)`, f: 'aguardando_lancamento' },
-    { cap: 'Aguardando entrega', tt: `${fat} pedido(s)`, f: 'carregamento' },
-  ];
+  const foco = semDono ? [semDono, semDono === 1 ? 'pedido para' : 'pedidos para', 'lançar ou separar.'] : ['Nada', 'para lançar agora.', `${andamento} em andamento.`];
   app.innerHTML = `
-  <section class="hero" id="hero" style="--alt-hero:82lvh">
+  <section class="hero hero-eq" id="hero">
     <div class="orbe a"></div><div class="orbe b"></div><div class="vinheta"></div>
     ${cab(false)}
-    <div class="shell conteudo">
-      <div class="esq">
-        <span class="sobr" data-r style="--d:200ms">Painel · ${esc({ admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[papel()])}</span>
-        <h1 class="titulo-hero rev">${linhas([`Olá, ${esc(primeiro)}.`, `${foco[0]} ${foco[1]}`, `<em>${foco[2]}</em>`], 250)}</h1>
-        <div class="acoes" data-r style="--d:750ms;margin-top:0">
-          ${papel() === 'diretor' ? pilula(pend ? 'Ver pendentes' : 'Ver em andamento', { id: 'h-pend' }) : pilula('Lançar para técnico', { id: 'h-lancar' })}
-          <button class="pilula contorno" id="exportar">Exportar (Excel)</button>
-        </div>
+    <div class="shell conteudo-eq">
+      <div class="eq-topo">
+        <div><span class="sobr" data-r style="--d:200ms">Painel · ${esc(ROT_PAPEL[papel()] || '')}</span>
+          <h1 class="titulo-hero eq rev">${linhas([`Olá, ${esc(primeiro)}. ${foco[0]} ${foco[1]} <em>${foco[2]}</em>`], 250)}</h1></div>
+        <div class="acoes" data-r style="--d:500ms;margin:0">${pilula('Lançar para técnico', { id: 'h-lancar' })}<button class="pilula contorno" id="exportar">Exportar (Excel)</button></div>
       </div>
-      <div class="dir">
-        <div class="resumo-hero" id="resumo" data-r style="--y:16px;--s:.97;--d:400ms"></div>
-        <div class="cartao-hero oculto" data-r style="--y:16px;--s:.96;--d:400ms">
-          <div class="linha-c" id="carrossel">
-            <div class="tile"><img src="${LOGO}" alt=""></div>
-            <div class="painel"><div class="slot">${DICAS.map((d, i) => `<div class="item ${i ? 'antes' : ''}" data-f="${d.f}"><div class="cap">${d.cap}</div><div class="tt">${d.tt}</div></div>`).join('')}</div>
-              <div class="rod"><div class="pontos">${DICAS.map((_, i) => `<span class="${i ? '' : 'at'}"></span>`).join('')}</div>
-                <div class="setas"><button type="button" data-p="-1" aria-label="Anterior">${ICONES.voltar}</button><button type="button" data-p="1" aria-label="Próxima">${ICONES.seta}</button></div></div></div>
-          </div>
-        </div>
+      <div class="eq-nums" id="eq-nums" data-r style="--y:12px;--d:350ms"></div>
+      <div class="eq-cartoes" data-r style="--y:16px;--d:450ms">
+        <div class="eq-cartao" id="resumo"></div>
+        <div class="eq-cartao avisos" id="avisos-box"><div class="rh-cab"><span>Avisos da Visão Geral</span></div><ul class="rh-lista"><li class="vazio">Carregando…</li></ul></div>
       </div>
     </div>
-    <div class="shell barra-status" data-r style="--y:0;--d:900ms"><span>${todas.length} solicitações registradas</span><span class="selo-start">START</span><span style="display:inline-flex;gap:.5rem;align-items:center">Role para ver ${ICONES.baixo}</span></div>
   </section>
 
   <section class="shell secao cola" style="padding-top:2rem"><div class="painel-num" data-r style="--y:40px;--s:.99">
@@ -209,7 +208,7 @@ async function telaSolicitacoes() {
   <section class="shell secao" id="sec-lista" style="padding-top:2rem">
     <div class="cab-secao"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2></div>
       <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
-        ${ehEquipe() ? `<label class="check" style="margin:0"><input type="checkbox" id="meus" ${soMeus ? 'checked' : ''}> Só os que eu assumi</label>` : ''}
+        <label class="check" style="margin:0"><input type="checkbox" id="meus" ${soMeus ? 'checked' : ''}> Só os que eu assumi</label>
         <select id="f-reg" style="width:15rem;border-radius:9999px"><option value="">Todas as regiões</option></select>
         <input type="search" id="busca" placeholder="Buscar nº, técnico, cliente, orçamento, NF…" value="${esc(filtroQ)}" style="width:22rem;max-width:100%;border-radius:9999px">
       </div></div>
@@ -218,26 +217,17 @@ async function telaSolicitacoes() {
   </section>
   ${rodape()}`;
   ligar(); ligarRodape(); iniciarBrilho($('#hero'));
-  const hl = $('#h-lancar'); if (hl) hl.onclick = () => ir('__lancar');
-  const hp = $('#h-pend'); if (hp) hp.onclick = () => { filtroSt = pend ? 'aguardando_aprovacao' : 'ativos'; desenharLista(); irParaLista(); };
+  $('#h-lancar').onclick = () => ir('__lancar');
   $('#exportar').onclick = exportar;
   $('#busca').oninput = (e) => { filtroQ = e.target.value; desenharLista(); };
-  const m = $('#meus'); if (m) m.onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
+  $('#meus').onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
   const regs = [...new Set(todas.map((x) => x.regiao).filter(Boolean))].sort();
   $('#f-reg').innerHTML = '<option value="">Todas as regiões</option>' + regs.map((r) => `<option ${r === filtroReg ? 'selected' : ''}>${esc(r)}</option>`).join('');
   $('#f-reg').onchange = (e) => { filtroReg = e.target.value; desenharLista(); };
-  let ci = 0; const its = $$('#carrossel .item'), pts = $$('#carrossel .pontos span');
-  $('#carrossel').onclick = (e) => {
-    const b = e.target.closest('[data-p]');
-    if (!b) { filtroSt = its[ci].dataset.f; desenharLista(); irParaLista(); return; }
-    const ant = ci; ci = (ci + Number(b.dataset.p) + its.length) % its.length;
-    its.forEach((el, k) => { el.classList.remove('fora', 'antes'); if (k === ant) el.classList.add('fora'); else if (k !== ci) el.classList.add('antes'); });
-    pts.forEach((el, k) => el.classList.toggle('at', k === ci));
-  };
-  desenharNums(); desenharLista(); desenharResumo();
-  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes') atualizarLista(true); }, 60000);
+  desenharNums(); desenharLista(); desenharResumo(); carregarAvisos();
+  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes') { atualizarLista(true); carregarAvisos(); } }, 60000);
 }
-// resumo no topo: contadores + os pedidos que precisam de você agora (ou, se não houver, os que estão em andamento)
+// topo da equipe: faixa de contadores + "Para assumir" (lado a lado com os avisos da Visão Geral)
 function desenharResumo() {
   const box = $('#resumo'); if (!box) return;
   const k = (f) => todas.filter(f).length;
@@ -247,27 +237,26 @@ function desenharResumo() {
     ['p_confirmar', 'Confirmar ou liberar', k((s) => EM_ANDAMENTO.includes(s.status) && (temParte(s, 'aprovado') || temParte(s, 'confirmado')))],
     ['carregamento', 'Aguardando entrega', k((s) => EM_ANDAMENTO.includes(s.status) && temParte(s, 'carregamento'))],
   ];
-  const quente = papel() === 'diretor' ? ['aguardando_aprovacao'] : ['aguardando_lancamento', 'p_confirmar'];
-  let titulo, lista, vazio = '', filtroVer = 'ativos';
-  if (papel() === 'diretor') {
-    lista = todas.filter((s) => s.status === 'aguardando_aprovacao'); titulo = 'Esperando sua aprovação'; filtroVer = 'aguardando_aprovacao';
-    if (!lista.length) { titulo = 'Em andamento'; lista = todas.filter((s) => EM_ANDAMENTO.includes(s.status)); vazio = 'Nenhum pedido em andamento.'; filtroVer = 'ativos'; }
-  } else {
-    const precisa = (s) => s.status === 'aguardando_lancamento' || temParte(s, 'pedido') || temParte(s, 'aprovado') || temParte(s, 'confirmado');
-    const semDono = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && !s.responsavel_id && precisa(s));
-    const meus = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && s.responsavel_id === eu.id && precisa(s));
-    lista = [...semDono, ...meus]; titulo = semDono.length ? 'Para assumir' : meus.length ? 'Com você agora' : 'Em andamento';
-    if (!lista.length) { lista = todas.filter((s) => EM_ANDAMENTO.includes(s.status)); vazio = 'Nenhum pedido em andamento.'; }
+  const quente = ['aguardando_lancamento', 'p_confirmar'];
+  const nums = $('#eq-nums');
+  if (nums) {
+    nums.innerHTML = cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && quente.includes(f) ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('');
+    $$('[data-rf]', nums).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); irParaLista(); }));
   }
+  const precisa = (s) => s.status === 'aguardando_lancamento' || temParte(s, 'pedido') || temParte(s, 'aprovado') || temParte(s, 'confirmado');
+  const semDono = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && !s.responsavel_id && precisa(s));
+  const meus = todas.filter((s) => EM_ANDAMENTO.includes(s.status) && s.responsavel_id === eu.id && precisa(s));
+  let lista = [...semDono, ...meus], vazio = '';
+  const titulo = semDono.length ? 'Para assumir' : meus.length ? 'Com você agora' : 'Em andamento';
+  if (!lista.length) { lista = todas.filter((s) => EM_ANDAMENTO.includes(s.status)); vazio = 'Nenhum pedido em andamento.'; }
   const mostrar = lista.slice(0, 4);
   const botao = (s) => {
-    if (ehEquipe() && papel() !== 'diretor' && !s.responsavel_id && EM_ANDAMENTO.includes(s.status)) return `<button class="pilula escura peq" data-rh-ac="assumir" data-id="${s.id}">Assumir</button>`;
-    if (ehDiretor() && papel() !== 'equipe' && s.status === 'aguardando_aprovacao') return `<button class="pilula verde peq" data-rh-ver="${s.id}">Analisar</button>`;
+    if (s.trava) return '<span class="tag-trava">🔒 Travado</span>';
+    if (!s.responsavel_id && EM_ANDAMENTO.includes(s.status)) return `<button class="pilula escura peq" data-rh-ac="assumir" data-id="${s.id}">Assumir</button>`;
     return badge(s.status);
   };
   box.innerHTML = `
-    <div class="rh-cont">${cont.map(([f, r, n]) => `<button type="button" class="rh-n ${n && quente.includes(f) ? 'quente' : ''}" data-rf="${f}"><b class="tab">${n}</b><span>${r}</span></button>`).join('')}</div>
-    <div class="rh-cab"><span>${titulo}</span>${lista.length > 4 ? `<button type="button" class="link-sub" data-rf="${filtroVer}">ver todos (${lista.length})</button>` : ''}</div>
+    <div class="rh-cab"><span>${titulo}</span>${lista.length > 4 ? `<button type="button" class="link-sub" data-rf="ativos">ver todos (${lista.length})</button>` : `<span>${lista.length || ''}</span>`}</div>
     <ul class="rh-lista">${mostrar.map((s) => `<li data-id="${s.id}">
       <span class="idx tab">#${s.id}</span>
       <span class="rh-t"><b>${esc(s.tecnico_nome.split(' ').slice(0, 2).join(' '))}</b><small>${esc(ROT_TIPO(s.tipo))} · ${partesDe(s).map((p) => ROT_PARTE[p] + ': ' + ROT_ETAPA[s['st_' + p]]).join(' · ')}</small></span>
@@ -275,8 +264,171 @@ function desenharResumo() {
     </li>`).join('') || `<li class="vazio">${vazio || 'Nada por aqui.'}</li>`}</ul>`;
   $$('[data-rf]', box).forEach((b) => (b.onclick = () => { filtroSt = b.dataset.rf; desenharLista(); irParaLista(); }));
   $$('[data-rh-ac]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); acao(+b.dataset.id, b.dataset.rhAc); }));
-  $$('[data-rh-ver]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); abrirDetalhe(+b.dataset.rhVer); }));
   $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
+}
+// ---------- avisos da Visão Geral (comentários e travas) ----------
+let avisos = [];
+const ICO_AVISO = { trava: '🔒', comentario: '💬', destrava: '🔓' };
+function textoAviso(a) {
+  const t = (a.tecnico_nome || '').split(' ').slice(0, 2).join(' ');
+  if (a.tipo === 'trava') return `<b>#${a.solicitacao_id} ${esc(t)} travado</b> — ${esc(a.texto || '')}`;
+  if (a.tipo === 'destrava') return `<b>#${a.solicitacao_id} ${esc(t)} destravado</b>${a.texto ? ' — ' + esc(a.texto) : ''}`;
+  return `<b>#${a.solicitacao_id} ${esc(t)}</b> — ${esc(a.texto || '')}`;
+}
+async function carregarAvisos() {
+  const box = $('#avisos-box'); if (!box) return;
+  try { avisos = await chamar('avisos'); } catch { return; }
+  const novos = avisos.filter((a) => !a.lido_em).length;
+  const mostrar = avisos.slice(0, 5);
+  box.innerHTML = `<div class="rh-cab"><span>Avisos da Visão Geral</span>${novos ? `<span class="novos">${novos} ${novos === 1 ? 'novo' : 'novos'}</span>` : ''}</div>
+    <ul class="rh-lista av-lista">${mostrar.map((a) => `<li data-id="${a.solicitacao_id}" class="${a.lido_em ? 'lido' : ''}">
+      <span class="av-ic ${a.tipo}">${ICO_AVISO[a.tipo] || '💬'}</span>
+      <span class="rh-t"><span class="av-tx">${textoAviso(a)}</span><small>${esc(a.quem)} · ${fmtDataHora(a.criado_em)}${a.lido_em ? ' · lido' : ''}</small></span>
+      <button class="pilula ${a.lido_em ? 'contorno' : 'escura'} peq">Abrir</button></li>`).join('') || '<li class="vazio">Nenhum aviso da Visão Geral nos últimos 30 dias.</li>'}</ul>`;
+  $$('li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
+}
+
+// ================= Visão Geral (Spini, Neidson e a equipe no modo Visão Geral) =================
+let filtroVG = 'andamento', buscaVG = '';
+// cada pedido em 5 passos simples para quem só acompanha
+const PASSOS_VG = ['Pedido feito', 'Lançado', 'Aprovado', 'Em carregamento', 'Entregue'];
+function passoVG(s) {
+  if (s.status === 'concluido') return 5;
+  if (s.status === 'carregamento' || temParte(s, 'carregamento')) return 4;
+  if (['aprovado', 'confirmado'].includes(s.status)) return 3;
+  if (s.status === 'aguardando_aprovacao') return 2;
+  return 1;
+}
+function etapaVG(s) {
+  if (s.status === 'recusado') return 'Recusado';
+  if (s.status === 'cancelado') return 'Cancelado';
+  if (s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status)) return 'Adesivo · ' + ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)];
+  return { 1: 'Pedido feito · aguardando lançamento', 2: 'Lançado · aguardando aprovação', 3: 'Aprovado · confirmando no sistema', 4: 'Em carregamento', 5: 'Entregue' }[passoVG(s)];
+}
+const fbDe = (s) => (s.fb_resumo ? s.fb_resumo.split(',').map((x) => { const [r, n] = x.split('|'); return { r, n: +n }; }) : []);
+const GRUPOS_VG = [
+  ['andamento', 'Em andamento', (s) => EM_ANDAMENTO.includes(s.status)],
+  ['travados', 'Travados', (s) => !!s.trava],
+  ['comentados', 'Com comentário', (s) => s.n_coment > 0],
+  ['entregues', 'Entregues', (s) => s.status === 'concluido'],
+  ['todos', 'Todos', () => true],
+];
+function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
+function irParaGrade() { const g = $('#vg-sec'); if (g) rolarPara(g); }
+async function telaVisao() {
+  if (ehVisao() && !eu.quem) return telaQuem();
+  try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
+  const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, trav = todas.filter((s) => s.trava).length;
+  const nome = (quemAgora() || '').split(' ')[0];
+  app.innerHTML = `
+  ${ehVisao() ? '' : `<div class="faixa-modo">👁 <span>Você está no <b>modo Visão Geral</b> como <b>${esc(nomeCurto(eu.nome))}</b> · comentários e travas saem com o seu nome</span><button class="pilula clara peq" id="sair-modo">← Voltar para a equipe</button></div>`}
+  <section class="hero hero-eq vg" id="hero">
+    <div class="orbe a"></div><div class="orbe b"></div><div class="vinheta"></div>
+    ${cab(false)}
+    <div class="shell conteudo-eq">
+      <span class="sobr" data-r style="--d:200ms">Visão Geral · acompanhamento</span>
+      <h1 class="titulo-hero eq rev">${linhas([`${saudacao()}, ${esc(nome)}.`, `<em>${and} ${and === 1 ? 'pedido' : 'pedidos'} em andamento</em>${trav ? `, ${trav} ${trav === 1 ? 'travado' : 'travados'}.` : '.'}`], 250)}</h1>
+      <div class="vg-nums" id="vg-nums" data-r style="--y:12px;--d:400ms"></div>
+    </div>
+  </section>
+  <section class="shell secao" id="vg-sec" style="padding-top:2rem">
+    <div class="cab-secao vg-cab"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2>
+      <p class="sub" style="margin-top:.5rem">Os mais novos primeiro. Toque em um pedido para ver tudo, comentar ou travar.</p></div>
+      <input type="search" id="vg-busca" placeholder="Buscar técnico, cliente ou nº…" value="${esc(buscaVG)}" class="vg-busca"></div>
+    <div class="chips" id="vg-filtros" style="margin-bottom:1.25rem"></div>
+    <div class="vg-grade" id="vg-grade"></div>
+  </section>`;
+  ligar();
+  const sm = $('#sair-modo'); if (sm) sm.onclick = () => ir('__sairvisao');
+  $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
+  desenharNumsVG(); desenharGradeVG();
+  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && emVisao()) atualizarVisao(); }, 60000);
+}
+async function atualizarVisao() { try { todas = await chamar('solicitacoes'); desenharNumsVG(); desenharGradeVG(); } catch (e) { /* tenta de novo depois */ } }
+function desenharNumsVG() {
+  const box = $('#vg-nums'); if (!box) return;
+  const k = (f) => todas.filter(f).length, sem = Date.now() - 7 * 864e5;
+  const n = [
+    ['andamento', 'Aguardando lançamento', k((s) => s.status === 'aguardando_lancamento'), ''],
+    ['andamento', 'Aguardando aprovação da equipe', k((s) => s.status === 'aguardando_aprovacao'), ''],
+    ['andamento', 'Aprovados, a caminho', k((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), ''],
+    ['entregues', 'Entregues nos últimos 7 dias', k((s) => s.status === 'concluido' && dt(s.atualizado_em) > sem), ''],
+    ['travados', 'Travados', k((s) => !!s.trava), 'alerta'],
+  ];
+  box.innerHTML = n.map(([f, r, v, c]) => `<button type="button" class="vg-n ${c && v ? c : ''}" data-f="${f}"><b class="tab">${v}</b><span>${r}</span></button>`).join('');
+  $$('[data-f]', box).forEach((b) => (b.onclick = () => { filtroVG = b.dataset.f; desenharGradeVG(); irParaGrade(); }));
+}
+function desenharGradeVG() {
+  const box = $('#vg-grade'); if (!box) return;
+  const nq = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const q = nq(buscaVG.replace('#', '').trim());
+  const base = q ? todas.filter((s) => nq([s.id, s.tecnico_nome, s.clientes, s.tecnico_cod].join(' ')).includes(q)) : todas;
+  $('#vg-filtros').innerHTML = GRUPOS_VG.map(([k, r, f]) => `<button class="chip ${filtroVG === k ? 'ativo' : ''}" data-k="${k}">${r}<span class="n">${base.filter(f).length}</span></button>`).join('');
+  $$('#vg-filtros .chip').forEach((b) => (b.onclick = () => { filtroVG = b.dataset.k; desenharGradeVG(); }));
+  const lista = base.filter((GRUPOS_VG.find((g) => g[0] === filtroVG) || GRUPOS_VG[0])[2]);
+  box.innerHTML = lista.length ? lista.slice(0, 120).map(cardVG).join('') : '<div class="vazio vg-vazio">Nada por aqui neste filtro.</div>';
+  $$('.vg-card', box).forEach((el) => {
+    el.onclick = (e) => { if (!e.target.closest('button')) abrirDetalhe(+el.dataset.id); };
+    el.addEventListener('pointerdown', () => preCarregar(el.dataset.id), { once: true });
+  });
+  $$('[data-vg]', box).forEach((b) => (b.onclick = () => avisoVG(+b.dataset.id, b.dataset.vg)));
+}
+function cardVG(s) {
+  const n = passoVG(s), ativo = EM_ANDAMENTO.includes(s.status);
+  const its = (s.itens_resumo || '').split('¦').filter(Boolean).map((x) => { const [q, u, d] = x.split('|'); return `${fmtQtd(q)}${u === 'CX' ? ' CX' : '×'} ${esc(nomeLimpo(d))}`; });
+  const fins = (s.finalidades || '').split(',').filter(Boolean).map(ROT_FIN).join(', ');
+  const fb = fbDe(s);
+  const ult = s.ult_coment ? s.ult_coment.split('¦') : null;
+  const t = s.trava;
+  return `<article class="vg-card ${t ? 'trav' : ''}" data-id="${s.id}" tabindex="0">
+    <div class="l1"><span class="tab">#${s.id}</span><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span><span class="qd">${tempoDesde(s.criado_em)}</span></div>
+    <div><h3>${esc(s.tecnico_nome)}</h3><div class="gm">${[s.papel === 'GM' ? 'GM' : '', s.regiao].filter(Boolean).map(esc).join(' · ')}</div></div>
+    <div class="cli">${s.tipo === 'material' || s.tipo === 'ferramenta' ? 'Para o próprio técnico' : `<b>${esc(s.clientes || '')}</b>${fins ? ' · ' + esc(fins) : ''}`}</div>
+    <div class="its">${its.join('<br>')}${s.n_itens > its.length ? `<small>+ ${s.n_itens - its.length} ${s.n_itens - its.length === 1 ? 'item' : 'itens'}</small>` : ''}</div>
+    ${t ? `<div class="faixa-tr"><b>🔒 Travado por ${esc(t.quem)}</b>${esc(t.motivo)}</div>` : ''}
+    ${!t && ult ? `<div class="coment"><b>💬 ${esc(ult[1])}:</b> ${esc(ult[0])}${s.n_coment > 1 ? ` <small>(+${s.n_coment - 1})</small>` : ''}</div>` : ''}
+    ${['recusado', 'cancelado'].includes(s.status) ? '' : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>`}
+    <div class="etp"><span>${esc(etapaVG(s))}${s.status === 'concluido' && s.tipo === 'amostra' ? (fb.length ? ` · <b class="fb-${fb[0].r}">${fb[0].r === 'aprovado' ? '✓ Teste aprovado' : '✕ Não aprovado'} ${'★'.repeat(fb[0].n)}</b>` : s.fb_faltam ? ' · aguardando feedback' : '') : ''}</span><span>${['recusado', 'cancelado'].includes(s.status) ? '' : n + '/5'}</span></div>
+    <div class="rod"><span class="q">Ver detalhes →</span>
+      <button class="pilula contorno peq" data-vg="comentario" data-id="${s.id}">💬 Comentar</button>
+      ${t ? `<button class="pilula contorno peq" data-vg="destrava" data-id="${s.id}">🔓 Destravar</button>` : ativo ? `<button class="pilula contorno peq" data-vg="trava" data-id="${s.id}">🔒 Travar</button>` : ''}</div>
+  </article>`;
+}
+// comentar, travar ou destravar (pela Visão Geral ou pela equipe)
+async function avisoVG(id, tipo) {
+  const quem = esc(nomeCurto(quemAgora()));
+  let texto = '';
+  if (tipo === 'comentario') { texto = await pedirNaTela({ titulo: `💬 Comentar · #${id}`, texto: `Só a equipe Institucional vê. O técnico não vê. Sai com o nome de <b>${quem}</b>.`, rotulo: 'Comentário', longo: true, ok: 'Comentar' }); if (texto == null) return; }
+  if (tipo === 'trava') { texto = await pedirNaTela({ titulo: `🔒 Travar andamento · #${id}`, texto: 'A equipe não vai conseguir avançar as etapas deste pedido até alguém destravar. Explique o motivo:', rotulo: 'Motivo da trava', longo: true, ok: '🔒 Travar pedido', perigo: true }); if (texto == null) return; }
+  if (tipo === 'destrava') { texto = await pedirNaTela({ titulo: `🔓 Destravar · #${id}`, texto: 'As etapas voltam a andar normalmente.', rotulo: 'Observação (opcional)', longo: true, obrigatorio: false, ok: 'Destravar' }); if (texto == null) return; }
+  try {
+    await chamar(`solicitacoes/${id}/aviso`, { metodo: 'POST', corpo: { tipo, texto, modo: emVisao() ? 'visao' : '' } });
+    cacheDet.delete(id);
+    toast({ comentario: 'Comentário enviado para a equipe.', trava: 'Pedido travado.', destrava: 'Pedido destravado.' }[tipo], 'ok');
+    if (emVisao()) await atualizarVisao(); else { await atualizarLista(true); carregarAvisos(); }
+    if ($('#modal') && +$('#modal').dataset.sol === id) abrirDetalhe(id);
+  } catch (e) { if (e.status === 409 && ehVisao() && !eu.quem) return telaQuem(); tratarErro(e); }
+}
+// acesso Visão Geral: quem está usando a senha única (o nome vai nos comentários e travas)
+function telaQuem() {
+  clearInterval(timerAtualiza); fecharModal();
+  const atual = eu.quem || '';
+  app.innerHTML = `${cab(true)}
+  <div class="shell tela-quem">
+    <span class="sobr borda" data-r>Visão Geral</span>
+    <h1 class="h2 rev" style="margin-top:1rem">${linhas(['Quem está', 'acessando?'], 100)}</h1>
+    <p class="sub" data-r style="--d:250ms;margin:.75rem 0 1.5rem">Seu nome vai aparecer nos comentários e travas que você fizer.</p>
+    <div class="quem-lista">${['Spini', 'Neidson'].map((q, i) => `<button type="button" class="quem-op ${q === atual ? 'ativo' : ''}" data-q="${q}" data-r style="--y:12px;--d:${300 + i * 80}ms"><span class="av">${q[0]}</span><span class="tx"><b>${q}</b><small>Diretor</small></span><span class="ok">${ICONES.check}</span></button>`).join('')}</div>
+    <p class="sub" style="margin-top:1.25rem;text-align:center">Dá para trocar depois no menu do seu nome.</p>
+  </div>`;
+  ligar();
+  $$('[data-q]').forEach((b) => (b.onclick = async () => {
+    try {
+      const r = await chamar('visao/quem', { metodo: 'POST', corpo: { quem: b.dataset.q } });
+      token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
+      toast(`Olá, ${b.dataset.q}!`, 'ok'); irPara('solicitacoes');
+    } catch (e) { tratarErro(e); }
+  }));
 }
 function desenharNums() {
   const mes = new Date().toISOString().slice(0, 7);
@@ -319,19 +471,17 @@ function desenharLista() {
 function linhaPainel(s, i) {
   const d = diasAte(s.primeira_data_teste);
   const ativo = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado'].includes(s.status);
-  const prazo = s.tipo === 'material' || !s.primeira_data_teste ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
-  const podeAprovar = ehDiretor() && s.status === 'aguardando_aprovacao';
-  const contestado = s.contestacao ? '<span class="tag-etapa contestado">Espelho contestado</span>' : '';
-  const etapas = contestado + (EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '');
+  const prazo = s.tipo === 'material' || s.tipo === 'ferramenta' || !s.primeira_data_teste ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
+  const travado = s.trava ? `<span class="tag-etapa travado">🔒 Travado por ${esc(s.trava.quem)}</span>` : '';
+  const etapas = travado + (EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '');
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
-      ${podeAprovar ? `<div class="rapidos"><button class="pilula verde peq" data-ver="${s.id}">Analisar e aprovar</button></div>` : ''}
       ${ehEquipe() && !s.responsavel_id && EM_ANDAMENTO.includes(s.status) ? `<div class="rapidos"><button class="pilula escura peq" data-rapido="assumir" data-id="${s.id}">Assumir</button></div>` : ''}
     </div>
     <span class="bola-seta">${ICONES.diag}</span>
@@ -350,39 +500,21 @@ function acoesPossiveis(s) {
   if (papel() === 'admin') a.push('excluir'); // só o administrador apaga de vez
   return a;
 }
-// próximo passo de cada parte (CX / Folder); a CX fica lançada sozinha quando o espelho é anexado
+// próximo passo de cada parte (CX / Folder). A CX é lançada no Sankhya e o espelho vai pelo WhatsApp para o diretor
 const PROX = {
-  pedido: { folder: ['lancar', 'Marcar Folder como separado'] },
+  pedido: { cif: ['lancar', 'Marcar CX como lançada'], folder: ['lancar', 'Marcar Folder como separado'] },
   aprovado: { cif: ['confirmar', 'Confirmado no sistema'], folder: ['confirmar', 'Confirmado no sistema'] },
   confirmado: { cif: ['carregar', 'Liberar para carregamento'], folder: ['carregar', 'Liberar para carregamento'] },
 };
-// diretor pediu o espelho impresso: faixa simples para a equipe imprimir e marcar como deixado na mesa
-function avisoImpressaoHTML(s) {
-  if (!s.imprimir || ['recusado', 'cancelado'].includes(s.status)) return '';
-  const quem = s.imprimir.quem ? nomeCurto(s.imprimir.quem) : 'O diretor';
-  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
-  return `<div class="aviso-impr"><span><span class="ic">🖨</span><b>${esc(quem)} aprovou e pediu o espelho impresso na mesa dele.</b></span>
-    ${ehEquipe() ? `<span class="bts">${esp ? `<button class="pilula escura peq" data-imprimir="${esp.id}">Imprimir agora</button>` : ''}<button class="pilula clara peq" data-a="impresso">Já deixei na mesa</button></span>` : ''}</div>`;
-}
-async function imprimirPdf(id) {
-  try {
-    const url = await urlDoPdf(id, token);
-    const ant = $('#frame-impr'); if (ant) ant.remove();
-    const f = document.createElement('iframe');
-    f.id = 'frame-impr'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-    f.src = url;
-    f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { window.open(url, '_blank'); } };
-    document.body.appendChild(f);
-  } catch (e) { tratarErro(e); }
-}
 // botões do próximo passo de cada parte, para a equipe, ao lado da barra de progresso
 function botoesProxPasso(s) {
-  if (!ehEquipe() || !EM_ANDAMENTO.includes(s.status)) return null;
+  if (!veOperacional() || !EM_ANDAMENTO.includes(s.status)) return null;
   const b = {};
   for (const p of partesDe(s)) {
     const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
     if (!prox || (p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala')) continue;
-    b[p] = `<button class="bt-lado" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}<span class="bola">${ICONES.seta}</span></button>`;
+    b[p] = s.trava ? `<button class="bt-lado travado" disabled title="Pedido travado pela Visão Geral">🔒 ${prox[1]}</button>`
+      : `<button class="bt-lado" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}<span class="bola">${ICONES.seta}</span></button>`;
   }
   return Object.keys(b).length ? b : null;
 }
@@ -393,17 +525,17 @@ function andamentoHTML(s) {
     const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
     let corpo = '';
     const op = veOperacional();
-    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya e anexe o <b>PDF do espelho do orçamento</b> acima. Ao anexar, a CX fica como lançada e o pedido vai para a aprovação da diretoria.</p>` : `<p class="sub">A equipe ainda vai anexar o espelho do orçamento.</p>`;
+    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya, mande o espelho no grupo de amostras do WhatsApp para o diretor e marque a CX como lançada (botão no topo do pedido).</p>` : `<p class="sub">A equipe ainda vai lançar a parte CX no Sankhya.</p>`;
     const esperaArte = p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala';
     if (esperaArte) corpo += `<p class="sub">O adesivo ainda passa pela arte e pela gráfica. Quando chegar na sala, o Folder segue daqui.</p>`;
-    else if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado. O Folder não precisa de espelho${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
-    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a aprovação da diretoria.</p>`;
+    else if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
+    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a resposta do diretor no WhatsApp${op ? ': quando ele responder, aprove ou recuse na barra embaixo' : ''}.</p>`;
     if (et === 'carregamento') corpo += `<p class="sub">Aguardando o técnico confirmar a entrega.</p>`;
     const ent = s['entrega_' + p];
     if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
       ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
     let btn = ''; // o botão do próximo passo fica ao lado da barra de progresso, no topo do pedido
-    if (ehEquipe() && prox && EM_ANDAMENTO.includes(s.status) && !esperaArte) corpo += `<p class="sub">Próximo passo: <b>${prox[1]}</b> (botão no topo do pedido).</p>`;
+    if (op && prox && EM_ANDAMENTO.includes(s.status) && !esperaArte) corpo += `<p class="sub">Próximo passo: <b>${prox[1]}</b> (botão no topo do pedido).</p>`;
     if (p === 'folder' && et === 'pedido' && op && EM_ANDAMENTO.includes(s.status) && !esperaArte) {
       const fob = aguardandoFob(s) ? (typeof s.fob === 'string' ? JSON.parse(s.fob) : s.fob) : null;
       if (fob) corpo += `<p class="sub">Aguardando FOB desde ${fmtDataHora(fob.quando)} (${esc(fob.quem || '')}). O aviso sai sozinho quando o Folder for marcado como separado.</p>`;
@@ -413,81 +545,28 @@ function andamentoHTML(s) {
   };
   return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
 }
-// ---------- resumo do espelho: valores lidos do PDF do Sankhya + conferência com o que o técnico pediu ----------
-const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const qtdTxt = (cx, un, volUn) => [cx ? `${fmtQtd(cx)} cx` : '', un ? `${fmtQtd(un)} ${(volUn || 'un').toLowerCase()}` : ''].filter(Boolean).join(' + ') || '0';
-function divergencias(s, l) {
-  const ped = new Map(), esp = new Map();
-  for (const i of (s.clientes || []).flatMap((c) => c.itens)) {
-    if (!i.cod_produto) continue;
-    const o = ped.get(i.cod_produto) || { cod: i.cod_produto, nome: i.descricao, cx: 0, un: 0, cif: false };
-    if (i.unidade === 'CX') o.cx += Number(i.qtd); else o.un += Number(i.qtd);
-    if (i.envio === 'CIF') o.cif = true;
-    ped.set(i.cod_produto, o);
-  }
-  for (const e of l.itens) {
-    const o = esp.get(e.cod) || { cod: e.cod, nome: e.nome, cx: 0, un: 0, volUn: '' };
-    if (e.vol === 'CX') o.cx += e.qtd; else { o.un += e.qtd; o.volUn = e.vol; }
-    esp.set(e.cod, o);
-  }
-  const extras = [...esp.values()].filter((e) => !ped.has(e.cod));
-  const faltam = [...ped.values()].filter((p) => p.cif && !esp.has(p.cod)); // o Folder nem sempre entra no espelho
-  const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => e.cx !== p.cx || e.un !== p.un);
-  return { extras, faltam, qtd, total: extras.length + faltam.length + qtd.length };
-}
-// frete do espelho em destaque: FOB vem para a empresa e depois segue; CIF vai direto para a pessoa
-const FRETE_TXT = { FOB: 'A mercadoria vem para a nossa empresa e depois segue para o técnico.', CIF: 'Envio direto para a pessoa, saindo da fábrica.' };
-function freteHTML(f) {
-  if (!FRETE_TXT[f]) return '';
-  return `<div class="frete-faixa ${f.toLowerCase()}"><span class="selo">${f}</span><span><b>Frete ${f}</b><small>${FRETE_TXT[f]}</small></span></div>`;
-}
-function resumoEspelhoHTML(s, x) {
-  const l = x.leitura;
-  if (!l) return '';
-  if (!l.ok) return `<div class="aviso" style="margin-top:.75rem">Não consegui ler os valores deste PDF automaticamente. Abra o PDF para conferir.</div>`;
-  const d = divergencias(s, l);
-  const av = d.total ? `<div class="diverge"><b>Atenção: ${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} entre o espelho e o que o técnico pediu</b><ul>
-      ${d.extras.length ? `<li>${d.extras.length === 1 ? 'No espelho, mas o técnico não pediu' : d.extras.length + ' itens no espelho que o técnico não pediu'}: ${d.extras.map((e) => `<b>${esc(e.nome)}</b>`).join(', ')}</li>` : ''}
-      ${d.faltam.length ? `<li>Pedido, mas não está no espelho: ${d.faltam.map((p) => `<b>${esc(nomeLimpo(p.nome))}</b>`).join(', ')}</li>` : ''}
-      ${d.qtd.map(({ e, p }) => `<li><b>${esc(e.nome)}</b>: pedido ${qtdTxt(p.cx, p.un)}, espelho ${qtdTxt(e.cx, e.un, e.volUn)}</li>`).join('')}</ul></div>`
-    : `<div class="confere">Confere com o pedido do técnico: mesmos itens e quantidades.</div>`;
-  return `<div class="res-esp">
-    <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao)].filter(Boolean).join(' · ')}</small></div>
-      <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button></div>
-    ${freteHTML(l.frete)}
-    ${av}
-    <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
-    <tbody>${l.itens.map((it) => `<tr><td class="mono">${it.cod}</td><td>${esc(it.nome)}</td><td class="c">${esc(it.vol)}</td><td class="num">${fmtQtd(it.qtd)}</td><td class="num">${brl(it.unit)}</td><td class="num"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
-    <tfoot><tr><td></td><td colspan="4"><b>Total do orçamento</b></td><td class="num"><b>${brl(l.subtotal)}</b></td></tr></tfoot></table></div>
-    <div class="lido">Valores lidos automaticamente do PDF anexado por ${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}</div></div>`;
-}
+// espelhos anexados antes da mudança (agora o espelho vai pelo WhatsApp): só para consulta
 function espelhoHTML(s) {
-  if (!s.st_cif) return '';
   const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
-  const podeAnexar = ehEquipe() && EM_ANDAMENTO.includes(s.status);
-  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
-    ${lista.length ? resumoEspelhoHTML(s, lista[0]) : ''}
-    <div class="espelho-box">
-      ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
-        <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
-        : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
-      ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
-    </div>`;
+  if (!lista.length) return '';
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho anexado (antes da mudança)</span>
+    <div class="espelho-box">${lista.map((x) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}</small></span>
+      <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button></div>`).join('')}</div>`;
 }
-// adesivo: modelo em PDF (o técnico também vê), aprovação do modelo pela diretoria, orçamento aprovado por e-mail, gráfica
+// adesivo: modelo em PDF (o técnico também vê); o diretor aprova o modelo no WhatsApp e o orçamento por e-mail; a equipe marca aqui
 function arteHTML(s) {
   if (!s.arte) return '';
   const lista = (s.anexos || []).filter((x) => x.tipo === 'modelo');
   const vivo = EM_ANDAMENTO.includes(s.status);
-  const podeAnexar = ehEquipe() && vivo && ['modelo', 'aprov_modelo'].includes(s.arte);
+  const podeAnexar = veOperacional() && vivo && ['modelo', 'aprov_modelo'].includes(s.arte) && !s.trava;
   const bt = [];
-  if (ehEquipe() && vivo) {
+  if (veOperacional() && vivo && !s.trava) {
     if (['modelo', 'aprov_modelo'].includes(s.arte)) bt.push('<button class="pilula clara peq" data-a="ja_tem">Já tem na sala</button>');
     if (s.arte === 'orcamento') bt.push('<button class="pilula escura peq" data-a="orcamento_ok">Diretor aprovou o orçamento</button>', '<button class="pilula contorno peq" data-a="orcamento_recusado">Diretor recusou pelo preço</button>');
     if (s.arte === 'grafica') bt.push('<button class="pilula escura peq" data-a="chegou">Chegou na sala</button>');
   }
-  const dica = { modelo: ehEquipe() ? 'Anexe o modelo do adesivo em PDF: ao anexar, ele vai para a aprovação da diretoria.' : 'A equipe ainda vai anexar o modelo.',
-    aprov_modelo: 'Aguardando a diretoria aprovar o modelo.', orcamento: 'Modelo aprovado. O orçamento da gráfica vai por e-mail para o diretor: quando ele responder, marque aqui.',
+  const dica = { modelo: veOperacional() ? 'Anexe o modelo do adesivo em PDF e mande no grupo de WhatsApp para o diretor aprovar.' : 'A equipe ainda vai anexar o modelo.',
+    aprov_modelo: veOperacional() ? 'Aguardando o diretor aprovar o modelo no WhatsApp: quando ele responder, marque na barra embaixo.' : 'Aguardando o diretor aprovar o modelo.', orcamento: 'Modelo aprovado. O orçamento da gráfica vai por e-mail para o diretor: quando ele responder, marque aqui.',
     grafica: `Na gráfica · previsão de chegada ${dataBr(s.arte_prev)}.`, sala: 'O adesivo está na sala e segue como Folder.' }[s.arte];
   return `<span class="rot-campo" style="margin-top:1.5rem">Adesivo · arte e gráfica</span>
     <div class="espelho-box">
@@ -513,47 +592,38 @@ function ligarAndamento(s, c) {
       const r = await fetch(`/api/solicitacoes/${s.id}/modelo`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
-      toast('Modelo anexado. Foi para a aprovação da diretoria.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
+      toast('Modelo anexado. Mande no WhatsApp para o diretor aprovar.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
     } catch (e) { tratarErro(e); modEnv.disabled = false; modEnv.textContent = 'Anexar modelo'; }
   };
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
-  $$('[data-imprimir]', c).forEach((b) => (b.onclick = () => imprimirPdf(+b.dataset.imprimir)));
   $$('[data-fob]', c).forEach((b) => (b.onclick = async () => {
     try { await chamar(`solicitacoes/${s.id}/acao`, { metodo: 'POST', corpo: { acao: 'fob', ligar: b.dataset.fob === '1' } });
       toast(b.dataset.fob === '1' ? 'Aviso de FOB ligado. O técnico já vê.' : 'Aviso de FOB retirado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
   }));
   $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
-  $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
-    if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
-    try { await chamar('anexos/' + b.dataset.remEsp, { metodo: 'DELETE' }); toast('Espelho removido. Anexe o novo espelho.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
-  }));
-  const env = $('#esp-env', c);
-  if (env) env.onclick = async () => {
-    const arq = $('#esp-arq', c).files[0];
-    if (!arq) return toast('Escolha o PDF do espelho.', 'erro');
-    if (arq.size > 1900000) return toast('O PDF passa de 1,9 MB. Gere o espelho de novo ou reduza o arquivo.', 'erro');
-    env.disabled = true; env.textContent = 'Enviando…';
-    try {
-      const r = await fetch(`/api/solicitacoes/${s.id}/espelho`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
-      toast(s.st_cif === 'pedido' ? 'Espelho anexado. A parte CX foi lançada e o pedido foi para a diretoria.' : 'Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
-    } catch (e) { tratarErro(e); env.disabled = false; env.textContent = 'Anexar espelho'; }
-  };
 }
-// diretoria: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido
+// equipe: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido (depois de ver a resposta do diretor no WhatsApp)
 function barraAprovacaoHTML(s) {
-  if (!ehDiretor() || s.status !== 'aguardando_aprovacao') return '';
-  if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>Modelo do adesivo para a sua aprovação</b><small>Confira o PDF do modelo. Se pedir ajuste, a equipe corrige e manda de novo.</small></div>
-    <div class="bts"><button class="no" data-a="recusar_modelo">Pedir ajuste</button><button class="ok" data-a="aprovar">✓ Aprovar modelo</button></div></div>`;
-  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho'), l = esp && esp.leitura && esp.leitura.ok ? esp.leitura : null;
-  const d = l ? divergencias(s, l) : null;
-  const info = !s.st_cif ? 'Pedido só de Folder (sem espelho).'
-    : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
-    : 'Confira os valores no espelho do orçamento.';
-  const fr = l && FRETE_TXT[l.frete] ? `<span class="chip-frete ${l.frete.toLowerCase()}">FRETE ${l.frete}</span> ` : '';
-  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
-    <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
+  if (!veOperacional() || s.status !== 'aguardando_aprovacao') return '';
+  const dis = s.trava ? 'disabled' : '';
+  const trava = s.trava ? `<small class="trv">🔒 Travado pela Visão Geral (${esc(s.trava.quem)}): destrave para continuar.</small>` : '';
+  if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>O diretor aprovou o modelo do adesivo?</b>${trava || '<small>Confira a resposta no grupo de amostras do WhatsApp e marque aqui.</small>'}</div>
+    <div class="bts"><button class="no" data-a="recusar_modelo" ${dis}>Pedir ajuste</button><button class="ok" data-a="aprovar" ${dis}>✓ Modelo aprovado</button></div></div>`;
+  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a aprovação do diretor</b>${trava || `<small>Confira a resposta no grupo de amostras do WhatsApp e marque aqui${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}.</small>`}</div>
+    <div class="bts"><button class="no" data-a="recusar" ${dis}>Recusar</button><button class="ok" data-a="aprovar" ${dis}>✓ Aprovar pedido</button></div></div>`;
+}
+// pedido travado: faixa no topo, fácil de entender, com o motivo e quem travou
+function faixaTravaHTML(s) {
+  if (!s.trava) return '';
+  return `<div class="banner-trava"><span class="ic">🔒</span><div class="tx"><b>Pedido travado pela Visão Geral</b><p>Motivo: ${esc(s.trava.motivo)}</p>
+    <small>${esc(s.trava.quem)} travou ${fmtDataHora(s.trava.quando)} · as etapas ficam paradas até destravar</small></div>
+    <button class="pilula peq bt-destravar" data-vg="destrava" data-id="${s.id}">🔓 Destravar</button></div>`;
+}
+// comentários, travas e destravas da Visão Geral (a equipe vê no pedido; o técnico não)
+function avisosPedidoHTML(s, titulo = 'Comentários da Visão Geral') {
+  const avs = s.avisos || [];
+  if (!avs.length) return '';
+  return `<span class="rot-campo" style="margin-top:1.5rem">${titulo}</span><div class="av-pedido">${avs.map((a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}</div>`).join('')}</div>`;
 }
 async function excluirSolicitacao(id) {
   if (!(await confirmar(`Excluir a solicitação <b>#${id}</b> de vez? Somem os itens, os clientes, o histórico e o espelho anexado. Não dá para desfazer.<br><br>Se for só para parar o pedido e guardar o registro, use <b>Cancelar pedido</b>.`, { titulo: 'Excluir solicitação', ok: 'Excluir de vez', perigo: true }))) return;
@@ -566,26 +636,13 @@ async function acao(id, nome, parte) {
   if (nome === 'excluir') return excluirSolicitacao(id);
   const doDetalhe = !!$('#modal');
   const corpo = { acao: nome, parte };
-  if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
+  if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa, como o diretor respondeu (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'comentar') { corpo.obs = await pedirTexto('Comentário', 'Escreva o comentário', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'cancelar') { corpo.obs = await pedirTexto('Cancelar solicitação #' + id, 'Motivo do cancelamento', { longo: true }); if (corpo.obs == null) return; }
   const sx = todas.find((x) => x.id === +id) || cacheDet.get(+id) || {};
   const ehModelo = sx.arte === 'aprov_modelo';
-  if (nome === 'aprovar') {
-    // com espelho anexado, o diretor pode pedir o espelho impresso na mesa dele (caixinha desmarcada por padrão)
-    const det = cacheDet.get(+id) || sx;
-    const temEsp = !ehModelo && det.podeImprimir && (det.anexos || []).some((x) => x.tipo === 'espelho'); // só o Spini tem essa opção
-    let imprimir = false;
-    const marca = (e) => { if (e.target && e.target.id === 'chk-impr') imprimir = e.target.checked; };
-    document.addEventListener('change', marca, true);
-    const ok = await confirmar((ehModelo ? `Aprovar o modelo do adesivo da solicitação #${id}? Ele segue para o orçamento da gráfica.` : `Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`)
-      + (temEsp ? `<label class="chk-impr"><input type="checkbox" id="chk-impr"><span><b>Imprimir o espelho e deixar na minha mesa</b><small>A equipe recebe o aviso para imprimir.</small></span></label>` : ''),
-      { titulo: ehModelo ? 'Aprovar modelo' : 'Aprovar pedido', ok: 'Aprovar' });
-    document.removeEventListener('change', marca, true);
-    if (!ok) return;
-    if (imprimir) corpo.imprimir = true;
-  }
-  if (nome === 'recusar_modelo') { corpo.obs = await pedirTexto('Ajuste no modelo #' + id, 'O que precisa mudar no modelo?', { longo: true }); if (corpo.obs == null) return; }
+  if (nome === 'aprovar' && !(await confirmar(ehModelo ? `O diretor aprovou o modelo do adesivo do pedido #${id} no WhatsApp? Ele segue para o orçamento da gráfica.` : `O diretor aprovou o pedido #${id} no WhatsApp? As partes seguem para confirmar no sistema.`, { titulo: ehModelo ? 'Modelo aprovado' : 'Aprovar pedido', ok: 'Sim, aprovou' }))) return;
+  if (nome === 'recusar_modelo') { corpo.obs = await pedirTexto('Ajuste no modelo #' + id, 'O que o diretor pediu para mudar no modelo?', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'orcamento_recusado') { corpo.obs = await pedirTexto('Orçamento recusado #' + id, 'Motivo (opcional). O pedido volta para o modelo.', { longo: true, obrigatorio: false }); if (corpo.obs == null) return; }
   if (nome === 'orcamento_ok' && !(await confirmar(`O diretor aprovou o orçamento da gráfica do pedido #${id}? O adesivo vai para produção, com previsão de chegada em 7 dias.`, { titulo: 'Orçamento aprovado', ok: 'Sim, aprovou' }))) return;
   if (nome === 'chegou' && !(await confirmar(`O adesivo do pedido #${id} chegou na sala? Ele passa a seguir como Folder.`, { titulo: 'Chegou na sala', ok: 'Chegou' }))) return;
@@ -596,7 +653,7 @@ async function acao(id, nome, parte) {
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : corpo.imprimir ? 'Pedido aprovado. A equipe vai imprimir o espelho.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', impresso: 'Pronto. O aviso de impressão saiu.', recusar_modelo: 'Ajuste pedido. Voltou para a equipe.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
+    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', recusar_modelo: 'Ajuste registrado. Corrija o modelo e anexe de novo.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -605,7 +662,12 @@ async function acao(id, nome, parte) {
 // cache dos detalhes já abertos; cliques repetidos não abrem várias janelas; atualização troca só o conteúdo
 const cacheDet = new Map();
 let detPedido = 0;
-async function buscarDetalhe(id) { const s = await chamar('solicitacoes/' + id); cacheDet.set(+id, s); return s; }
+async function buscarDetalhe(id) {
+  const s = await chamar('solicitacoes/' + id + (emVisao() ? '?modo=visao' : ''));
+  cacheDet.set(+id, s);
+  if (!emVisao() && (s.avisos || []).some((a) => !a.lido_em)) setTimeout(carregarAvisos, 300); // abriu: os avisos desse pedido contam como lidos
+  return s;
+}
 function cacheValido(id) { // só usa o cache se o pedido não mudou desde então
   const c = cacheDet.get(+id), l = todas.find((x) => x.id === +id);
   return c && (!l || l.atualizado_em === c.atualizado_em) ? c : null;
@@ -633,25 +695,25 @@ async function abrirDetalhe(id) {
   } catch (e) { if (meu === detPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
 }
 function desenharDetalhe(s) {
-  {
-    const t = s.tecnico || {};
-    const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
+  if (emVisao()) return desenharDetalheVisao(s);
+  const t = s.tecnico || {};
+  const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
+      ${faixaTravaHTML(s)}
       ${passosHTML(s, botoesProxPasso(s))}
-      ${avisoImpressaoHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
+      ${avisosPedidoHTML(s)}
       <div class="grade">
         <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
         ${t.gm ? `<div class="campo"><div class="rot">GM</div><div class="val">${esc(t.gm)}</div></div>` : ''}
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
-        <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando a diretoria'}</div></div>
+        <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando aprovação'}</div></div>
         <div class="campo"><div class="rot">Responsável pelo envio</div><div class="val">${esc(s.responsavel_nome || 'Ninguém assumiu')}</div></div>
         ${s.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(s.data_necessaria)}</div></div>` : ''}
       </div>
       ${s.clientes.map(blocoCliente).join('')}
+      ${feedbackPainelHTML(s)}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(s.observacao)}</p>` : ''}
-      ${s.contestacao ? `<div class="aviso contestado" style="margin-top:1.25rem"><b>O técnico contestou o espelho:</b> ${esc(s.contestacao.texto)}<br><span class="sub">${esc(s.contestacao.quem || '')} · ${fmtDataHora(s.contestacao.quando)}</span>
-        ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${espelhoHTML(s)}
       ${arteHTML(s)}
       ${andamentoHTML(s)}
@@ -661,10 +723,59 @@ function desenharDetalhe(s) {
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}
       ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
-    $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
-    ligarAndamento(s, c);
-    ligarSeparacao(s, c);
-  }
+  $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+  $$('[data-vg]', c).forEach((b) => (b.onclick = () => avisoVG(s.id, b.dataset.vg)));
+  ligarAndamento(s, c);
+  ligarSeparacao(s, c);
+}
+// feedback do teste que o técnico mandou depois da entrega
+function feedbackPainelHTML(s) {
+  const cls = (s.clientes || []).filter((c) => c.feedback);
+  const falta = s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue') && (s.clientes || []).some((c) => !c.feedback && ['teste', 'prospeccao', 'demonstracao', 'reposicao'].includes(c.finalidade));
+  if (!cls.length && !falta) return '';
+  return `<span class="rot-campo" style="margin-top:1.5rem">Feedback do teste</span>
+    ${cls.map((c) => `<div class="fb-painel"><div><b>${esc(c.nome_cliente)}</b> <span class="fb-res ${c.feedback.resultado}">${c.feedback.resultado === 'aprovado' ? '✓ Aprovado' : '✕ Não aprovado'}</span> <span class="fb-est">${'★'.repeat(c.feedback.nota)}<span class="apag">${'★'.repeat(5 - c.feedback.nota)}</span></span></div>
+      ${c.feedback.comentario ? `<p class="sub" style="margin:.3rem 0 0">${esc(c.feedback.comentario)}</p>` : ''}<small class="sub">${esc(c.feedback.quem || '')} · ${fmtDataHora(c.feedback.quando)}</small></div>`).join('')}
+    ${falta ? '<p class="sub">Aguardando o técnico contar como foi o teste.</p>' : ''}`;
+}
+// Visão Geral: detalhes à esquerda; comentários e trava à direita (no celular, um embaixo do outro)
+function desenharDetalheVisao(s) {
+  const t = s.tecnico || {}, ativo = EM_ANDAMENTO.includes(s.status), n = passoVG(s);
+  const c = colocarNoModal(s.id, esc(s.tecnico_nome), `
+    <div class="vg-det">
+      <div class="vg-esq">
+        <div class="sub" style="margin-bottom:.75rem">#${s.id} · ${ROT_TIPO(s.tipo)} · feito ${fmtDataHora(s.criado_em)}${t.gm ? ' · GM ' + esc(t.gm) : ''}</div>
+        ${s.trava ? `<div class="faixa-tr grande"><b>🔒 Travado por ${esc(s.trava.quem)}</b>${esc(s.trava.motivo)}<small>${fmtDataHora(s.trava.quando)} · a equipe não avança as etapas até destravar</small></div>` : ''}
+        <div class="bloco-vg"><h4>Andamento</h4>${['recusado', 'cancelado'].includes(s.status) ? `<p><b>${STATUS[s.status]}</b>${s.motivo_recusa ? ' — ' + esc(s.motivo_recusa) : ''}</p>` : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>
+          <div class="etp"><span>${esc(etapaVG(s))}</span><span>${n}/5</span></div>`}
+          ${s.aprovado_por ? `<p class="sub" style="margin-top:.4rem">Aprovado · ${esc(s.aprovado_por)} · ${fmtDataHora(s.aprovado_em)}</p>` : ''}
+          ${s.responsavel_nome ? `<p class="sub">Com ${esc(s.responsavel_nome)} na equipe</p>` : ''}</div>
+        ${s.clientes.map(blocoCliente).join('')}
+        ${feedbackPainelHTML(s)}
+        ${s.observacao ? `<div class="bloco-vg"><h4>Observação do técnico</h4><p>${esc(s.observacao)}</p></div>` : ''}
+        ${(s.anexos || []).filter((x) => x.tipo === 'modelo').slice(0, 1).map((x) => `<div class="bloco-vg"><h4>Modelo do adesivo</h4><div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b></span><button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button></div></div>`).join('')}
+        <details class="hist-vg"><summary>Histórico do pedido</summary>${historicoHTML(s.historico)}</details>
+      </div>
+      <div class="vg-dir">
+        <h3>Comentários e trava</h3>
+        <p class="sub">Só a equipe Institucional vê. O técnico não vê.</p>
+        ${(s.avisos || []).map((a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}</div>`).join('') || '<p class="sub vazio-c">Nenhum comentário ainda.</p>'}
+        <textarea id="vg-txt" rows="3" placeholder="Escreva um comentário para a equipe…"></textarea>
+        <button class="pilula escura cheia peq" id="vg-com">💬 Comentar como ${esc(nomeCurto(quemAgora()))}</button>
+        <div class="vg-trava">${s.trava ? `<p class="sub">Este pedido está <b class="verm">travado</b>. A equipe não consegue avançar as etapas até destravar.</p><button class="pilula contorno cheia peq" data-vg="destrava">🔓 Destravar</button>`
+          : ativo ? `<p class="sub">Precisa segurar o pedido? A trava impede a equipe de avançar as etapas até alguém destravar.</p><button class="pilula contorno cheia peq trava" data-vg="trava">🔒 Travar andamento</button>` : ''}</div>
+      </div>
+    </div>`, ROT_TIPO(s.tipo));
+  $('.modal', $('#modal')).classList.add('largo');
+  $$('[data-vg]', c).forEach((b) => (b.onclick = () => avisoVG(s.id, b.dataset.vg)));
+  $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
+  $('#vg-com', c).onclick = async (e) => {
+    const texto = $('#vg-txt', c).value.trim();
+    if (!texto) { $('#vg-txt', c).focus(); return toast('Escreva o comentário.', 'erro'); }
+    const b = e.currentTarget; b.disabled = true;
+    try { await chamar(`solicitacoes/${s.id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto, modo: 'visao' } }); cacheDet.delete(s.id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao(); abrirDetalhe(s.id); }
+    catch (er) { tratarErro(er); b.disabled = false; }
+  };
 }
 async function exportar() {
   try {
@@ -973,12 +1084,12 @@ function mostrarPins(novos, atualizados = 0) {
 }
 
 async function telaUsuarios() {
-  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, diretoria e administradores do painel. Todos os diretores aprovam qualquer pedido.', '',
+  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e o acesso Visão Geral (um login só, com a mesma senha, para o Spini e o Neidson acompanharem os pedidos).', '',
     `<div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
-    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="diretor">Diretor (aprova)</option><option value="admin">Administrador</option></select></div>
+    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="visao">Visão Geral (diretores, só acompanha)</option><option value="admin">Administrador</option></select></div>
 
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
@@ -997,12 +1108,12 @@ async function telaUsuarios() {
     const souSupremo = !!(us.find((u) => u.id === eu.id) || {}).supremo;
     if (!souSupremo) { const op = $('#u-papel option[value="admin"]'); if (op) op.remove(); } // só o administrador principal cria administradores
     const apagado = (u) => (u.ativo ? '' : ' style="opacity:.5"');
-    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretor' };
+    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral', diretor: 'Diretor (cargo antigo)' };
     // quem pode trocar o cargo: ninguém mexe no principal nem no próprio; cargo de adm (dar ou tirar) só o principal
     const cargoHTML = (u) => {
       const rot = NOMES_PAPEL[u.papel] + (u.supremo ? ' · principal' : '');
-      if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo)) return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
-      const ops = souSupremo ? ['equipe', 'diretor', 'admin'] : ['equipe', 'diretor'];
+      if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo) || u.papel === 'diretor') return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
+      const ops = souSupremo ? ['equipe', 'visao', 'admin'] : ['equipe', 'visao'];
       return `<select class="sel-cargo" data-cargo="${u.id}" data-nome="${esc(u.nome)}" data-atual="${u.papel}" aria-label="Cargo de ${esc(u.nome)}">${ops.map((k) => `<option value="${k}" ${k === u.papel ? 'selected' : ''}>${NOMES_PAPEL[k]}</option>`).join('')}</select>${u.ativo ? '' : ' <span class="sub">· inativo</span>'}`;
     };
     const mexe = (u) => !u.supremo || souSupremo; // a conta do principal só ele mexe
@@ -1199,7 +1310,7 @@ async function desenharCfgEmail() {
   try {
     const c = await chamar('config/email');
     box.innerHTML = `<div class="topo-b"><h3>Avisos por e-mail</h3></div>
-      <p class="sub">Solicitação nova, pedido aprovado ou recusado, espelho contestado e entrega com problema vão para <b>${esc(c.para)}</b>.</p>
+      <p class="sub">Solicitação nova e entrega com problema vão para <b>${esc(c.para)}</b>.</p>
       ${c.chave ? '' : '<div class="aviso" style="margin:.75rem 0">A chave do Resend ainda não foi colocada no Cloudflare (RESEND_API_KEY). Sem ela, nenhum e-mail sai, mesmo ligado.</div>'}
       <div class="cfg-linha">
         <button type="button" class="chave ${c.ativo ? 'ligada' : ''}" id="cfg-chave" role="switch" aria-checked="${c.ativo}"><span></span></button>
