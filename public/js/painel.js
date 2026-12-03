@@ -320,7 +320,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(q.split(' ')[0]) : ''; } catch { return ''; } })()}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -352,7 +352,7 @@ const PROX = {
 // diretor pediu o espelho impresso: faixa simples para a equipe imprimir e marcar como deixado na mesa
 function avisoImpressaoHTML(s) {
   if (!s.imprimir || ['recusado', 'cancelado'].includes(s.status)) return '';
-  const quem = (s.imprimir.quem || 'O diretor').split(' ')[0];
+  const quem = s.imprimir.quem ? nomeCurto(s.imprimir.quem) : 'O diretor';
   const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
   return `<div class="aviso-impr"><span><span class="ic">🖨</span><b>${esc(quem)} aprovou e pediu o espelho impresso na mesa dele.</b></span>
     ${ehEquipe() ? `<span class="bts">${esp ? `<button class="pilula escura peq" data-imprimir="${esp.id}">Imprimir agora</button>` : ''}<button class="pilula clara peq" data-a="impresso">Já deixei na mesa</button></span>` : ''}</div>`;
@@ -559,7 +559,7 @@ async function acao(id, nome, parte) {
   if (nome === 'aprovar') {
     // com espelho anexado, o diretor pode pedir o espelho impresso na mesa dele (caixinha desmarcada por padrão)
     const det = cacheDet.get(+id) || sx;
-    const temEsp = !ehModelo && (det.anexos || []).some((x) => x.tipo === 'espelho');
+    const temEsp = !ehModelo && det.podeImprimir && (det.anexos || []).some((x) => x.tipo === 'espelho'); // só o Spini tem essa opção
     let imprimir = false;
     const marca = (e) => { if (e.target && e.target.id === 'chk-impr') imprimir = e.target.checked; };
     document.addEventListener('change', marca, true);
