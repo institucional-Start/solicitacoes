@@ -428,6 +428,12 @@ function divergencias(s, l) {
   const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => e.cx !== p.cx || e.un !== p.un);
   return { extras, faltam, qtd, total: extras.length + faltam.length + qtd.length };
 }
+// frete do espelho em destaque: FOB vem para a empresa e depois segue; CIF vai direto para a pessoa
+const FRETE_TXT = { FOB: 'A mercadoria vem para a nossa empresa e depois segue para o técnico.', CIF: 'Envio direto para a pessoa, saindo da fábrica.' };
+function freteHTML(f) {
+  if (!FRETE_TXT[f]) return '';
+  return `<div class="frete-faixa ${f.toLowerCase()}"><span class="selo">${f}</span><span><b>Frete ${f}</b><small>${FRETE_TXT[f]}</small></span></div>`;
+}
 function resumoEspelhoHTML(s, x) {
   const l = x.leitura;
   if (!l) return '';
@@ -439,8 +445,9 @@ function resumoEspelhoHTML(s, x) {
       ${d.qtd.map(({ e, p }) => `<li><b>${esc(e.nome)}</b>: pedido ${qtdTxt(p.cx, p.un)}, espelho ${qtdTxt(e.cx, e.un, e.volUn)}</li>`).join('')}</ul></div>`
     : `<div class="confere">Confere com o pedido do técnico: mesmos itens e quantidades.</div>`;
   return `<div class="res-esp">
-    <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao), l.frete && 'frete ' + esc(l.frete)].filter(Boolean).join(' · ')}</small></div>
+    <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao)].filter(Boolean).join(' · ')}</small></div>
       <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button></div>
+    ${freteHTML(l.frete)}
     ${av}
     <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
     <tbody>${l.itens.map((it) => `<tr><td class="mono">${it.cod}</td><td>${esc(it.nome)}</td><td class="c">${esc(it.vol)}</td><td class="num">${fmtQtd(it.qtd)}</td><td class="num">${brl(it.unit)}</td><td class="num"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
@@ -537,7 +544,8 @@ function barraAprovacaoHTML(s) {
   const info = !s.st_cif ? 'Pedido só de Folder (sem espelho).'
     : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
     : 'Confira os valores no espelho do orçamento.';
-  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
+  const fr = l && FRETE_TXT[l.frete] ? `<span class="chip-frete ${l.frete.toLowerCase()}">FRETE ${l.frete}</span> ` : '';
+  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
     <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
 }
 async function excluirSolicitacao(id) {

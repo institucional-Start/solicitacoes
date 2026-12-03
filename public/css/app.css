@@ -748,3 +748,12 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .est-cel input{padding:.5rem .6rem;text-align:center}
 .chip:disabled{opacity:.45;cursor:not-allowed}
 .chip .n{font-weight:400;opacity:.7;font-size:.85em}
+
+/* frete do espelho em destaque (FOB laranja, CIF azul) */
+.frete-faixa{display:flex;align-items:center;gap:.85rem;margin:.75rem 1.1rem .25rem;padding:.75rem .95rem;border-radius:1rem;border:1.5px solid}
+.frete-faixa .selo{flex:none;font-weight:800;font-size:1.05rem;letter-spacing:.04em;padding:.45rem .85rem;border-radius:.7rem;color:#fff}
+.frete-faixa b{display:block;font-size:.9rem}.frete-faixa small{display:block;font-size:.76rem;opacity:.85;margin-top:.1rem}
+.frete-faixa.fob{background:#fff4ea;border-color:rgba(214,100,0,.35);color:#6b2c00}.frete-faixa.fob .selo{background:#d4610a}
+.frete-faixa.cif{background:#eef4ff;border-color:rgba(30,58,138,.3);color:#1e3a8a}.frete-faixa.cif .selo{background:#1e3a8a}
+.chip-frete{display:inline-block;margin-right:.2rem;font-size:.66rem;font-weight:800;letter-spacing:.05em;padding:.12rem .45rem;border-radius:.4rem;color:#fff;vertical-align:middle}
+.chip-frete.fob{background:#d4610a}.chip-frete.cif{background:#1e3a8a}
