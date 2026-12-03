@@ -20,5 +20,5 @@ CREATE INDEX IF NOT EXISTS idx_anexo_sol ON anexos(solicitacao_id);
 CREATE TABLE IF NOT EXISTS clientes_novos ( id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, cnpj TEXT, cidade TEXT, contato TEXT, telefone TEXT, origem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) );
 
 CREATE TABLE IF NOT EXISTS estoque_camisetas ( modelo TEXT NOT NULL, tamanho TEXT NOT NULL, qtd INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (modelo, tamanho) );
-CREATE TABLE IF NOT EXISTS avisos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT, quem TEXT NOT NULL, origem TEXT, lido_em TEXT, lido_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) );
+CREATE TABLE IF NOT EXISTS avisos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT, quem TEXT NOT NULL, origem TEXT, lido_em TEXT, lido_por TEXT, tratado_em TEXT, tratado_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) );
 CREATE INDEX IF NOT EXISTS idx_aviso_sol ON avisos(solicitacao_id);

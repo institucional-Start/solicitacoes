@@ -184,6 +184,10 @@ async function garantirEsquema(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS avisos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT, quem TEXT NOT NULL, origem TEXT, lido_em TEXT, lido_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_aviso_sol ON avisos(solicitacao_id)'),
   ]);
+  // aviso tratado pela equipe: sai do cartão da tela inicial, mas continua no registro do pedido
+  const avc = (await db.prepare('PRAGMA table_info(avisos)').all()).results.map((c) => c.name);
+  const altAv = ['tratado_em', 'tratado_por'].filter((c) => !avc.includes(c)).map((c) => db.prepare(`ALTER TABLE avisos ADD COLUMN ${c} TEXT`));
+  if (altAv.length) await db.batch(altAv);
   // usuários: o banco antigo só aceitava os cargos admin/equipe/diretor; refaz a tabela para aceitar o acesso Visão Geral
   const tu = await db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='usuarios'").first();
   if (tu && /CHECK/i.test(tu.sql) && !/visao/.test(tu.sql)) {
@@ -708,7 +712,7 @@ async function rota(req, env, partes) {
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
       db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
-      db.prepare('SELECT id, tipo, texto, quem, origem, lido_em, lido_por, criado_em FROM avisos WHERE solicitacao_id=? ORDER BY id').bind(id),
+      db.prepare('SELECT id, tipo, texto, quem, origem, lido_em, lido_por, tratado_em, tratado_por, criado_em FROM avisos WHERE solicitacao_id=? ORDER BY id').bind(id),
     ]);
     // a equipe abriu o pedido (fora do modo Visão Geral): os avisos dele contam como lidos
     if (['equipe', 'admin'].includes(papel) && url.searchParams.get('modo') !== 'visao' && avs.results.some((a) => !a.lido_em))
@@ -918,12 +922,22 @@ async function rota(req, env, partes) {
     } else falha('Ação desconhecida.');
     return json({ ok: true });
   }
-  // avisos recentes da Visão Geral (cartão da tela inicial da equipe)
-  if (r0 === 'avisos' && m === 'GET') {
+  // avisos da Visão Geral ainda não tratados (cartão da tela inicial da equipe)
+  if (r0 === 'avisos' && !r1 && m === 'GET') {
     exigir(user, 'visao', 'equipe', 'admin');
     const r = await db.prepare(`SELECT a.id, a.solicitacao_id, a.tipo, a.texto, a.quem, a.origem, a.lido_em, a.criado_em, s.tecnico_nome, s.trava IS NOT NULL travado
-      FROM avisos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.criado_em > datetime('now','-30 days') ORDER BY a.id DESC LIMIT 40`).all();
+      FROM avisos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.tratado_em IS NULL ORDER BY a.id DESC LIMIT 60`).all();
     return json(r.results);
+  }
+  // a equipe marca o aviso como tratado: some do cartão e fica registrado no pedido
+  if (r0 === 'avisos' && r1 && r2 === 'tratar' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const a = await db.prepare('SELECT a.id, a.tipo, a.tratado_em, s.trava FROM avisos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!a) falha('Aviso não encontrado.', 404);
+    if (a.tratado_em) return json({ ok: true });
+    if (a.tipo === 'trava' && a.trava) falha('O pedido ainda está travado. Destrave primeiro e depois marque o aviso como tratado.');
+    await db.prepare("UPDATE avisos SET tratado_em=datetime('now'), tratado_por=?, lido_em=COALESCE(lido_em, datetime('now')), lido_por=COALESCE(lido_por, ?) WHERE id=?").bind(user.nome, user.nome, a.id).run();
+    return json({ ok: true });
   }
   // feedback do teste: depois da entrega, o técnico conta como o produto foi no cliente
   if (r0 === 'solicitacoes' && r1 && r2 === 'feedback' && m === 'POST') {

@@ -927,3 +927,9 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 @media (hover:hover){.tile-lancar:hover{transform:translateY(-2px);box-shadow:0 12px 26px rgba(11,22,51,.28)}}
 .eq-nums .tile-lancar{grid-column:1/-1}
 @media (min-width:768px){.eq-nums{grid-template-columns:1.3fr repeat(4,1fr)}.eq-nums .tile-lancar{grid-column:auto}}
+/* avisos: tratado */
+.av-lista .av-bts{display:flex;flex-direction:column;gap:.3rem;align-items:stretch;align-self:center;flex:none}
+.av-lista .av-bts .pilula{justify-content:center}
+.av-lista .av-trav{font-size:.66rem;font-weight:700;color:var(--vermelho);text-align:center;white-space:nowrap}
+.av-mais{font-size:.75rem;color:rgba(17,17,17,.5);text-align:center;padding:.4rem 0 .1rem}
+.msg .trat{display:block;margin-top:.35rem;font-size:.7rem;font-weight:600;color:var(--verde)}

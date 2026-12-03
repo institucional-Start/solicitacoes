@@ -26,6 +26,7 @@ function ITENS() {
   if (emVisao()) return [
     { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' },
     ...(ehVisao() ? [{ id: '__quem', rot: 'Trocar quem está acessando', soMenu: true }] : [{ id: '__sairvisao', rot: 'Voltar para a equipe' }]),
+    { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
   ];
   return [
@@ -34,6 +35,7 @@ function ITENS() {
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
     { id: '__senha', rot: 'Minha senha', soMenu: true },
+    { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
   ];
 }
@@ -46,6 +48,7 @@ function ir(id) {
   if (id === '__visao') { sessionStorage.setItem('modo_visao', '1'); filtroVG = 'andamento'; window.scrollTo(0, 0); return irPara('solicitacoes'); }
   if (id === '__sairvisao') { sessionStorage.removeItem('modo_visao'); window.scrollTo(0, 0); return irPara('solicitacoes'); }
   if (id === '__quem') return telaQuem();
+  if (id === '__trocar') return trocarUsuario();
   if (id === '__todos') { filtroVG = 'todos'; if (abaAtual !== 'solicitacoes' || !$('#vg-grade')) { irPara('solicitacoes'); setTimeout(() => irParaGrade(), 300); } else { desenharGradeVG(); irParaGrade(); } return; }
   irPara(id);
 }
@@ -64,9 +67,41 @@ function irPara(aba) {
 }
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral' };
 function acoesUsuario() {
-  if (ehVisao()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, { id: '__sair', rot: 'Sair' }];
-  if (emVisao()) return [{ id: '__sairvisao', rot: '← Voltar para a equipe' }, { id: '__sair', rot: 'Sair' }];
-  return [{ id: '__visao', rot: '👁 Modo Visão Geral', sub: 'Ver como os diretores e comentar ou travar com o seu nome', destaque: true }, { id: '__senha', rot: 'Trocar minha senha' }, { id: '__sair', rot: 'Sair' }];
+  const trocar = { id: '__trocar', rot: '⇄ Trocar de usuário' };
+  if (ehVisao()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
+  if (emVisao()) return [{ id: '__sairvisao', rot: '← Voltar para a equipe' }, trocar, { id: '__sair', rot: 'Sair' }];
+  return [{ id: '__visao', rot: '👁 Modo Visão Geral', sub: 'Ver como os diretores e comentar ou travar com o seu nome', destaque: true }, { id: '__senha', rot: 'Trocar minha senha' }, trocar, { id: '__sair', rot: 'Sair' }];
+}
+// trocar de acesso sem sair: janelinha de login (equipe/administrador ou a senha da Visão Geral)
+function trocarUsuario() {
+  const c = abrirModal('Trocar de usuário', `<form id="f-troca">
+    <div class="tabs-login"><button type="button" class="on" data-ab="equipe">Equipe Institucional</button><button type="button" data-ab="visao">Visão Geral</button></div>
+    <div id="tr-login-campo"><label>Login</label><input type="text" id="tr-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
+    <label>Senha</label><div class="campo-senha"><input type="password" id="tr-senha" autocomplete="current-password" placeholder="Digite a senha" required><button type="button" class="mostrar">Mostrar</button></div>
+    <p class="sub" style="margin-top:.6rem">Você sai de <b>${esc(nomeCurto(quemAgora() || eu.nome))}</b> e entra no outro acesso na hora.</p>
+    <div class="acoes">${pilula('Entrar', { tipo: 'submit', id: 'tr-ok' })}</div></form>`, { peq: true, sobr: 'Acesso' });
+  ligarMostrarSenha(c);
+  let vg = false;
+  $$('[data-ab]', c).forEach((b) => (b.onclick = () => {
+    vg = b.dataset.ab === 'visao';
+    $$('[data-ab]', c).forEach((x) => x.classList.toggle('on', x === b));
+    $('#tr-login-campo', c).classList.toggle('oculto', vg); $('#tr-login', c).required = !vg;
+    (vg ? $('#tr-senha', c) : $('#tr-login', c)).focus();
+  }));
+  setTimeout(() => $('#tr-login', c).focus(), 50);
+  $('#f-troca', c).onsubmit = async (e) => {
+    e.preventDefault();
+    const b = $('#tr-ok', c); b.disabled = true;
+    try {
+      const r = vg ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#tr-senha', c).value } })
+        : await api('login/painel', { metodo: 'POST', corpo: { login: $('#tr-login', c).value, senha: $('#tr-senha', c).value } });
+      token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
+      sessionStorage.removeItem('modo_visao'); cacheDet.clear(); filtroSt = null; soMeus = false; filtroVG = 'andamento';
+      clearInterval(timerAtualiza); fecharModal(); window.scrollTo(0, 0);
+      toast(vg ? 'Entrou na Visão Geral.' : `Agora você está como ${nomeCurto(eu.nome)}.`, 'ok');
+      irPara('solicitacoes');
+    } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
+  };
 }
 const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: emVisao() ? 'Visão Geral' : ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
   usuario: eu && { nome: quemAgora() || eu.nome, papel: ehVisao() ? 'Visão Geral' : emVisao() ? 'Modo Visão Geral' : ROT_PAPEL[eu.papel] || '', acoes: acoesUsuario() } });
@@ -282,8 +317,15 @@ async function carregarAvisos() {
     <ul class="rh-lista av-lista">${mostrar.map((a) => `<li data-id="${a.solicitacao_id}" class="${a.lido_em ? 'lido' : ''}">
       <span class="av-ic ${a.tipo}">${ICO_AVISO[a.tipo] || '💬'}</span>
       <span class="rh-t"><span class="av-tx">${textoAviso(a)}</span><small>${esc(a.quem)} · ${fmtDataHora(a.criado_em)}${a.lido_em ? ' · lido' : ''}</small></span>
-      <button class="pilula ${a.lido_em ? 'contorno' : 'escura'} peq">Abrir</button></li>`).join('') || '<li class="vazio">Nenhum aviso da Visão Geral nos últimos 30 dias.</li>'}</ul>`;
-  $$('li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
+      <span class="av-bts"><button class="pilula ${a.lido_em ? 'contorno' : 'escura'} peq" data-av-abrir>Abrir</button>
+        ${a.tipo === 'trava' && a.travado ? '<span class="av-trav" title="Destrave o pedido para poder marcar como tratado">🔒 travado</span>' : `<button class="pilula clara peq" data-av-tratar="${a.id}" title="Marcar como tratado">✓ Tratado</button>`}</span></li>`).join('') || '<li class="vazio">Nenhum aviso pendente da Visão Geral. 👍</li>'}</ul>
+    ${avisos.length > 5 ? `<div class="av-mais">+ ${avisos.length - 5} ${avisos.length - 5 === 1 ? 'aviso' : 'avisos'} pendente${avisos.length - 5 === 1 ? '' : 's'}</div>` : ''}`;
+  $$('li[data-id]', box).forEach((li) => (li.onclick = (e) => { if (!e.target.closest('[data-av-tratar]')) abrirDetalhe(+li.dataset.id); }));
+  $$('[data-av-tratar]', box).forEach((b) => (b.onclick = async (e) => {
+    e.stopPropagation(); b.disabled = true;
+    try { await chamar(`avisos/${b.dataset.avTratar}/tratar`, { metodo: 'POST', corpo: {} }); toast('Aviso marcado como tratado. Continua registrado no pedido.', 'ok'); cacheDet.clear(); carregarAvisos(); }
+    catch (er) { tratarErro(er); b.disabled = false; }
+  }));
 }
 
 // ================= Visão Geral (Spini, Neidson e a equipe no modo Visão Geral) =================
@@ -617,11 +659,13 @@ function faixaTravaHTML(s) {
     <small>${esc(s.trava.quem)} travou ${fmtDataHora(s.trava.quando)} · as etapas ficam paradas até destravar</small></div>
     <button class="pilula peq bt-destravar" data-vg="destrava" data-id="${s.id}">🔓 Destravar</button></div>`;
 }
+// uma linha do registro de avisos do pedido (com quem tratou, quando a equipe marcou)
+const msgAvisoHTML = (a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}${a.tratado_em ? `<span class="trat">✓ Tratado por ${esc(a.tratado_por || '')} · ${fmtDataHora(a.tratado_em)}</span>` : ''}</div>`;
 // comentários, travas e destravas da Visão Geral (a equipe vê no pedido; o técnico não)
 function avisosPedidoHTML(s, titulo = 'Comentários da Visão Geral') {
   const avs = s.avisos || [];
   if (!avs.length) return '';
-  return `<span class="rot-campo" style="margin-top:1.5rem">${titulo}</span><div class="av-pedido">${avs.map((a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}</div>`).join('')}</div>`;
+  return `<span class="rot-campo" style="margin-top:1.5rem">${titulo}</span><div class="av-pedido">${avs.map(msgAvisoHTML).join('')}</div>`;
 }
 async function excluirSolicitacao(id) {
   if (!(await confirmar(`Excluir a solicitação <b>#${id}</b> de vez? Somem os itens, os clientes, o histórico e o espelho anexado. Não dá para desfazer.<br><br>Se for só para parar o pedido e guardar o registro, use <b>Cancelar pedido</b>.`, { titulo: 'Excluir solicitação', ok: 'Excluir de vez', perigo: true }))) return;
@@ -757,7 +801,7 @@ function desenharDetalheVisao(s) {
       <div class="vg-dir">
         <h3>Comentários e trava</h3>
         <p class="sub">Só a equipe Institucional vê. O técnico não vê.</p>
-        ${(s.avisos || []).map((a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}</div>`).join('') || '<p class="sub vazio-c">Nenhum comentário ainda.</p>'}
+        ${(s.avisos || []).map(msgAvisoHTML).join('') || '<p class="sub vazio-c">Nenhum comentário ainda.</p>'}
         <textarea id="vg-txt" rows="3" placeholder="Escreva um comentário para a equipe…"></textarea>
         <button class="pilula escura cheia peq" id="vg-com">💬 Comentar como ${esc(nomeCurto(quemAgora()))}</button>
         <div class="vg-trava">${s.trava ? `<p class="sub">Este pedido está <b class="verm">travado</b>. A equipe não consegue avançar as etapas até destravar.</p><button class="pilula contorno cheia peq" data-vg="destrava">🔓 Destravar</button>`
