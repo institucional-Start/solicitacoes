@@ -934,3 +934,12 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 .av-mais{font-size:.75rem;color:rgba(17,17,17,.5);text-align:center;padding:.4rem 0 .1rem}
 .msg .trat{display:block;margin-top:.35rem;font-size:.7rem;font-weight:600;color:var(--verde)}
 input[type=date],input[type=time],input[type=month]{cursor:pointer}
+/* diretoria: pedidos esperando aprovação em destaque */
+.vg-n.destaque{background:#fff4cc}.vg-n.destaque b{color:#7a5700}
+.vg-card.aprovar{border:2px solid var(--amarelo);background:#fffdf3}
+.vg-card .bt-aprovar{margin-right:auto;cursor:pointer}
+.vg-card .faixa-cont{background:#fde8e6;color:var(--vermelho);border-radius:.8rem;padding:.45rem .7rem;font-size:.78rem;font-weight:600}
+.vg-det + .barra-aprova{margin-top:1rem}
+@media (min-width:860px){.vg-det{grid-template-columns:1.65fr 1fr}}
+.vg-esq .res-esp th,.vg-esq .res-esp td{padding-left:.55rem;padding-right:.55rem}
+.vg-esq .res-esp table{font-size:.78rem}

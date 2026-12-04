@@ -63,7 +63,7 @@ function ir(id) {
 }
 function montarCab(ativo, fixo) {
   const usuario = !eu || !token ? null : MODO_EQUIPE
-    ? { nome: eu.nome, papel: { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral' }[eu.papel] || '', acoes: [{ id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair' }] }
+    ? { nome: eu.nome, papel: { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[eu.papel] || '', acoes: [{ id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair' }] }
     : { nome: eu.nome, papel: eu.papel === 'GM' ? 'GM' : 'Técnico', acoes: [{ id: 'pin', rot: 'Trocar minha senha' }, { id: 'sair', rot: 'Sair' }] };
   return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo, usuario });
 }
@@ -104,10 +104,10 @@ function telaLogin() {
           <div class="rodape-l"><span>Seu nome não aparece ou esqueceu a senha? Fale com a equipe Institucional.</span></div>
         </form>
         <div class="acesso-equipe" id="acesso-equipe" data-r style="--y:12px;--d:600ms">
-          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e Visão Geral</b></span><span class="bola">${ICONES.diag}</span></button>
+          <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
-            <span class="sobr" id="eq-sobr">Equipe Institucional e Visão Geral</span>
-            <div class="tabs-login" role="tablist"><button type="button" class="on" data-aba="equipe" role="tab">Equipe Institucional</button><button type="button" data-aba="visao" role="tab">Visão Geral</button></div>
+            <span class="sobr" id="eq-sobr">Equipe Institucional e diretoria</span>
+            <div class="tabs-login" role="tablist"><button type="button" class="on" data-aba="equipe" role="tab">Equipe Institucional</button><button type="button" data-aba="visao" role="tab">Diretoria</button></div>
             <h2 id="eq-tit">Bem-vindo!</h2>
             <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel.</p>
             <div id="eq-login-campo"><label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
@@ -126,23 +126,23 @@ function telaLogin() {
     $('#f-login').classList.toggle('oculto', sim); $('#abrir-equipe').classList.toggle('oculto', sim);
     $('#f-equipe').classList.toggle('oculto', !sim);
     const box = $('#acesso-equipe'); box.classList.add('in'); box.classList.toggle('so-equipe', sim);
-    const sub = $('.cab .marca small'); if (sub) sub.textContent = sim ? 'Equipe e Visão Geral' : 'Área do técnico';
+    const sub = $('.cab .marca small'); if (sub) sub.textContent = sim ? 'Equipe e diretoria' : 'Área do técnico';
     if (sim) setTimeout(() => $('#l-login').focus(), 100); else $('#tec-login').focus();
     if (innerWidth < 1024) rolarPara(sim ? $('#f-equipe') : $('#f-login'));
   };
   $('#abrir-equipe').onclick = () => mostrarEquipe(true);
   $('#voltar-tec').onclick = () => mostrarEquipe(false);
   if (location.hash) history.replaceState(null, '', '/');
-  // aba fixa da Visão Geral: só a senha única (os diretores dizem quem são depois de entrar)
+  // aba fixa da Diretoria: só a senha única (os diretores dizem quem são depois de entrar)
   let abaVisao = false;
   const trocarAba = (vg) => {
     abaVisao = vg;
     $$('[data-aba]').forEach((b) => b.classList.toggle('on', (b.dataset.aba === 'visao') === vg));
     $('#eq-login-campo').classList.toggle('oculto', vg); $('#l-login').required = !vg;
-    $('#eq-tit').textContent = vg ? 'Visão Geral' : 'Bem-vindo!';
-    $('#eq-intro').textContent = vg ? 'Acesso de acompanhamento dos diretores. Digite a senha da Visão Geral.' : 'Entre com seu login e sua senha para acessar o painel.';
-    $('#eq-sobr').textContent = vg ? 'Acesso dos diretores' : 'Equipe Institucional e Visão Geral';
-    $('#eq-entrar span').textContent = vg ? 'Entrar na Visão Geral' : 'Entrar no painel';
+    $('#eq-tit').textContent = vg ? 'Diretoria' : 'Bem-vindo!';
+    $('#eq-intro').textContent = vg ? 'Acesso dos diretores para aprovar e acompanhar os pedidos. Digite a senha da diretoria.' : 'Entre com seu login e sua senha para acessar o painel.';
+    $('#eq-sobr').textContent = vg ? 'Acesso dos diretores' : 'Equipe Institucional e diretoria';
+    $('#eq-entrar span').textContent = vg ? 'Entrar como diretor' : 'Entrar no painel';
     $('#l-senha').value = ''; setTimeout(() => (vg ? $('#l-senha') : $('#l-login')).focus(), 50);
   };
   $$('[data-aba]').forEach((b) => (b.onclick = () => trocarAba(b.dataset.aba === 'visao')));
@@ -236,7 +236,7 @@ async function telaInicio() {
     const n = (f) => minhas.filter(f).length;
     const and = n((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
     desenharResumoTec();
-    $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A equipe Institucional prepara e envia.';
+    $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
     $('#nums').innerHTML = [
       [n((s) => ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)), 'Em preparação', 'amarelo'],
       [n((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), 'Aprovadas, a caminho', ''],
@@ -287,6 +287,21 @@ function linhaSol(s, k) {
     <span class="bola-seta">${ICONES.diag}</span>
   </div></li>`;
 }
+// espelho do orçamento: o técnico confere o que a equipe lançou e pode contestar até a aprovação
+function espelhoTecHTML(s) {
+  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
+  if (!s.st_cif) return '';
+  const podeContestar = lista.length && ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status);
+  const ct = s.contestacao;
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
+    <div class="espelho-box">
+      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${lista[0].id}" data-nome="${esc(lista[0].nome)}">Ver</button></div>`
+        : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
+      ${ct ? `<div class="aviso" style="margin-top:.75rem"><b>Você contestou:</b> ${esc(ct.texto)}<br><span class="sub">${fmtDataHora(ct.quando)} · a equipe foi avisada</span></div>` : ''}
+      ${podeContestar ? `<div class="acoes" style="margin-top:.75rem"><button class="pilula contorno peq" id="contestar">${ct ? 'Contestar de novo' : 'Algo errado? Contestar o espelho'}</button></div>` : ''}
+      <div id="esp-visor"></div>
+    </div>`;
+}
 // adesivo: o técnico vê o modelo que foi para a aprovação
 function modeloTecHTML(s) {
   if (!s.arte) return '';
@@ -297,6 +312,13 @@ function modeloTecHTML(s) {
 }
 function ligarEspelhoTec(s, raiz) {
   $$('[data-ver-esp]', raiz).forEach((v) => (v.onclick = () => abrirVisorPdf(+v.dataset.verEsp, v.dataset.nome, token)));
+  const c = $('#contestar', raiz);
+  if (c) c.onclick = async () => {
+    const texto = await pedirNaTela({ titulo: 'Contestar o espelho', texto: 'Conte o que está diferente do que você pediu. A equipe e a diretoria veem o aviso no pedido.', rotulo: 'O que está errado?', longo: true, ok: 'Enviar' });
+    if (texto == null) return;
+    try { await api(`solicitacoes/${s.id}/acao`, { metodo: 'POST', token, corpo: { acao: 'contestar', obs: texto } }); toast('Contestação enviada para a equipe.', 'ok'); verSolicitacao(s.id); }
+    catch (e) { tratarErro(e); }
+  };
 }
 // o técnico confirma a entrega de cada parte (CIF / Folder) e conta se faltou algo ou veio errado
 function entregaHTML(s) {
@@ -398,7 +420,7 @@ async function verSolicitacao(id) {
       </div>` : '<div style="height:1rem"></div>'}
       ${s.clientes.map(blocoCliente).join('')}
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação:</b> ${esc(s.observacao)}</p>` : ''}
-      ${modeloTecHTML(s)}
+      ${espelhoTecHTML(s)}${modeloTecHTML(s)}
       ${entregaHTML(s)}
       ${feedbackHTML(s)}
       <span class="rot-campo" style="margin-top:1.5rem">Andamento</span>
@@ -976,7 +998,7 @@ function telaOk(id, ids) {
     <div class="resumo-num h2 rev" style="font-size:${dois ? '3.5rem' : '4.5rem'};margin:.5rem 0">${linhas([dois ? ids.map((x) => '#' + x).join(' e ') : `#${id}`], 150)}</div>
     <h2 class="h2" data-r style="--d:250ms;font-size:1.75rem">${dois ? 'Pedidos recebidos!' : 'Pedido recebido!'}</h2>
     ${dois ? `<p class="sub" data-r style="--d:300ms;margin:.75rem auto 0;max-width:36ch">Seu pedido virou dois: <b>#${ids[0]}</b> com os banners, que seguem direto, e <b>#${ids[1]}</b> com os adesivos, que antes passam pela aprovação do modelo e pela gráfica.</p>` : ''}
-    <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar, separar e enviar os itens. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
+    <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar e separar os itens e, depois, a diretoria aprova. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
     <div class="acoes" data-r style="--d:450ms;justify-content:center">
       ${MODO_EQUIPE ? `<a class="pilula escura seta" href="/painel.html"><span>Ir para o painel</span><span class="bola">${ICONES.seta}</span></a><button class="pilula contorno" id="outra">Lançar outra</button>`
         : pilula('Ver minhas solicitações', { id: 'inicio', cls: 'escura' }) + '<button class="pilula contorno" id="outra">Fazer outro pedido</button>'}

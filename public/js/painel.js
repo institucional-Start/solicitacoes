@@ -1,4 +1,4 @@
-// Painel da equipe Institucional e do acesso Visão Geral (diretores) — estilo Lumora com cores Start
+// Painel da equipe Institucional e da diretoria (senha única do Spini e do Neidson) — estilo Lumora com cores Start
 let token = ler('tok_painel');
 let eu = ler('tok_painel_user');
 let abaAtual = 'solicitacoes';
@@ -9,12 +9,11 @@ const app = $('#app');
 
 const papel = () => (eu ? eu.papel : '');
 const ehEquipe = () => ['equipe', 'admin'].includes(papel());
-// Visão Geral: acesso só de acompanhamento (senha única do Spini e do Neidson). A equipe também pode trocar para esse modo.
-const ehVisao = () => papel() === 'visao';
-const emVisao = () => ehVisao() || (ehEquipe() && sessionStorage.getItem('modo_visao') === '1');
-const quemAgora = () => (ehVisao() ? eu.quem || '' : eu ? eu.nome : '');
+// Diretoria: entra com a senha única, diz quem é (Spini ou Neidson), aprova/recusa e comenta
+const ehDiretor = () => papel() === 'diretor';
+const quemAgora = () => (ehDiretor() ? eu.quem || '' : eu ? eu.nome : '');
 // separação e cópias para o Sankhya: só para a equipe Institucional
-const veOperacional = () => ['equipe', 'admin'].includes(papel()) && !emVisao();
+const veOperacional = () => ['equipe', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
@@ -23,9 +22,9 @@ function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirad
 
 function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
-  if (emVisao()) return [
+  if (ehDiretor()) return [
     { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' },
-    ...(ehVisao() ? [{ id: '__quem', rot: 'Trocar quem está acessando', soMenu: true }] : [{ id: '__sairvisao', rot: 'Voltar para a equipe' }]),
+    { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
     { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
   ];
@@ -45,8 +44,6 @@ function ir(id) {
   if (id === '__exportar') return exportar();
   if (id === '__senha') return trocarSenha();
   if (id === '__sair') return sair();
-  if (id === '__visao') { sessionStorage.setItem('modo_visao', '1'); filtroVG = 'andamento'; window.scrollTo(0, 0); return irPara('solicitacoes'); }
-  if (id === '__sairvisao') { sessionStorage.removeItem('modo_visao'); window.scrollTo(0, 0); return irPara('solicitacoes'); }
   if (id === '__quem') return telaQuem();
   if (id === '__trocar') return trocarUsuario();
   if (id === '__todos') { filtroVG = 'todos'; if (abaAtual !== 'solicitacoes' || !$('#vg-grade')) { irPara('solicitacoes'); setTimeout(() => irParaGrade(), 300); } else { desenharGradeVG(); irParaGrade(); } return; }
@@ -65,17 +62,16 @@ function irPara(aba) {
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
 }
-const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral' };
+const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
 function acoesUsuario() {
   const trocar = { id: '__trocar', rot: '⇄ Trocar de usuário' };
-  if (ehVisao()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
-  if (emVisao()) return [{ id: '__sairvisao', rot: '← Voltar para a equipe' }, trocar, { id: '__sair', rot: 'Sair' }];
-  return [{ id: '__visao', rot: '👁 Modo Visão Geral', sub: 'Ver como os diretores e comentar ou travar com o seu nome', destaque: true }, { id: '__senha', rot: 'Trocar minha senha' }, trocar, { id: '__sair', rot: 'Sair' }];
+  if (ehDiretor()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
+  return [{ id: '__senha', rot: 'Trocar minha senha' }, trocar, { id: '__sair', rot: 'Sair' }];
 }
-// trocar de acesso sem sair: janelinha de login (equipe/administrador ou a senha da Visão Geral)
+// trocar de acesso sem sair: janelinha de login (equipe/administrador ou a senha da diretoria)
 function trocarUsuario() {
   const c = abrirModal('Trocar de usuário', `<form id="f-troca">
-    <div class="tabs-login"><button type="button" class="on" data-ab="equipe">Equipe Institucional</button><button type="button" data-ab="visao">Visão Geral</button></div>
+    <div class="tabs-login"><button type="button" class="on" data-ab="equipe">Equipe Institucional</button><button type="button" data-ab="visao">Diretoria</button></div>
     <div id="tr-login-campo"><label>Login</label><input type="text" id="tr-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
     <label>Senha</label><div class="campo-senha"><input type="password" id="tr-senha" autocomplete="current-password" placeholder="Digite a senha" required><button type="button" class="mostrar">Mostrar</button></div>
     <p class="sub" style="margin-top:.6rem">Você sai de <b>${esc(nomeCurto(quemAgora() || eu.nome))}</b> e entra no outro acesso na hora.</p>
@@ -96,15 +92,15 @@ function trocarUsuario() {
       const r = vg ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#tr-senha', c).value } })
         : await api('login/painel', { metodo: 'POST', corpo: { login: $('#tr-login', c).value, senha: $('#tr-senha', c).value } });
       token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
-      sessionStorage.removeItem('modo_visao'); cacheDet.clear(); filtroSt = null; soMeus = false; filtroVG = 'andamento';
+      cacheDet.clear(); filtroSt = null; soMeus = false; filtroVG = '';
       clearInterval(timerAtualiza); fecharModal(); window.scrollTo(0, 0);
-      toast(vg ? 'Entrou na Visão Geral.' : `Agora você está como ${nomeCurto(eu.nome)}.`, 'ok');
+      toast(vg ? 'Entrou como diretor.' : `Agora você está como ${nomeCurto(eu.nome)}.`, 'ok');
       irPara('solicitacoes');
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
 }
-const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: emVisao() ? 'Visão Geral' : ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
-  usuario: eu && { nome: quemAgora() || eu.nome, papel: ehVisao() ? 'Visão Geral' : emVisao() ? 'Modo Visão Geral' : ROT_PAPEL[eu.papel] || '', acoes: acoesUsuario() } });
+const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
+  usuario: eu && { nome: quemAgora() || eu.nome, papel: ehDiretor() ? 'Diretoria' : ROT_PAPEL[eu.papel] || '', acoes: acoesUsuario() } });
 function ligar() {
   ligarCabecalho(app, ITENS(), ir);
   $$('.rodape [data-m]', app).forEach((b) => (b.onclick = () => ir(b.dataset.m)));
@@ -208,7 +204,7 @@ const GRUPOS = [
   ['todas', 'Todas', () => true],
 ];
 async function telaSolicitacoes() {
-  if (emVisao()) return telaVisao();
+  if (ehDiretor()) return telaVisao();
   if (!filtroSt) filtroSt = 'ativos';
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
   const primeiro = (eu.nome || '').split(' ')[0];
@@ -228,7 +224,7 @@ async function telaSolicitacoes() {
       <div class="eq-nums" id="eq-nums" data-r style="--y:12px;--d:350ms"></div>
       <div class="eq-cartoes" data-r style="--y:16px;--d:450ms">
         <div class="eq-cartao" id="resumo"></div>
-        <div class="eq-cartao avisos" id="avisos-box"><div class="rh-cab"><span>Avisos da Visão Geral</span></div><ul class="rh-lista"><li class="vazio">Carregando…</li></ul></div>
+        <div class="eq-cartao avisos" id="avisos-box"><div class="rh-cab"><span>Comentários da diretoria</span></div><ul class="rh-lista"><li class="vazio">Carregando…</li></ul></div>
       </div>
     </div>
   </section>
@@ -259,7 +255,7 @@ async function telaSolicitacoes() {
   desenharNums(); desenharLista(); desenharResumo(); carregarAvisos();
   timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes') { atualizarLista(true); carregarAvisos(); } }, 60000);
 }
-// topo da equipe: faixa de contadores + "Para assumir" (lado a lado com os avisos da Visão Geral)
+// topo da equipe: faixa de contadores + "Para assumir" (lado a lado com os comentários da diretoria)
 function desenharResumo() {
   const box = $('#resumo'); if (!box) return;
   const k = (f) => todas.filter(f).length;
@@ -284,7 +280,6 @@ function desenharResumo() {
   if (!lista.length) { lista = todas.filter((s) => EM_ANDAMENTO.includes(s.status)); vazio = 'Nenhum pedido em andamento.'; }
   const mostrar = lista.slice(0, 4);
   const botao = (s) => {
-    if (s.trava) return '<span class="tag-trava">🔒 Travado</span>';
     if (!s.responsavel_id && EM_ANDAMENTO.includes(s.status)) return `<button class="pilula escura peq" data-rh-ac="assumir" data-id="${s.id}">Assumir</button>`;
     return badge(s.status);
   };
@@ -299,9 +294,9 @@ function desenharResumo() {
   $$('[data-rh-ac]', box).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); acao(+b.dataset.id, b.dataset.rhAc); }));
   $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => abrirDetalhe(+li.dataset.id)));
 }
-// ---------- avisos da Visão Geral (comentários e travas) ----------
+// ---------- comentários da diretoria (cartão da equipe) ----------
 let avisos = [];
-const ICO_AVISO = { trava: '🔒', comentario: '💬', destrava: '🔓' };
+const ICO_AVISO = { trava: '🔒', comentario: '💬', destrava: '🔓' }; // trava/destrava: registros antigos
 function textoAviso(a) {
   const t = (a.tecnico_nome || '').split(' ').slice(0, 2).join(' ');
   if (a.tipo === 'trava') return `<b>#${a.solicitacao_id} ${esc(t)} travado</b> — ${esc(a.texto || '')}`;
@@ -313,12 +308,12 @@ async function carregarAvisos() {
   try { avisos = await chamar('avisos'); } catch { return; }
   const novos = avisos.filter((a) => !a.lido_em).length;
   const mostrar = avisos.slice(0, 5);
-  box.innerHTML = `<div class="rh-cab"><span>Avisos da Visão Geral</span>${novos ? `<span class="novos">${novos} ${novos === 1 ? 'novo' : 'novos'}</span>` : ''}</div>
+  box.innerHTML = `<div class="rh-cab"><span>Comentários da diretoria</span>${novos ? `<span class="novos">${novos} ${novos === 1 ? 'novo' : 'novos'}</span>` : ''}</div>
     <ul class="rh-lista av-lista">${mostrar.map((a) => `<li data-id="${a.solicitacao_id}" class="${a.lido_em ? 'lido' : ''}">
       <span class="av-ic ${a.tipo}">${ICO_AVISO[a.tipo] || '💬'}</span>
       <span class="rh-t"><span class="av-tx">${textoAviso(a)}</span><small>${esc(a.quem)} · ${fmtDataHora(a.criado_em)}${a.lido_em ? ' · lido' : ''}</small></span>
       <span class="av-bts"><button class="pilula ${a.lido_em ? 'contorno' : 'escura'} peq" data-av-abrir>Abrir</button>
-        ${a.tipo === 'trava' && a.travado ? '<span class="av-trav" title="Destrave o pedido para poder marcar como tratado">🔒 travado</span>' : `<button class="pilula clara peq" data-av-tratar="${a.id}" title="Marcar como tratado">✓ Tratado</button>`}</span></li>`).join('') || '<li class="vazio">Nenhum aviso pendente da Visão Geral. 👍</li>'}</ul>
+        <button class="pilula clara peq" data-av-tratar="${a.id}" title="Marcar como tratado">✓ Tratado</button></span></li>`).join('') || '<li class="vazio">Nenhum comentário pendente da diretoria. 👍</li>'}</ul>
     ${avisos.length > 5 ? `<div class="av-mais">+ ${avisos.length - 5} ${avisos.length - 5 === 1 ? 'aviso' : 'avisos'} pendente${avisos.length - 5 === 1 ? '' : 's'}</div>` : ''}`;
   $$('li[data-id]', box).forEach((li) => (li.onclick = (e) => { if (!e.target.closest('[data-av-tratar]')) abrirDetalhe(+li.dataset.id); }));
   $$('[data-av-tratar]', box).forEach((b) => (b.onclick = async (e) => {
@@ -328,9 +323,9 @@ async function carregarAvisos() {
   }));
 }
 
-// ================= Visão Geral (Spini, Neidson e a equipe no modo Visão Geral) =================
-let filtroVG = 'andamento', buscaVG = '';
-// cada pedido em 5 passos simples para quem só acompanha
+// ================= Diretoria (Spini e Neidson, senha única) =================
+let filtroVG = '', buscaVG = '';
+// cada pedido em 5 passos simples para quem acompanha
 const PASSOS_VG = ['Pedido feito', 'Lançado', 'Aprovado', 'Em carregamento', 'Entregue'];
 function passoVG(s) {
   if (s.status === 'concluido') return 5;
@@ -342,13 +337,14 @@ function passoVG(s) {
 function etapaVG(s) {
   if (s.status === 'recusado') return 'Recusado';
   if (s.status === 'cancelado') return 'Cancelado';
+  if (s.status === 'aguardando_aprovacao') return s.arte === 'aprov_modelo' ? 'Modelo do adesivo para a sua aprovação' : 'Aguardando a sua aprovação';
   if (s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status)) return 'Adesivo · ' + ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)];
-  return { 1: 'Pedido feito · aguardando lançamento', 2: 'Lançado · aguardando aprovação', 3: 'Aprovado · confirmando no sistema', 4: 'Em carregamento', 5: 'Entregue' }[passoVG(s)];
+  return { 1: 'Pedido feito · aguardando lançamento', 3: 'Aprovado · confirmando no sistema', 4: 'Em carregamento', 5: 'Entregue' }[passoVG(s)];
 }
 const fbDe = (s) => (s.fb_resumo ? s.fb_resumo.split(',').map((x) => { const [r, n] = x.split('|'); return { r, n: +n }; }) : []);
 const GRUPOS_VG = [
+  ['aprovar', 'Para aprovar', (s) => s.status === 'aguardando_aprovacao'],
   ['andamento', 'Em andamento', (s) => EM_ANDAMENTO.includes(s.status)],
-  ['travados', 'Travados', (s) => !!s.trava],
   ['comentados', 'Com comentário', (s) => s.n_coment > 0],
   ['entregues', 'Entregues', (s) => s.status === 'concluido'],
   ['todos', 'Todos', () => true],
@@ -356,44 +352,42 @@ const GRUPOS_VG = [
 function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 function irParaGrade() { const g = $('#vg-sec'); if (g) rolarPara(g); }
 async function telaVisao() {
-  if (ehVisao() && !eu.quem) return telaQuem();
+  if (!eu.quem) return telaQuem();
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
-  const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, trav = todas.filter((s) => s.trava).length;
+  const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, apr = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
+  if (!filtroVG) filtroVG = apr ? 'aprovar' : 'andamento';
   const nome = (quemAgora() || '').split(' ')[0];
   app.innerHTML = `
-  ${ehVisao() ? '' : `<div class="faixa-modo">👁 <span>Você está no <b>modo Visão Geral</b> como <b>${esc(nomeCurto(eu.nome))}</b> · comentários e travas saem com o seu nome</span><button class="pilula clara peq" id="sair-modo">← Voltar para a equipe</button></div>`}
   <section class="hero hero-eq vg" id="hero">
     <div class="orbe a"></div><div class="orbe b"></div><div class="vinheta"></div>
     ${cab(false)}
     <div class="shell conteudo-eq">
-      <span class="sobr" data-r style="--d:200ms">Visão Geral · acompanhamento</span>
-      <h1 class="titulo-hero eq rev">${linhas([`${saudacao()}, ${esc(nome)}.`, `<em>${and} ${and === 1 ? 'pedido' : 'pedidos'} em andamento</em>${trav ? `, ${trav} ${trav === 1 ? 'travado' : 'travados'}.` : '.'}`], 250)}</h1>
+      <span class="sobr" data-r style="--d:200ms">Diretoria · aprovação e acompanhamento</span>
+      <h1 class="titulo-hero eq rev">${linhas([`${saudacao()}, ${esc(nome)}.`, apr ? `<em>${apr} ${apr === 1 ? 'pedido esperando' : 'pedidos esperando'} sua aprovação.</em>` : `Nada para aprovar agora. <em>${and} em andamento.</em>`], 250)}</h1>
       <div class="vg-nums" id="vg-nums" data-r style="--y:12px;--d:400ms"></div>
     </div>
   </section>
   <section class="shell secao" id="vg-sec" style="padding-top:2rem">
     <div class="cab-secao vg-cab"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2>
-      <p class="sub" style="margin-top:.5rem">Os mais novos primeiro. Toque em um pedido para ver tudo, comentar ou travar.</p></div>
+      <p class="sub" style="margin-top:.5rem">Os mais novos primeiro. Toque em um pedido para ver tudo, aprovar ou comentar.</p></div>
       <input type="search" id="vg-busca" placeholder="Buscar técnico, cliente ou nº…" value="${esc(buscaVG)}" class="vg-busca"></div>
     <div class="chips" id="vg-filtros" style="margin-bottom:1.25rem"></div>
     <div class="vg-grade" id="vg-grade"></div>
   </section>`;
   ligar();
-  const sm = $('#sair-modo'); if (sm) sm.onclick = () => ir('__sairvisao');
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
   desenharNumsVG(); desenharGradeVG();
-  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && emVisao()) atualizarVisao(); }, 60000);
+  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && ehDiretor()) atualizarVisao(); }, 60000);
 }
 async function atualizarVisao() { try { todas = await chamar('solicitacoes'); desenharNumsVG(); desenharGradeVG(); } catch (e) { /* tenta de novo depois */ } }
 function desenharNumsVG() {
   const box = $('#vg-nums'); if (!box) return;
   const k = (f) => todas.filter(f).length, sem = Date.now() - 7 * 864e5;
   const n = [
+    ['aprovar', 'Esperando sua aprovação', k((s) => s.status === 'aguardando_aprovacao'), 'destaque'],
     ['andamento', 'Aguardando lançamento', k((s) => s.status === 'aguardando_lancamento'), ''],
-    ['andamento', 'Aguardando aprovação da equipe', k((s) => s.status === 'aguardando_aprovacao'), ''],
     ['andamento', 'Aprovados, a caminho', k((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), ''],
     ['entregues', 'Entregues nos últimos 7 dias', k((s) => s.status === 'concluido' && dt(s.atualizado_em) > sem), ''],
-    ['travados', 'Travados', k((s) => !!s.trava), 'alerta'],
   ];
   box.innerHTML = n.map(([f, r, v, c]) => `<button type="button" class="vg-n ${c && v ? c : ''}" data-f="${f}"><b class="tab">${v}</b><span>${r}</span></button>`).join('');
   $$('[data-f]', box).forEach((b) => (b.onclick = () => { filtroVG = b.dataset.f; desenharGradeVG(); irParaGrade(); }));
@@ -405,59 +399,52 @@ function desenharGradeVG() {
   const base = q ? todas.filter((s) => nq([s.id, s.tecnico_nome, s.clientes, s.tecnico_cod].join(' ')).includes(q)) : todas;
   $('#vg-filtros').innerHTML = GRUPOS_VG.map(([k, r, f]) => `<button class="chip ${filtroVG === k ? 'ativo' : ''}" data-k="${k}">${r}<span class="n">${base.filter(f).length}</span></button>`).join('');
   $$('#vg-filtros .chip').forEach((b) => (b.onclick = () => { filtroVG = b.dataset.k; desenharGradeVG(); }));
-  const lista = base.filter((GRUPOS_VG.find((g) => g[0] === filtroVG) || GRUPOS_VG[0])[2]);
-  box.innerHTML = lista.length ? lista.slice(0, 120).map(cardVG).join('') : '<div class="vazio vg-vazio">Nada por aqui neste filtro.</div>';
+  const lista = base.filter((GRUPOS_VG.find((g) => g[0] === filtroVG) || GRUPOS_VG[1])[2]);
+  box.innerHTML = lista.length ? lista.slice(0, 120).map(cardVG).join('') : `<div class="vazio vg-vazio">${filtroVG === 'aprovar' ? 'Nenhum pedido esperando a sua aprovação. 👍' : 'Nada por aqui neste filtro.'}</div>`;
   $$('.vg-card', box).forEach((el) => {
-    el.onclick = (e) => { if (!e.target.closest('button')) abrirDetalhe(+el.dataset.id); };
+    el.onclick = (e) => { if (!e.target.closest('[data-vg]')) abrirDetalhe(+el.dataset.id); };
     el.addEventListener('pointerdown', () => preCarregar(el.dataset.id), { once: true });
   });
-  $$('[data-vg]', box).forEach((b) => (b.onclick = () => avisoVG(+b.dataset.id, b.dataset.vg)));
+  $$('[data-vg]', box).forEach((b) => (b.onclick = () => comentarVG(+b.dataset.id)));
 }
 function cardVG(s) {
-  const n = passoVG(s), ativo = EM_ANDAMENTO.includes(s.status);
+  const n = passoVG(s), apr = s.status === 'aguardando_aprovacao';
   const its = (s.itens_resumo || '').split('¦').filter(Boolean).map((x) => { const [q, u, d] = x.split('|'); return `${fmtQtd(q)}${u === 'CX' ? ' CX' : '×'} ${esc(nomeLimpo(d))}`; });
   const fins = (s.finalidades || '').split(',').filter(Boolean).map(ROT_FIN).join(', ');
   const fb = fbDe(s);
   const ult = s.ult_coment ? s.ult_coment.split('¦') : null;
-  const t = s.trava;
-  return `<article class="vg-card ${t ? 'trav' : ''}" data-id="${s.id}" tabindex="0">
+  return `<article class="vg-card ${apr ? 'aprovar' : ''}" data-id="${s.id}" tabindex="0">
     <div class="l1"><span class="tab">#${s.id}</span><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span><span class="qd">${tempoDesde(s.criado_em)}</span></div>
     <div><h3>${esc(s.tecnico_nome)}</h3><div class="gm">${[s.papel === 'GM' ? 'GM' : '', s.regiao].filter(Boolean).map(esc).join(' · ')}</div></div>
     <div class="cli">${s.tipo === 'material' || s.tipo === 'ferramenta' ? 'Para o próprio técnico' : `<b>${esc(s.clientes || '')}</b>${fins ? ' · ' + esc(fins) : ''}`}</div>
     <div class="its">${its.join('<br>')}${s.n_itens > its.length ? `<small>+ ${s.n_itens - its.length} ${s.n_itens - its.length === 1 ? 'item' : 'itens'}</small>` : ''}</div>
-    ${t ? `<div class="faixa-tr"><b>🔒 Travado por ${esc(t.quem)}</b>${esc(t.motivo)}</div>` : ''}
-    ${!t && ult ? `<div class="coment"><b>💬 ${esc(ult[1])}:</b> ${esc(ult[0])}${s.n_coment > 1 ? ` <small>(+${s.n_coment - 1})</small>` : ''}</div>` : ''}
+    ${s.contestacao ? '<div class="faixa-cont">⚠ O técnico contestou o espelho</div>' : ''}
+    ${ult ? `<div class="coment"><b>💬 ${esc(ult[1])}:</b> ${esc(ult[0])}${s.n_coment > 1 ? ` <small>(+${s.n_coment - 1})</small>` : ''}</div>` : ''}
     ${['recusado', 'cancelado'].includes(s.status) ? '' : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>`}
     <div class="etp"><span>${esc(etapaVG(s))}${s.status === 'concluido' && s.tipo === 'amostra' ? (fb.length ? ` · <b class="fb-${fb[0].r}">${fb[0].r === 'aprovado' ? '✓ Teste aprovado' : '✕ Não aprovado'} ${'★'.repeat(fb[0].n)}</b>` : s.fb_faltam ? ' · aguardando feedback' : '') : ''}</span><span>${['recusado', 'cancelado'].includes(s.status) ? '' : n + '/5'}</span></div>
-    <div class="rod"><span class="q">Ver detalhes →</span>
-      <button class="pilula contorno peq" data-vg="comentario" data-id="${s.id}">💬 Comentar</button>
-      ${t ? `<button class="pilula contorno peq" data-vg="destrava" data-id="${s.id}">🔓 Destravar</button>` : ativo ? `<button class="pilula contorno peq" data-vg="trava" data-id="${s.id}">🔒 Travar</button>` : ''}</div>
+    <div class="rod">${apr ? '<span class="pilula verde peq bt-aprovar">Analisar e aprovar →</span>' : '<span class="q">Ver detalhes →</span>'}
+      <button class="pilula contorno peq" data-vg="comentario" data-id="${s.id}">💬 Comentar</button></div>
   </article>`;
 }
-// comentar, travar ou destravar (pela Visão Geral ou pela equipe)
-async function avisoVG(id, tipo) {
-  const quem = esc(nomeCurto(quemAgora()));
-  let texto = '';
-  if (tipo === 'comentario') { texto = await pedirNaTela({ titulo: `💬 Comentar · #${id}`, texto: `Só a equipe Institucional vê. O técnico não vê. Sai com o nome de <b>${quem}</b>.`, rotulo: 'Comentário', longo: true, ok: 'Comentar' }); if (texto == null) return; }
-  if (tipo === 'trava') { texto = await pedirNaTela({ titulo: `🔒 Travar andamento · #${id}`, texto: 'A equipe não vai conseguir avançar as etapas deste pedido até alguém destravar. Explique o motivo:', rotulo: 'Motivo da trava', longo: true, ok: '🔒 Travar pedido', perigo: true }); if (texto == null) return; }
-  if (tipo === 'destrava') { texto = await pedirNaTela({ titulo: `🔓 Destravar · #${id}`, texto: 'As etapas voltam a andar normalmente.', rotulo: 'Observação (opcional)', longo: true, obrigatorio: false, ok: 'Destravar' }); if (texto == null) return; }
+// comentário do diretor para a equipe (o técnico não vê)
+async function comentarVG(id) {
+  const texto = await pedirNaTela({ titulo: `💬 Comentar · #${id}`, texto: `Só a equipe Institucional vê. O técnico não vê. Sai com o nome de <b>${esc(nomeCurto(quemAgora()))}</b>.`, rotulo: 'Comentário', longo: true, ok: 'Comentar' });
+  if (texto == null) return;
   try {
-    await chamar(`solicitacoes/${id}/aviso`, { metodo: 'POST', corpo: { tipo, texto, modo: emVisao() ? 'visao' : '' } });
-    cacheDet.delete(id);
-    toast({ comentario: 'Comentário enviado para a equipe.', trava: 'Pedido travado.', destrava: 'Pedido destravado.' }[tipo], 'ok');
-    if (emVisao()) await atualizarVisao(); else { await atualizarLista(true); carregarAvisos(); }
+    await chamar(`solicitacoes/${id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto } });
+    cacheDet.delete(id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao();
     if ($('#modal') && +$('#modal').dataset.sol === id) abrirDetalhe(id);
-  } catch (e) { if (e.status === 409 && ehVisao() && !eu.quem) return telaQuem(); tratarErro(e); }
+  } catch (e) { if (e.status === 409 && !eu.quem) return telaQuem(); tratarErro(e); }
 }
-// acesso Visão Geral: quem está usando a senha única (o nome vai nos comentários e travas)
+// diretoria: quem está usando a senha única (o nome vai nas aprovações e comentários)
 function telaQuem() {
   clearInterval(timerAtualiza); fecharModal();
   const atual = eu.quem || '';
   app.innerHTML = `${cab(true)}
   <div class="shell tela-quem">
-    <span class="sobr borda" data-r>Visão Geral</span>
+    <span class="sobr borda" data-r>Diretoria</span>
     <h1 class="h2 rev" style="margin-top:1rem">${linhas(['Quem está', 'acessando?'], 100)}</h1>
-    <p class="sub" data-r style="--d:250ms;margin:.75rem 0 1.5rem">Seu nome vai aparecer nos comentários e travas que você fizer.</p>
+    <p class="sub" data-r style="--d:250ms;margin:.75rem 0 1.5rem">Seu nome vai aparecer nas aprovações, recusas e comentários que você fizer.</p>
     <div class="quem-lista">${['Spini', 'Neidson'].map((q, i) => `<button type="button" class="quem-op ${q === atual ? 'ativo' : ''}" data-q="${q}" data-r style="--y:12px;--d:${300 + i * 80}ms"><span class="av">${q[0]}</span><span class="tx"><b>${q}</b><small>Diretor</small></span><span class="ok">${ICONES.check}</span></button>`).join('')}</div>
     <p class="sub" style="margin-top:1.25rem;text-align:center">Dá para trocar depois no menu do seu nome.</p>
   </div>`;
@@ -466,6 +453,7 @@ function telaQuem() {
     try {
       const r = await chamar('visao/quem', { metodo: 'POST', corpo: { quem: b.dataset.q } });
       token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
+      cacheDet.clear(); filtroVG = '';
       toast(`Olá, ${b.dataset.q}!`, 'ok'); irPara('solicitacoes');
     } catch (e) { tratarErro(e); }
   }));
@@ -512,13 +500,13 @@ function linhaPainel(s, i) {
   const d = diasAte(s.primeira_data_teste);
   const ativo = ['aguardando_lancamento', 'aguardando_aprovacao', 'aprovado'].includes(s.status);
   const prazo = s.tipo === 'material' || s.tipo === 'ferramenta' || !s.primeira_data_teste ? '' : `<span class="${ativo && d <= 3 ? 'urgente' : ''}">${{ peca: 'Instalação', divulgacao: 'Para' }[s.tipo] || 'Teste'} <b class="${ativo && d <= 3 ? 'urgente' : ''}">${fmtData(s.primeira_data_teste)}${ativo && d >= 0 && d <= 7 ? ` · ${d === 0 ? 'hoje' : d === 1 ? 'amanhã' : 'em ' + d + ' dias'}` : ''}</b></span>`;
-  const travado = s.trava ? `<span class="tag-etapa travado">🔒 Travado por ${esc(s.trava.quem)}</span>` : '';
-  const etapas = travado + (EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '');
+  const contestado = s.contestacao ? '<span class="tag-etapa contestado">Espelho contestado</span>' : '';
+  const etapas = contestado + (EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '');
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -540,12 +528,31 @@ function acoesPossiveis(s) {
   if (papel() === 'admin') a.push('excluir'); // só o administrador apaga de vez
   return a;
 }
-// próximo passo de cada parte (CX / Folder). A CX é lançada no Sankhya e o espelho vai pelo WhatsApp para o diretor
+// próximo passo de cada parte (CX / Folder); a CX fica lançada sozinha quando o espelho é anexado
 const PROX = {
-  pedido: { cif: ['lancar', 'Marcar CX como lançada'], folder: ['lancar', 'Marcar Folder como separado'] },
+  pedido: { folder: ['lancar', 'Marcar Folder como separado'] },
   aprovado: { cif: ['confirmar', 'Confirmado no sistema'], folder: ['confirmar', 'Confirmado no sistema'] },
   confirmado: { cif: ['carregar', 'Liberar para carregamento'], folder: ['carregar', 'Liberar para carregamento'] },
 };
+// diretor pediu o espelho impresso: faixa simples para a equipe imprimir e marcar como deixado na mesa
+function avisoImpressaoHTML(s) {
+  if (!s.imprimir || ['recusado', 'cancelado'].includes(s.status)) return '';
+  const quem = s.imprimir.quem ? nomeCurto(s.imprimir.quem) : 'O diretor';
+  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho');
+  return `<div class="aviso-impr"><span><span class="ic">🖨</span><b>${esc(quem)} aprovou e pediu o espelho impresso na mesa dele.</b></span>
+    ${ehEquipe() ? `<span class="bts">${esp ? `<button class="pilula escura peq" data-imprimir="${esp.id}">Imprimir agora</button>` : ''}<button class="pilula clara peq" data-a="impresso">Já deixei na mesa</button></span>` : ''}</div>`;
+}
+async function imprimirPdf(id) {
+  try {
+    const url = await urlDoPdf(id, token);
+    const ant = $('#frame-impr'); if (ant) ant.remove();
+    const f = document.createElement('iframe');
+    f.id = 'frame-impr'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    f.src = url;
+    f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { window.open(url, '_blank'); } };
+    document.body.appendChild(f);
+  } catch (e) { tratarErro(e); }
+}
 // botões do próximo passo de cada parte, para a equipe, ao lado da barra de progresso
 function botoesProxPasso(s) {
   if (!veOperacional() || !EM_ANDAMENTO.includes(s.status)) return null;
@@ -553,8 +560,7 @@ function botoesProxPasso(s) {
   for (const p of partesDe(s)) {
     const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
     if (!prox || (p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala')) continue;
-    b[p] = s.trava ? `<button class="bt-lado travado" disabled title="Pedido travado pela Visão Geral">🔒 ${prox[1]}</button>`
-      : `<button class="bt-lado" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}<span class="bola">${ICONES.seta}</span></button>`;
+    b[p] = `<button class="bt-lado" data-parte="${p}" data-pa="${prox[0]}">${prox[1]}<span class="bola">${ICONES.seta}</span></button>`;
   }
   return Object.keys(b).length ? b : null;
 }
@@ -565,11 +571,11 @@ function andamentoHTML(s) {
     const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
     let corpo = '';
     const op = veOperacional();
-    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya, mande o espelho no grupo de amostras do WhatsApp para o diretor e marque a CX como lançada (botão no topo do pedido).</p>` : `<p class="sub">A equipe ainda vai lançar a parte CX no Sankhya.</p>`;
+    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya e anexe o <b>PDF do espelho do orçamento</b> acima. Ao anexar, a CX fica como lançada e o pedido vai para a aprovação da diretoria.</p>` : `<p class="sub">A equipe ainda vai anexar o espelho do orçamento.</p>`;
     const esperaArte = p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala';
     if (esperaArte) corpo += `<p class="sub">O adesivo ainda passa pela arte e pela gráfica. Quando chegar na sala, o Folder segue daqui.</p>`;
     else if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
-    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a resposta do diretor no WhatsApp${op ? ': quando ele responder, aprove ou recuse na barra embaixo' : ''}.</p>`;
+    if (et === 'lancado') corpo += `<p class="sub">Pronto. Aguardando a aprovação da diretoria.</p>`;
     if (et === 'carregamento') corpo += `<p class="sub">Aguardando o técnico confirmar a entrega.</p>`;
     const ent = s['entrega_' + p];
     if (et === 'entregue' && ent) corpo += `<div class="${ent.completo ? 'ok-entrega' : 'aviso'}">${ent.completo ? '<b>Entregue completo.</b>' : '<b>Entrega com problema.</b>'}
@@ -585,28 +591,81 @@ function andamentoHTML(s) {
   };
   return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
 }
-// espelhos anexados antes da mudança (agora o espelho vai pelo WhatsApp): só para consulta
-function espelhoHTML(s) {
-  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
-  if (!lista.length) return '';
-  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho anexado (antes da mudança)</span>
-    <div class="espelho-box">${lista.map((x) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}</small></span>
-      <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button></div>`).join('')}</div>`;
+// ---------- resumo do espelho: valores lidos do PDF do Sankhya + conferência com o que o técnico pediu ----------
+const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qtdTxt = (cx, un, volUn) => [cx ? `${fmtQtd(cx)} cx` : '', un ? `${fmtQtd(un)} ${(volUn || 'un').toLowerCase()}` : ''].filter(Boolean).join(' + ') || '0';
+function divergencias(s, l) {
+  const ped = new Map(), esp = new Map();
+  for (const i of (s.clientes || []).flatMap((c) => c.itens)) {
+    if (!i.cod_produto) continue;
+    const o = ped.get(i.cod_produto) || { cod: i.cod_produto, nome: i.descricao, cx: 0, un: 0, cif: false };
+    if (i.unidade === 'CX') o.cx += Number(i.qtd); else o.un += Number(i.qtd);
+    if (i.envio === 'CIF') o.cif = true;
+    ped.set(i.cod_produto, o);
+  }
+  for (const e of l.itens) {
+    const o = esp.get(e.cod) || { cod: e.cod, nome: e.nome, cx: 0, un: 0, volUn: '' };
+    if (e.vol === 'CX') o.cx += e.qtd; else { o.un += e.qtd; o.volUn = e.vol; }
+    esp.set(e.cod, o);
+  }
+  const extras = [...esp.values()].filter((e) => !ped.has(e.cod));
+  const faltam = [...ped.values()].filter((p) => p.cif && !esp.has(p.cod)); // o Folder nem sempre entra no espelho
+  const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => e.cx !== p.cx || e.un !== p.un);
+  return { extras, faltam, qtd, total: extras.length + faltam.length + qtd.length };
 }
-// adesivo: modelo em PDF (o técnico também vê); o diretor aprova o modelo no WhatsApp e o orçamento por e-mail; a equipe marca aqui
+// frete do espelho em destaque: FOB vem para a empresa e depois segue; CIF vai direto para a pessoa
+const FRETE_TXT = { FOB: 'A mercadoria vem para a nossa empresa e depois segue para o técnico.', CIF: 'Envio direto para a pessoa, saindo da fábrica.' };
+function freteHTML(f) {
+  if (!FRETE_TXT[f]) return '';
+  return `<div class="frete-faixa ${f.toLowerCase()}"><span class="selo">${f}</span><span><b>Frete ${f}</b><small>${FRETE_TXT[f]}</small></span></div>`;
+}
+function resumoEspelhoHTML(s, x) {
+  const l = x.leitura;
+  if (!l) return '';
+  if (!l.ok) return `<div class="aviso" style="margin-top:.75rem">Não consegui ler os valores deste PDF automaticamente. Abra o PDF para conferir.</div>`;
+  const d = divergencias(s, l);
+  const av = d.total ? `<div class="diverge"><b>Atenção: ${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} entre o espelho e o que o técnico pediu</b><ul>
+      ${d.extras.length ? `<li>${d.extras.length === 1 ? 'No espelho, mas o técnico não pediu' : d.extras.length + ' itens no espelho que o técnico não pediu'}: ${d.extras.map((e) => `<b>${esc(e.nome)}</b>`).join(', ')}</li>` : ''}
+      ${d.faltam.length ? `<li>Pedido, mas não está no espelho: ${d.faltam.map((p) => `<b>${esc(nomeLimpo(p.nome))}</b>`).join(', ')}</li>` : ''}
+      ${d.qtd.map(({ e, p }) => `<li><b>${esc(e.nome)}</b>: pedido ${qtdTxt(p.cx, p.un)}, espelho ${qtdTxt(e.cx, e.un, e.volUn)}</li>`).join('')}</ul></div>`
+    : `<div class="confere">Confere com o pedido do técnico: mesmos itens e quantidades.</div>`;
+  return `<div class="res-esp">
+    <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao)].filter(Boolean).join(' · ')}</small></div>
+      <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button></div>
+    ${freteHTML(l.frete)}
+    ${av}
+    <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
+    <tbody>${l.itens.map((it) => `<tr><td class="mono">${it.cod}</td><td>${esc(it.nome)}</td><td class="c">${esc(it.vol)}</td><td class="num">${fmtQtd(it.qtd)}</td><td class="num">${brl(it.unit)}</td><td class="num"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
+    <tfoot><tr><td></td><td colspan="4"><b>Total do orçamento</b></td><td class="num"><b>${brl(l.subtotal)}</b></td></tr></tfoot></table></div>
+    <div class="lido">Valores lidos automaticamente do PDF anexado por ${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}</div></div>`;
+}
+function espelhoHTML(s) {
+  if (!s.st_cif) return '';
+  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
+  const podeAnexar = ehEquipe() && EM_ANDAMENTO.includes(s.status);
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
+    ${lista.length ? resumoEspelhoHTML(s, lista[0]) : ''}
+    <div class="espelho-box">
+      ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
+        <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
+        : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
+      ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
+    </div>`;
+}
+// adesivo: modelo em PDF (o técnico também vê), aprovação do modelo pela diretoria, orçamento aprovado por e-mail (a equipe marca), gráfica
 function arteHTML(s) {
   if (!s.arte) return '';
   const lista = (s.anexos || []).filter((x) => x.tipo === 'modelo');
   const vivo = EM_ANDAMENTO.includes(s.status);
-  const podeAnexar = veOperacional() && vivo && ['modelo', 'aprov_modelo'].includes(s.arte) && !s.trava;
+  const podeAnexar = veOperacional() && vivo && ['modelo', 'aprov_modelo'].includes(s.arte);
   const bt = [];
-  if (veOperacional() && vivo && !s.trava) {
+  if (veOperacional() && vivo) {
     if (['modelo', 'aprov_modelo'].includes(s.arte)) bt.push('<button class="pilula clara peq" data-a="ja_tem">Já tem na sala</button>');
     if (s.arte === 'orcamento') bt.push('<button class="pilula escura peq" data-a="orcamento_ok">Diretor aprovou o orçamento</button>', '<button class="pilula contorno peq" data-a="orcamento_recusado">Diretor recusou pelo preço</button>');
     if (s.arte === 'grafica') bt.push('<button class="pilula escura peq" data-a="chegou">Chegou na sala</button>');
   }
-  const dica = { modelo: veOperacional() ? 'Anexe o modelo do adesivo em PDF e mande no grupo de WhatsApp para o diretor aprovar.' : 'A equipe ainda vai anexar o modelo.',
-    aprov_modelo: veOperacional() ? 'Aguardando o diretor aprovar o modelo no WhatsApp: quando ele responder, marque na barra embaixo.' : 'Aguardando o diretor aprovar o modelo.', orcamento: 'Modelo aprovado. O orçamento da gráfica vai por e-mail para o diretor: quando ele responder, marque aqui.',
+  const dica = { modelo: veOperacional() ? 'Anexe o modelo do adesivo em PDF: ao anexar, ele vai para a aprovação da diretoria.' : 'A equipe ainda vai anexar o modelo.',
+    aprov_modelo: ehDiretor() ? 'O modelo está esperando a sua aprovação (barra embaixo).' : 'Aguardando a diretoria aprovar o modelo.', orcamento: 'Modelo aprovado. O orçamento da gráfica vai por e-mail para o diretor: quando ele responder, marque aqui.',
     grafica: `Na gráfica · previsão de chegada ${dataBr(s.arte_prev)}.`, sala: 'O adesivo está na sala e segue como Folder.' }[s.arte];
   return `<span class="rot-campo" style="margin-top:1.5rem">Adesivo · arte e gráfica</span>
     <div class="espelho-box">
@@ -632,37 +691,52 @@ function ligarAndamento(s, c) {
       const r = await fetch(`/api/solicitacoes/${s.id}/modelo`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
-      toast('Modelo anexado. Mande no WhatsApp para o diretor aprovar.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
+      toast('Modelo anexado. Foi para a aprovação da diretoria.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
     } catch (e) { tratarErro(e); modEnv.disabled = false; modEnv.textContent = 'Anexar modelo'; }
   };
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
+  $$('[data-imprimir]', c).forEach((b) => (b.onclick = () => imprimirPdf(+b.dataset.imprimir)));
   $$('[data-fob]', c).forEach((b) => (b.onclick = async () => {
     try { await chamar(`solicitacoes/${s.id}/acao`, { metodo: 'POST', corpo: { acao: 'fob', ligar: b.dataset.fob === '1' } });
       toast(b.dataset.fob === '1' ? 'Aviso de FOB ligado. O técnico já vê.' : 'Aviso de FOB retirado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
   }));
   $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
+  $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
+    if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
+    try { await chamar('anexos/' + b.dataset.remEsp, { metodo: 'DELETE' }); toast('Espelho removido. Anexe o novo espelho.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+  }));
+  const env = $('#esp-env', c);
+  if (env) env.onclick = async () => {
+    const arq = $('#esp-arq', c).files[0];
+    if (!arq) return toast('Escolha o PDF do espelho.', 'erro');
+    if (arq.size > 1900000) return toast('O PDF passa de 1,9 MB. Gere o espelho de novo ou reduza o arquivo.', 'erro');
+    env.disabled = true; env.textContent = 'Enviando…';
+    try {
+      const r = await fetch(`/api/solicitacoes/${s.id}/espelho`, { method: 'POST', body: arq, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'x-nome': encodeURIComponent(arq.name) } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(j.erro || 'Não consegui enviar o PDF.'), { status: r.status });
+      toast(s.st_cif === 'pedido' ? 'Espelho anexado. A parte CX foi lançada e o pedido foi para a diretoria.' : 'Espelho anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id);
+    } catch (e) { tratarErro(e); env.disabled = false; env.textContent = 'Anexar espelho'; }
+  };
 }
-// equipe: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido (depois de ver a resposta do diretor no WhatsApp)
+// diretoria: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido
 function barraAprovacaoHTML(s) {
-  if (!veOperacional() || s.status !== 'aguardando_aprovacao') return '';
-  const dis = s.trava ? 'disabled' : '';
-  const trava = s.trava ? `<small class="trv">🔒 Travado pela Visão Geral (${esc(s.trava.quem)}): destrave para continuar.</small>` : '';
-  if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>O diretor aprovou o modelo do adesivo?</b>${trava || '<small>Confira a resposta no grupo de amostras do WhatsApp e marque aqui.</small>'}</div>
-    <div class="bts"><button class="no" data-a="recusar_modelo" ${dis}>Pedir ajuste</button><button class="ok" data-a="aprovar" ${dis}>✓ Modelo aprovado</button></div></div>`;
-  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a aprovação do diretor</b>${trava || `<small>Confira a resposta no grupo de amostras do WhatsApp e marque aqui${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}.</small>`}</div>
-    <div class="bts"><button class="no" data-a="recusar" ${dis}>Recusar</button><button class="ok" data-a="aprovar" ${dis}>✓ Aprovar pedido</button></div></div>`;
-}
-// pedido travado: faixa no topo, fácil de entender, com o motivo e quem travou
-function faixaTravaHTML(s) {
-  if (!s.trava) return '';
-  return `<div class="banner-trava"><span class="ic">🔒</span><div class="tx"><b>Pedido travado pela Visão Geral</b><p>Motivo: ${esc(s.trava.motivo)}</p>
-    <small>${esc(s.trava.quem)} travou ${fmtDataHora(s.trava.quando)} · as etapas ficam paradas até destravar</small></div>
-    <button class="pilula peq bt-destravar" data-vg="destrava" data-id="${s.id}">🔓 Destravar</button></div>`;
+  if (!ehDiretor() || s.status !== 'aguardando_aprovacao') return '';
+  if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>Modelo do adesivo para a sua aprovação</b><small>Confira o PDF do modelo. Se pedir ajuste, a equipe corrige e manda de novo.</small></div>
+    <div class="bts"><button class="no" data-a="recusar_modelo">Pedir ajuste</button><button class="ok" data-a="aprovar">✓ Aprovar modelo</button></div></div>`;
+  const esp = (s.anexos || []).find((x) => x.tipo === 'espelho'), l = esp && esp.leitura && esp.leitura.ok ? esp.leitura : null;
+  const d = l ? divergencias(s, l) : null;
+  const info = !s.st_cif ? 'Pedido só de Folder (sem espelho).'
+    : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
+    : 'Confira os valores no espelho do orçamento.';
+  const fr = l && FRETE_TXT[l.frete] ? `<span class="chip-frete ${l.frete.toLowerCase()}">FRETE ${l.frete}</span> ` : '';
+  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
+    <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
 }
 // uma linha do registro de avisos do pedido (com quem tratou, quando a equipe marcou)
 const msgAvisoHTML = (a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}${a.tratado_em ? `<span class="trat">✓ Tratado por ${esc(a.tratado_por || '')} · ${fmtDataHora(a.tratado_em)}</span>` : ''}</div>`;
-// comentários, travas e destravas da Visão Geral (a equipe vê no pedido; o técnico não)
-function avisosPedidoHTML(s, titulo = 'Comentários da Visão Geral') {
+// comentários dos diretores (a equipe vê no pedido; o técnico não)
+function avisosPedidoHTML(s, titulo = 'Comentários da diretoria') {
   const avs = s.avisos || [];
   if (!avs.length) return '';
   return `<span class="rot-campo" style="margin-top:1.5rem">${titulo}</span><div class="av-pedido">${avs.map(msgAvisoHTML).join('')}</div>`;
@@ -678,13 +752,26 @@ async function acao(id, nome, parte) {
   if (nome === 'excluir') return excluirSolicitacao(id);
   const doDetalhe = !!$('#modal');
   const corpo = { acao: nome, parte };
-  if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa, como o diretor respondeu (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
+  if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'comentar') { corpo.obs = await pedirTexto('Comentário', 'Escreva o comentário', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'cancelar') { corpo.obs = await pedirTexto('Cancelar solicitação #' + id, 'Motivo do cancelamento', { longo: true }); if (corpo.obs == null) return; }
   const sx = todas.find((x) => x.id === +id) || cacheDet.get(+id) || {};
   const ehModelo = sx.arte === 'aprov_modelo';
-  if (nome === 'aprovar' && !(await confirmar(ehModelo ? `O diretor aprovou o modelo do adesivo do pedido #${id} no WhatsApp? Ele segue para o orçamento da gráfica.` : `O diretor aprovou o pedido #${id} no WhatsApp? As partes seguem para confirmar no sistema.`, { titulo: ehModelo ? 'Modelo aprovado' : 'Aprovar pedido', ok: 'Sim, aprovou' }))) return;
-  if (nome === 'recusar_modelo') { corpo.obs = await pedirTexto('Ajuste no modelo #' + id, 'O que o diretor pediu para mudar no modelo?', { longo: true }); if (corpo.obs == null) return; }
+  if (nome === 'aprovar') {
+    // com espelho anexado, o diretor pode pedir o espelho impresso na mesa dele (caixinha desmarcada por padrão)
+    const det = cacheDet.get(+id) || sx;
+    const temEsp = !ehModelo && det.podeImprimir && (det.anexos || []).some((x) => x.tipo === 'espelho'); // só o Spini tem essa opção
+    let imprimir = false;
+    const marca = (e) => { if (e.target && e.target.id === 'chk-impr') imprimir = e.target.checked; };
+    document.addEventListener('change', marca, true);
+    const ok = await confirmar((ehModelo ? `Aprovar o modelo do adesivo da solicitação #${id}? Ele segue para o orçamento da gráfica.` : `Aprovar a solicitação #${id}? As partes seguem para a equipe confirmar no sistema.`)
+      + (temEsp ? `<label class="chk-impr"><input type="checkbox" id="chk-impr"><span><b>Imprimir o espelho e deixar na minha mesa</b><small>A equipe recebe o aviso para imprimir.</small></span></label>` : ''),
+      { titulo: ehModelo ? 'Aprovar modelo' : 'Aprovar pedido', ok: 'Aprovar' });
+    document.removeEventListener('change', marca, true);
+    if (!ok) return;
+    if (imprimir) corpo.imprimir = true;
+  }
+  if (nome === 'recusar_modelo') { corpo.obs = await pedirTexto('Ajuste no modelo #' + id, 'O que precisa mudar no modelo?', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'orcamento_recusado') { corpo.obs = await pedirTexto('Orçamento recusado #' + id, 'Motivo (opcional). O pedido volta para o modelo.', { longo: true, obrigatorio: false }); if (corpo.obs == null) return; }
   if (nome === 'orcamento_ok' && !(await confirmar(`O diretor aprovou o orçamento da gráfica do pedido #${id}? O adesivo vai para produção, com previsão de chegada em 7 dias.`, { titulo: 'Orçamento aprovado', ok: 'Sim, aprovou' }))) return;
   if (nome === 'chegou' && !(await confirmar(`O adesivo do pedido #${id} chegou na sala? Ele passa a seguir como Folder.`, { titulo: 'Chegou na sala', ok: 'Chegou' }))) return;
@@ -695,7 +782,12 @@ async function acao(id, nome, parte) {
   }
   try {
     await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo });
-    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', recusar_modelo: 'Ajuste registrado. Corrija o modelo e anexe de novo.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
+    toast({ resolver_contestacao: 'Contestação marcada como resolvida.', aprovar: ehModelo ? 'Modelo aprovado. Segue para o orçamento da gráfica.' : corpo.imprimir ? 'Pedido aprovado. A equipe vai imprimir o espelho.' : 'Pedido aprovado!', recusar: 'Recusado.', assumir: 'Agora é com você!', lancar: parte === 'cif' ? 'CX marcada como lançada.' : 'Folder marcado como separado.', confirmar: 'Confirmado no sistema.', carregar: 'Liberado para carregamento.', cancelar: 'Cancelado.', reabrir: 'Reaberto.', comentar: 'Comentário salvo.', impresso: 'Pronto. O aviso de impressão saiu.', recusar_modelo: 'Ajuste pedido. Voltou para a equipe.', orcamento_ok: 'Na gráfica: previsão em 7 dias.', orcamento_recusado: 'Voltou para o modelo.', chegou: 'Chegou na sala. Segue como Folder.', ja_tem: 'Segue como Folder.' }[nome] || 'Feito.', 'ok');
+    if (ehDiretor()) { // diretor: aprovou ou recusou, fecha o pedido e volta para os cartões (título e números atualizados)
+      if (doDetalhe && !['aprovar', 'recusar', 'recusar_modelo'].includes(nome)) { await atualizarVisao(); abrirDetalhe(id); return; }
+      fecharModal(); clearInterval(timerAtualiza); filtroVG = ''; await telaVisao();
+      return;
+    }
     await atualizarLista(true);
     if (doDetalhe) abrirDetalhe(id); else fecharModal();
   } catch (e) { tratarErro(e); }
@@ -705,9 +797,9 @@ async function acao(id, nome, parte) {
 const cacheDet = new Map();
 let detPedido = 0;
 async function buscarDetalhe(id) {
-  const s = await chamar('solicitacoes/' + id + (emVisao() ? '?modo=visao' : ''));
+  const s = await chamar('solicitacoes/' + id);
   cacheDet.set(+id, s);
-  if (!emVisao() && (s.avisos || []).some((a) => !a.lido_em)) setTimeout(carregarAvisos, 300); // abriu: os avisos desse pedido contam como lidos
+  if (!ehDiretor() && (s.avisos || []).some((a) => !a.lido_em)) setTimeout(carregarAvisos, 300); // abriu: os avisos desse pedido contam como lidos
   return s;
 }
 function cacheValido(id) { // só usa o cache se o pedido não mudou desde então
@@ -737,19 +829,21 @@ async function abrirDetalhe(id) {
   } catch (e) { if (meu === detPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
 }
 function desenharDetalhe(s) {
-  if (emVisao()) return desenharDetalheVisao(s);
+  if (ehDiretor()) return desenharDetalheVisao(s);
   const t = s.tecnico || {};
   const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
-      ${faixaTravaHTML(s)}
+      ${avisoImpressaoHTML(s)}
       ${passosHTML(s, botoesProxPasso(s))}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
+      ${s.contestacao ? `<div class="aviso contestado" style="margin-top:1.25rem"><b>O técnico contestou o espelho:</b> ${esc(s.contestacao.texto)}<br><span class="sub">${esc(s.contestacao.quem || '')} · ${fmtDataHora(s.contestacao.quando)}</span>
+        ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${avisosPedidoHTML(s)}
       <div class="grade">
         <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
         ${t.gm ? `<div class="campo"><div class="rot">GM</div><div class="val">${esc(t.gm)}</div></div>` : ''}
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
-        <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando aprovação'}</div></div>
+        <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando a diretoria'}</div></div>
         <div class="campo"><div class="rot">Responsável pelo envio</div><div class="val">${esc(s.responsavel_nome || 'Ninguém assumiu')}</div></div>
         ${s.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(s.data_necessaria)}</div></div>` : ''}
       </div>
@@ -766,7 +860,6 @@ function desenharDetalhe(s) {
       ${historicoHTML(s.historico)}
       ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
   $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
-  $$('[data-vg]', c).forEach((b) => (b.onclick = () => avisoVG(s.id, b.dataset.vg)));
   ligarAndamento(s, c);
   ligarSeparacao(s, c);
 }
@@ -780,42 +873,42 @@ function feedbackPainelHTML(s) {
       ${c.feedback.comentario ? `<p class="sub" style="margin:.3rem 0 0">${esc(c.feedback.comentario)}</p>` : ''}<small class="sub">${esc(c.feedback.quem || '')} · ${fmtDataHora(c.feedback.quando)}</small></div>`).join('')}
     ${falta ? '<p class="sub">Aguardando o técnico contar como foi o teste.</p>' : ''}`;
 }
-// Visão Geral: detalhes à esquerda; comentários e trava à direita (no celular, um embaixo do outro)
+// diretoria: detalhes, espelho e aprovação à esquerda; comentários à direita (no celular, um embaixo do outro)
 function desenharDetalheVisao(s) {
-  const t = s.tecnico || {}, ativo = EM_ANDAMENTO.includes(s.status), n = passoVG(s);
+  const t = s.tecnico || {}, n = passoVG(s);
   const c = colocarNoModal(s.id, esc(s.tecnico_nome), `
     <div class="vg-det">
       <div class="vg-esq">
         <div class="sub" style="margin-bottom:.75rem">#${s.id} · ${ROT_TIPO(s.tipo)} · feito ${fmtDataHora(s.criado_em)}${t.gm ? ' · GM ' + esc(t.gm) : ''}</div>
-        ${s.trava ? `<div class="faixa-tr grande"><b>🔒 Travado por ${esc(s.trava.quem)}</b>${esc(s.trava.motivo)}<small>${fmtDataHora(s.trava.quando)} · a equipe não avança as etapas até destravar</small></div>` : ''}
         <div class="bloco-vg"><h4>Andamento</h4>${['recusado', 'cancelado'].includes(s.status) ? `<p><b>${STATUS[s.status]}</b>${s.motivo_recusa ? ' — ' + esc(s.motivo_recusa) : ''}</p>` : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>
           <div class="etp"><span>${esc(etapaVG(s))}</span><span>${n}/5</span></div>`}
-          ${s.aprovado_por ? `<p class="sub" style="margin-top:.4rem">Aprovado · ${esc(s.aprovado_por)} · ${fmtDataHora(s.aprovado_em)}</p>` : ''}
+          ${s.aprovado_por ? `<p class="sub" style="margin-top:.4rem">Aprovado por ${esc(s.aprovado_por)} · ${fmtDataHora(s.aprovado_em)}</p>` : ''}
           ${s.responsavel_nome ? `<p class="sub">Com ${esc(s.responsavel_nome)} na equipe</p>` : ''}</div>
+        ${s.contestacao ? `<div class="aviso contestado"><b>O técnico contestou o espelho:</b> ${esc(s.contestacao.texto)}<br><span class="sub">${esc(s.contestacao.quem || '')} · ${fmtDataHora(s.contestacao.quando)}</span></div>` : ''}
+        ${espelhoHTML(s)}
+        ${arteHTML(s)}
         ${s.clientes.map(blocoCliente).join('')}
         ${feedbackPainelHTML(s)}
         ${s.observacao ? `<div class="bloco-vg"><h4>Observação do técnico</h4><p>${esc(s.observacao)}</p></div>` : ''}
-        ${(s.anexos || []).filter((x) => x.tipo === 'modelo').slice(0, 1).map((x) => `<div class="bloco-vg"><h4>Modelo do adesivo</h4><div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b></span><button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button></div></div>`).join('')}
         <details class="hist-vg"><summary>Histórico do pedido</summary>${historicoHTML(s.historico)}</details>
       </div>
       <div class="vg-dir">
-        <h3>Comentários e trava</h3>
+        <h3>Comentários para a equipe</h3>
         <p class="sub">Só a equipe Institucional vê. O técnico não vê.</p>
         ${(s.avisos || []).map(msgAvisoHTML).join('') || '<p class="sub vazio-c">Nenhum comentário ainda.</p>'}
         <textarea id="vg-txt" rows="3" placeholder="Escreva um comentário para a equipe…"></textarea>
         <button class="pilula escura cheia peq" id="vg-com">💬 Comentar como ${esc(nomeCurto(quemAgora()))}</button>
-        <div class="vg-trava">${s.trava ? `<p class="sub">Este pedido está <b class="verm">travado</b>. A equipe não consegue avançar as etapas até destravar.</p><button class="pilula contorno cheia peq" data-vg="destrava">🔓 Destravar</button>`
-          : ativo ? `<p class="sub">Precisa segurar o pedido? A trava impede a equipe de avançar as etapas até alguém destravar.</p><button class="pilula contorno cheia peq trava" data-vg="trava">🔒 Travar andamento</button>` : ''}</div>
       </div>
-    </div>`, ROT_TIPO(s.tipo));
+    </div>
+    ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
   $('.modal', $('#modal')).classList.add('largo');
-  $$('[data-vg]', c).forEach((b) => (b.onclick = () => avisoVG(s.id, b.dataset.vg)));
-  $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
+  $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+  ligarAndamento(s, c);
   $('#vg-com', c).onclick = async (e) => {
     const texto = $('#vg-txt', c).value.trim();
     if (!texto) { $('#vg-txt', c).focus(); return toast('Escreva o comentário.', 'erro'); }
     const b = e.currentTarget; b.disabled = true;
-    try { await chamar(`solicitacoes/${s.id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto, modo: 'visao' } }); cacheDet.delete(s.id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao(); abrirDetalhe(s.id); }
+    try { await chamar(`solicitacoes/${s.id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto } }); cacheDet.delete(s.id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao(); abrirDetalhe(s.id); }
     catch (er) { tratarErro(er); b.disabled = false; }
   };
 }
@@ -1126,8 +1219,8 @@ function mostrarPins(novos, atualizados = 0) {
 }
 
 async function telaUsuarios() {
-  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da Visão Geral (acesso de acompanhamento do Spini e do Neidson).', '',
-    `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da Visão Geral</h3></div><p class="sub">Carregando…</p></div>
+  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da diretoria (o Spini e o Neidson entram com a mesma senha para aprovar e acompanhar).', '',
+    `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da diretoria</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
@@ -1151,7 +1244,7 @@ async function telaUsuarios() {
     const souSupremo = !!(us.find((u) => u.id === eu.id) || {}).supremo;
     if (!souSupremo) { const op = $('#u-papel option[value="admin"]'); if (op) op.remove(); } // só o administrador principal cria administradores
     const apagado = (u) => (u.ativo ? '' : ' style="opacity:.5"');
-    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral', diretor: 'Diretor (cargo antigo)' };
+    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral (antigo)', diretor: 'Diretor (login antigo)' };
     // quem pode trocar o cargo: ninguém mexe no principal nem no próprio; cargo de adm (dar ou tirar) só o principal
     const cargoHTML = (u) => {
       const rot = NOMES_PAPEL[u.papel] + (u.supremo ? ' · principal' : '');
@@ -1348,23 +1441,23 @@ async function baseClientes() {
 
 
 // liga/desliga os avisos por e-mail (só administrador). Começa desligado, para os testes não irem para o e-mail.
-// senha única da Visão Geral (aba fixa no login): os administradores definem e trocam
+// senha única da diretoria (aba fixa no login): os administradores definem e trocam
 async function desenharCfgVisao() {
   const box = $('#cfg-visao'); if (!box) return;
   try {
     const c = await chamar('config/visao');
-    box.innerHTML = `<div class="topo-b"><h3>Senha da Visão Geral</h3></div>
-      <p class="sub">Uma senha só para o Spini e o Neidson entrarem pela aba <b>Visão Geral</b> da tela de entrada. Depois de entrar, eles escolhem quem está acessando.</p>
-      <p class="sub" style="margin-top:.4rem">${c.definida ? `Senha definida em ${fmtDataHora(c.em)}. Ao trocar, quem estiver dentro com a senha antiga sai.` : '<b class="urgente">Ainda sem senha: ninguém consegue entrar na Visão Geral.</b>'}</p>
+    box.innerHTML = `<div class="topo-b"><h3>Senha da diretoria</h3></div>
+      <p class="sub">Uma senha só para o Spini e o Neidson entrarem pela aba <b>Diretoria</b> da tela de entrada. Depois de entrar, eles escolhem quem está acessando, e as aprovações saem com o nome escolhido.</p>
+      <p class="sub" style="margin-top:.4rem">${c.definida ? `Senha definida em ${fmtDataHora(c.em)}. Ao trocar, quem estiver dentro com a senha antiga sai.` : '<b class="urgente">Ainda sem senha: os diretores não conseguem entrar.</b>'}</p>
       <form id="f-vg" class="linha" style="align-items:flex-end;margin-top:.6rem"><div><label>${c.definida ? 'Nova senha' : 'Senha'} (mín. 6)</label><div class="campo-senha"><input type="password" id="vg-senha" minlength="6" required autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div>
         <div style="flex:0 0 auto">${pilula(c.definida ? 'Trocar senha' : 'Definir senha', { tipo: 'submit', cls: 'escura peq' })}</div></form>`;
     ligarMostrarSenha(box);
     $('#f-vg', box).onsubmit = async (e) => {
       e.preventDefault();
-      if (c.definida && !(await confirmar('Trocar a senha da Visão Geral? O Spini e o Neidson vão precisar da senha nova para entrar.', { titulo: 'Trocar senha da Visão Geral', ok: 'Trocar' }))) return;
-      try { await chamar('config/visao', { metodo: 'POST', corpo: { senha: $('#vg-senha', box).value } }); toast('Senha da Visão Geral salva.', 'ok'); desenharCfgVisao(); } catch (er) { tratarErro(er); }
+      if (c.definida && !(await confirmar('Trocar a senha da diretoria? O Spini e o Neidson vão precisar da senha nova para entrar.', { titulo: 'Trocar senha da diretoria', ok: 'Trocar' }))) return;
+      try { await chamar('config/visao', { metodo: 'POST', corpo: { senha: $('#vg-senha', box).value } }); toast('Senha da diretoria salva.', 'ok'); desenharCfgVisao(); } catch (er) { tratarErro(er); }
     };
-  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar a senha da Visão Geral.</p>'; }
+  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar a senha da diretoria.</p>'; }
 }
 async function desenharCfgEmail() {
   const box = $('#cfg-email'); if (!box) return;
