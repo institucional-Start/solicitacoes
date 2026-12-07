@@ -831,7 +831,16 @@ function desenharSeletor(el, c) {
     return;
   }
   let corpo = '';
-  if (pk.cat === 'amostra' || pk.cat === 'peca') {
+  if (pk.cat === 'amostra' && pk.kits) {
+    // aba Kits: o Indy Studio entra item por item; o Bianco é um produto só (já é kit no Sankhya)
+    corpo = `<div class="lista-kits">${KITS.map((k) => {
+      const prods = k.itens ? k.itens.map((x) => PRODUTOS.find((p) => p.c === x)).filter(Boolean) : [k.produto];
+      const ja = prods.length && prods.every((p) => c.itens.some((i) => i.cod_produto === p.c));
+      return `<div class="kit-card"><div class="kit-txt"><b>${esc(k.nome)}</b><span>${esc(k.sub)}${k.produto ? ` · Cód. ${k.produto.c}` : ''}</span>
+          <small>${k.itens ? prods.map((p) => esc(KIT_INDY_NOMES[p.c] || nomeLimpo(p.d).split(' ')[0])).join(' · ') : ''}${k.produto ? tagSala('p:' + k.produto.c) : ''}</small></div>
+        ${ja ? '<span class="sala-tag ok kit-ja">Kit no pedido</span>' : pilula('Adicionar kit', { cls: 'escura peq', attrs: `data-kit="${k.id}"` })}</div>`;
+    }).join('')}</div>`;
+  } else if (pk.cat === 'amostra' || pk.cat === 'peca') {
     const chips = pk.cat === 'amostra'
       ? [['', 'Todos'], ['5L', 'Só 5L'], ...LINHAS.map((l) => [l, l])].map(([v, r]) => `<button type="button" class="chip ${pk.filtro === v ? 'ativo' : ''}" data-fl="${esc(v)}">${esc(r)}</button>`).join('')
       : [['', 'Todos'], ...FORNECEDORES.map((f) => [f, f])].map(([v, r]) => `<button type="button" class="chip ${pk.forn === v ? 'ativo' : ''}" data-fo="${esc(v)}">${esc(r)}${v ? ` <span class="n">${PECAS.filter((p) => p.f === v).length}</span>` : ''}</button>`).join('');
@@ -888,11 +897,25 @@ function desenharSeletor(el, c) {
   }
   area.innerHTML = `<div class="seletor">
     <div class="sel-topo"><b>${TIPOS[form.tipo].cats.length > 1 ? 'O que você quer adicionar?' : ROT_ADD[form.tipo === 'divulgacao' ? 'banner' : form.tipo][0]}</b>${c.itens.length ? '<button type="button" class="link-sub" data-fechar>Fechar</button>' : ''}</div>
+    ${form.tipo === 'amostra' ? `<div class="abas-cat"><button type="button" class="${pk.kits ? '' : 'ativo'}" data-kits="0">Produtos</button><button type="button" class="${pk.kits ? 'ativo' : ''}" data-kits="1">Kits</button></div>` : ''}
     ${TIPOS[form.tipo].cats.length > 1 ? `<div class="abas-cat">${TIPOS[form.tipo].cats.map((k) => `<button type="button" class="${pk.cat === k ? 'ativo' : ''}" data-cat="${k}">${CATEGORIAS[k]}</button>`).join('')}</div>` : ''}
     <div class="sel-corpo">${corpo}</div></div>`;
   const f = $('[data-fechar]', area); if (f) f.onclick = () => { pk.aberto = false; desenharSeletor(el, c); };
   $$('[data-cat]', area).forEach((b) => (b.onclick = () => { pk.cat = b.dataset.cat; pk.livre = false; pk.sel = ''; if (['camiseta', 'banner', 'adesivo'].includes(pk.cat)) carregarEstoque(true).then(() => el.isConnected && desenharSeletor(el, c)); desenharSeletor(el, c); const x = $('.busca, .txt-livre', area); if (x) x.focus(); }));
-  if (pk.cat === 'amostra' || pk.cat === 'peca') ligarBusca(el, c, area);
+  $$('[data-kits]', area).forEach((b) => (b.onclick = () => { pk.kits = b.dataset.kits === '1'; desenharSeletor(el, c); const x = $('.busca', area); if (x) x.focus(); }));
+  $$('[data-kit]', area).forEach((b) => (b.onclick = () => {
+    const k = KITS.find((x) => x.id === b.dataset.kit); if (!k) return;
+    const prods = k.itens ? k.itens.map((x) => PRODUTOS.find((p) => p.c === x)).filter(Boolean) : [k.produto];
+    let n = 0;
+    prods.forEach((p) => {
+      if (c.itens.some((i) => i.cod_produto === p.c)) return; // já estava no pedido: não soma
+      c.itens.push({ categoria: 'amostra', cod_produto: p.c, descricao: p.d, qtd: 1, unidade: 'UN', fora_catalogo: false }); n++;
+    });
+    salvarRascunho(); toast(n ? `${k.nome} adicionado${k.itens ? ` (${n} itens)` : ''}` : 'Esse kit já estava no pedido', 'ok');
+    pk.aberto = false; redesenharItens(el, c);
+  }));
+  if (pk.cat === 'amostra' && pk.kits) { /* aba de kits: sem busca */ }
+  else if (pk.cat === 'amostra' || pk.cat === 'peca') ligarBusca(el, c, area);
   else {
     $$('[data-t]', area).forEach((b) => (b.onclick = () => { pk.tam = b.dataset.t; if (pk.cat === 'camiseta') return desenharSeletor(el, c); $$('[data-t]', area).forEach((x) => x.classList.toggle('ativo', x === b)); }));
     $$('[data-mod]', area).forEach((b) => (b.onclick = () => { pk.modelo = b.dataset.mod; pk.tam = ''; desenharSeletor(el, c); }));

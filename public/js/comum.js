@@ -415,6 +415,14 @@ const CATEGORIAS = { amostra: 'Amostras', peca: 'Peças', epi: "EPI's", banner: 
 const CAMISETAS = [{ t: 'P', c: 34359, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)' }, { t: 'M', c: 24646, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)' },
   { t: 'G', c: 24647, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)' }, { t: 'XG', c: 24648, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)' }];
 // modelos de camiseta: polo azul vai pelo sistema; Indy e social saem do estoque da sala (tamanhos de cada uma)
+// Kit Indy Studio: 1 unidade de cada (o técnico pode tirar algum depois de adicionar)
+const KIT_INDY = [82498, 84764, 82454, 82085, 82083, 82120, 82455, 82499, 82457, 82456];
+// kits da aba "Kits" (amostras): o Indy entra item por item; o Bianco já é um kit cadastrado no Sankhya
+const KITS = [
+  { id: 'indy', nome: 'Kit Indy Studio', sub: '10 produtos · 1 unidade de cada', itens: KIT_INDY },
+  { id: 'bianco', nome: 'Kit Bianco Powermint', sub: 'Enxaguante bucal 500ml + creme dental 70g', produto: { c: 75429, d: 'KIT BIANCO POWERMINT ENXAG. BUCAL 500ML + CR. DENTAL 70G 8X1' } },
+];
+const KIT_INDY_NOMES = { 82498: 'No Bac', 84764: 'Shamol', 82454: 'York', 82085: 'Graphon', 82083: 'Shift', 82120: 'Bravo', 82455: 'Renew', 82499: 'Bolt', 82457: 'Diamond', 82456: 'Splend' };
 const MODELOS_CAM = { polo_indy: ['M', 'G', 'GG'], social_start: ['P', 'G', 'GG', 'EGG'] };
 const PECAS_CIF = [34326, 34327, 38436]; // geradores de espuma grandes: vão CIF, não saem da sala
 const NOMES_CAMISETA = { polo_start: 'Camiseta polo Start/Qualifood azul', polo_indy: 'Camiseta polo Indy Studio', social_start: 'Camiseta social Start' };

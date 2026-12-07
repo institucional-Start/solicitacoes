@@ -1048,3 +1048,20 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 @media (max-width:640px){.est-linha .lado{width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between}.est-linha .bts{width:100%}}
 @media (max-width:640px){.est-linha{padding:.8rem .85rem}.est-linha .bts{gap:.35rem}.est-linha .bts .pilula.peq{padding:.55rem .85rem}}
 @media (max-width:480px){.est-nums3 span{font-size:.58rem;white-space:nowrap}.est-nums3>div{padding:.7rem .7rem}}
+/* Kit Indy Studio no seletor de amostras */
+.kit-card{display:flex;align-items:center;justify-content:space-between;gap:.9rem;margin-bottom:.9rem;padding:.9rem 1rem;border-radius:1.1rem;background:linear-gradient(135deg,#0b1a3a,#1d3b7a);color:#fff}
+.kit-card .kit-txt{display:flex;flex-direction:column;gap:.15rem;min-width:0}
+.kit-card b{font-weight:600;font-size:.98rem}
+.kit-card span{font-size:.78rem;color:rgba(255,255,255,.75)}
+.kit-card small{font-size:.68rem;color:rgba(255,255,255,.55);line-height:1.35}
+.kit-card .pilula.escura{background:var(--amarelo);color:var(--ink);flex:0 0 auto}
+.kit-card .pilula.escura .bola{background:var(--ink);color:var(--amarelo)}
+.kit-card{flex-wrap:wrap}
+.kit-card .kit-txt{flex:1 1 12rem}
+@media (max-width:480px){.kit-card .pilula,.kit-card>.sala-tag{width:100%;justify-content:space-between}.kit-card>.sala-tag{text-align:center;justify-content:center}}
+.lista-kits{display:flex;flex-direction:column;gap:.6rem}
+.lista-kits .kit-card{margin-bottom:0}
+.kit-card .sala-tag{margin:.35rem 0 0;align-self:flex-start}
+.kit-card small .sala-tag{display:inline-block;margin:0}
+.kit-card .kit-ja{margin:0;align-self:center}
+.abas-cat+.abas-cat{margin-top:.5rem}
