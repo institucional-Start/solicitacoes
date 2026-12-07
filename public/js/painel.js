@@ -713,7 +713,7 @@ function ligarAndamento(s, c) {
 }
 // diretoria: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido
 function barraAprovacaoHTML(s) {
-  if (!ehDiretor() || s.status !== 'aguardando_aprovacao') return '';
+  if (!(ehDiretor() || papel() === 'admin') || s.status !== 'aguardando_aprovacao') return ''; // diretoria e administradores aprovam
   if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>Modelo do adesivo para a sua aprovação</b><small>Confira o PDF do modelo. Se pedir ajuste, a equipe corrige e manda de novo.</small></div>
     <div class="bts"><button class="no" data-a="recusar_modelo">Pedir ajuste</button><button class="ok" data-a="aprovar">✓ Aprovar modelo</button></div></div>`;
   const esp = (s.anexos || []).find((x) => x.tipo === 'espelho'), l = esp && esp.leitura && esp.leitura.ok ? esp.leitura : null;
@@ -722,7 +722,7 @@ function barraAprovacaoHTML(s) {
     : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
     : 'Confira os valores no espelho do orçamento.';
   const fr = l && FRETE_TXT[l.frete] ? `<span class="chip-frete ${l.frete.toLowerCase()}">FRETE ${l.frete}</span> ` : '';
-  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
+  return `<div class="barra-aprova"><div class="tx"><b>${ehDiretor() ? 'Aguardando a sua aprovação' : 'Aguardando aprovação · você pode aprovar como administrador'}</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
     <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
 }
 // uma linha do registro de avisos do pedido (com quem tratou, quando a equipe marcou)

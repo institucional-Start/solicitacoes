@@ -855,7 +855,7 @@ function desenharSeletor(el, c) {
     }).join('')}</div>`;
   } else if (pk.cat === 'amostra' || pk.cat === 'peca') {
     const chips = pk.cat === 'amostra'
-      ? [['', 'Todos'], ['5L', 'Só 5L'], ...LINHAS.map((l) => [l, l])].map(([v, r]) => `<button type="button" class="chip ${pk.filtro === v ? 'ativo' : ''}" data-fl="${esc(v)}">${esc(r)}</button>`).join('')
+      ? [['', 'Todos'], ['sala', 'Tem na sala'], ['5L', 'Só 5L'], ...LINHAS.map((l) => [l, l])].map(([v, r]) => `<button type="button" class="chip ${pk.filtro === v ? 'ativo' : ''}" data-fl="${esc(v)}">${esc(r)}</button>`).join('')
       : [['', 'Todos'], ...FORNECEDORES.map((f) => [f, f])].map(([v, r]) => `<button type="button" class="chip ${pk.forn === v ? 'ativo' : ''}" data-fo="${esc(v)}">${esc(r)}${v ? ` <span class="n">${PECAS.filter((p) => p.f === v).length}</span>` : ''}</button>`).join('');
     corpo = `<input type="search" class="busca" placeholder="${pk.cat === 'amostra' ? 'Buscar produto por nome ou código…' : 'Buscar peça por nome ou código…'}" autocomplete="off">
       ${pk.cat === 'peca' ? '<span class="rot-mini">Fornecedor</span>' : ''}
@@ -974,11 +974,12 @@ function desenharSeletor(el, c) {
 function ligarBusca(el, c, area) {
   const pk = el._pk, busca = $('.busca', area), res = $('.resultados', area);
   const ehPeca = pk.cat === 'peca';
+  const avulsoP = (p) => { const e = p.e || embDe(p.d); return !soCaixa(p.d) && litrosDe(e.vol) < 10 && !/\d\s*KG\b/i.test(p.d); }; // o que pode ir avulso no Folder
   const linhaRes = (p) => {
     if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomePeca(p))}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
     const e = p.e || embDe(p.d);
     const emb = soCaixa(p.d) ? `caixa ${e.n ? e.n + 'x' : ''}${e.vol}` : e.tipo === 'multi' ? `${e.vol} · caixa ${e.n}x${e.vol}` : e.vol;
-    const avulso = !soCaixa(p.d) && litrosDe(e.vol) < 10 && !/\d\s*KG\b/i.test(p.d); // o que pode ir avulso no Folder
+    const avulso = avulsoP(p);
     return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomeLimpo(p.d))} ${emb ? `<span class="emb">${esc(emb)}</span>` : ''}</div><div class="lin">${esc(p.l.join(' · '))}${avulso ? ' ' + tagSala('p:' + p.c) : ''}</div></div></div>`;
   };
   const mostrar = () => {
@@ -999,7 +1000,11 @@ function ligarBusca(el, c, area) {
         return;
       }
       lista = PRODUTOS.filter((p) => termos.every((t) => p.n.includes(t)));
-      if (pk.filtro === '5L') lista = lista.filter((p) => p.e && p.e.vol === '5L');
+      if (pk.filtro === 'sala') { // só o que tem disponível na sala agora (itens que vão avulsos no Folder)
+        if (!EST) { res.innerHTML = '<div class="res sub">Carregando o estoque da sala…</div>'; return; }
+        lista = lista.filter((p) => avulsoP(p) && dispSala('p:' + p.c) > 0);
+        if (!lista.length) { res.innerHTML = `<div class="res sub">${termos.length ? 'Nenhum produto com esse nome tem na sala agora.' : 'A sala está sem produtos disponíveis agora.'}</div>`; return; }
+      } else if (pk.filtro === '5L') lista = lista.filter((p) => p.e && p.e.vol === '5L');
       else if (pk.filtro) lista = lista.filter((p) => p.l.includes(pk.filtro));
     }
     const lim = ehPeca ? 80 : 40;
