@@ -801,7 +801,20 @@ function incluirItem(el, c, novo) {
 }
 function redesenharItens(el, c) {
   if (!EST) carregarEstoque().then(() => { if (el.isConnected) redesenharItens(el, c); });
-  $('.itens-sel', el).innerHTML = c.itens.map((it, j) => itemHTML(it, j, c)).join('');
+  // itens do Kit Indy Studio: uma faixa antes do primeiro, com o botão para tirar o kit inteiro de uma vez
+  const nKit = c.itens.filter((i) => i.kit === 'indy').length;
+  let faixa = false;
+  $('.itens-sel', el).innerHTML = c.itens.map((it, j) => {
+    let h = '';
+    if (it.kit === 'indy' && !faixa) { faixa = true; h = `<div class="kit-faixa"><div><b>Kit Indy Studio</b><span>${nKit} ite${nKit === 1 ? 'm' : 'ns'} do kit neste cliente</span></div><button type="button" class="pilula vermelha peq" data-tirar-kit="indy">Remover kit inteiro</button></div>`; }
+    return h + itemHTML(it, j, c);
+  }).join('');
+  const tk = $('[data-tirar-kit]', el);
+  if (tk) tk.onclick = async () => {
+    if (!(await confirmar(`Remover os ${nKit} itens do Kit Indy Studio deste cliente?`, { titulo: 'Remover kit', ok: 'Remover kit', perigo: true }))) return;
+    c.itens = c.itens.filter((i) => i.kit !== 'indy');
+    salvarRascunho(); toast('Kit Indy Studio removido', 'ok'); redesenharItens(el, c);
+  };
   ligarItens(el, c);
   desenharSeletor(el, c);
 }
@@ -909,7 +922,7 @@ function desenharSeletor(el, c) {
     let n = 0;
     prods.forEach((p) => {
       if (c.itens.some((i) => i.cod_produto === p.c)) return; // já estava no pedido: não soma
-      c.itens.push({ categoria: 'amostra', cod_produto: p.c, descricao: p.d, qtd: 1, unidade: 'UN', fora_catalogo: false }); n++;
+      c.itens.push({ categoria: 'amostra', cod_produto: p.c, descricao: p.d, qtd: 1, unidade: 'UN', fora_catalogo: false, ...(k.itens ? { kit: k.id } : {}) }); n++;
     });
     salvarRascunho(); toast(n ? `${k.nome} adicionado${k.itens ? ` (${n} itens)` : ''}` : 'Esse kit já estava no pedido', 'ok');
     pk.aberto = false; redesenharItens(el, c);
