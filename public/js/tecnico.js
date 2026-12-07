@@ -688,6 +688,7 @@ function qtdFolder(it) {
   if (it.unidade === 'CX' || soCaixa(it.descricao) || litrosDe(embDe(it.descricao).vol) >= 10 || /\d\s*KG\b/i.test(it.descricao)) return 0;
   const n = porCaixa(it.descricao); return n >= 2 ? q % n : q;
 }
+const nomePeca = (p) => (EST && EST.nomes && EST.nomes['p:' + p.c]) || p.d; // nome do estoque da sala, se a equipe renomeou
 const dispSala = (ch) => (EST && EST.disp && ch in EST.disp ? EST.disp[ch] : 0);
 // aviso embaixo do item: tem na sala ou vai por FOB
 function salaHTML(it, c) {
@@ -938,7 +939,7 @@ function ligarBusca(el, c, area) {
   const pk = el._pk, busca = $('.busca', area), res = $('.resultados', area);
   const ehPeca = pk.cat === 'peca';
   const linhaRes = (p) => {
-    if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(p.d)}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
+    if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomePeca(p))}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
     const e = p.e || embDe(p.d);
     const emb = soCaixa(p.d) ? `caixa ${e.n ? e.n + 'x' : ''}${e.vol}` : e.tipo === 'multi' ? `${e.vol} · caixa ${e.n}x${e.vol}` : e.vol;
     const avulso = !soCaixa(p.d) && litrosDe(e.vol) < 10 && !/\d\s*KG\b/i.test(p.d); // o que pode ir avulso no Folder
@@ -954,7 +955,7 @@ function ligarBusca(el, c, area) {
         $$('[data-ir-forn]', res).forEach((b) => (b.onclick = () => { pk.forn = b.dataset.irForn; desenharSeletor(el, c); }));
         return;
       }
-      lista = PECAS.filter((p) => termos.every((t) => p.n.includes(t)) && (!pk.forn || p.f === pk.forn));
+      lista = PECAS.filter((p) => { const n = nomePeca(p) === p.d ? p.n : p.n + ' ' + norm(nomePeca(p)); return termos.every((t) => n.includes(t)) && (!pk.forn || p.f === pk.forn); });
     } else {
       if (!termos.length && !pk.filtro) { // sem busca: mostra os produtos que o técnico mais pede (se houver)
         const meus = MAIS.filter((x) => x.cat === 'amostra').map((x) => PRODUTOS.find((p) => p.c === x.c)).filter(Boolean).slice(0, 6);
@@ -977,7 +978,7 @@ function ligarBusca(el, c, area) {
     const r = e.target.closest('.res'); if (!r) return;
     if (r.hasAttribute('data-outro-busca')) { adicionarOutro(el, c, busca.value); return; }
     if (!r.dataset.c) return;
-    if (ehPeca) { const p = PECAS.find((x) => x.c == r.dataset.c); incluirItem(el, c, { categoria: 'peca', cod_produto: p.c, descricao: p.d, fornecedor: p.f }); return; }
+    if (ehPeca) { const p = PECAS.find((x) => x.c == r.dataset.c); incluirItem(el, c, { categoria: 'peca', cod_produto: p.c, descricao: nomePeca(p), fornecedor: p.f }); return; }
     const p = PRODUTOS.find((x) => x.c == r.dataset.c);
     incluirItem(el, c, { categoria: 'amostra', cod_produto: p.c, descricao: p.d, unidade: soCaixa(p.d) ? 'CX' : 'UN', emb: p.e });
   });

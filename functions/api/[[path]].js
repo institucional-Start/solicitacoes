@@ -1095,8 +1095,10 @@ async function rota(req, env, partes) {
   // técnico e painel: quanto tem disponível de cada item (para mostrar "Na sala: X" na solicitação) e as listas de banners e adesivos
   if (r0 === 'estoque' && r1 === 'disponivel' && m === 'GET') {
     exigir(user);
-    const r = (await db.prepare(`SELECT chave, categoria, nome, embalagem, qtd_sala - ${reservadoSQL} disp FROM estoque_itens WHERE ativo=1`).all()).results;
+    const r = (await db.prepare(`SELECT chave, categoria, cod_produto, nome, embalagem, qtd_sala - ${reservadoSQL} disp FROM estoque_itens WHERE ativo=1`).all()).results;
     return json({ disp: Object.fromEntries(r.map((x) => [x.chave, Math.max(0, x.disp)])),
+      // peças com código: o nome que a equipe deu no estoque é o que o técnico vê e pede (o código continua o mesmo)
+      nomes: Object.fromEntries(r.filter((x) => x.categoria === 'peca' && x.cod_produto).map((x) => [x.chave, x.nome])),
       lista: r.filter((x) => ['banner', 'adesivo'].includes(x.categoria)).map((x) => ({ chave: x.chave, categoria: x.categoria, nome: x.nome, embalagem: x.embalagem, disp: Math.max(0, x.disp) })) });
   }
   if (r0 === 'estoque' && !r1 && m === 'GET') {
