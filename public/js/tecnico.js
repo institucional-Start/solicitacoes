@@ -106,12 +106,13 @@ function telaLogin() {
         <div class="acesso-equipe" id="acesso-equipe" data-r style="--y:12px;--d:600ms">
           <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
-            <span class="sobr">Equipe Institucional e diretoria</span>
-            <h2>Bem-vindo!</h2>
-            <p class="intro">Entre com seu login e sua senha para acessar o painel.</p>
-            <label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required>
+            <span class="sobr" id="eq-sobr">Equipe Institucional e diretoria</span>
+            <div class="tabs-login" role="tablist"><button type="button" class="on" data-aba="equipe" role="tab">Equipe Institucional</button><button type="button" data-aba="visao" role="tab">Diretoria</button></div>
+            <h2 id="eq-tit">Bem-vindo!</h2>
+            <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel.</p>
+            <div id="eq-login-campo"><label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
             <label for="l-senha">Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
-            ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn' })}
+            ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn', id: 'eq-entrar' })}
             <div class="rodape-l"><button type="button" class="link-sub" id="voltar-tec" style="padding:0">Sou técnico: voltar para o acesso do técnico</button></div>
           </form>
         </div>
@@ -132,11 +133,25 @@ function telaLogin() {
   $('#abrir-equipe').onclick = () => mostrarEquipe(true);
   $('#voltar-tec').onclick = () => mostrarEquipe(false);
   if (location.hash) history.replaceState(null, '', '/');
+  // aba fixa da Diretoria: só a senha única (os diretores dizem quem são depois de entrar)
+  let abaVisao = false;
+  const trocarAba = (vg) => {
+    abaVisao = vg;
+    $$('[data-aba]').forEach((b) => b.classList.toggle('on', (b.dataset.aba === 'visao') === vg));
+    $('#eq-login-campo').classList.toggle('oculto', vg); $('#l-login').required = !vg;
+    $('#eq-tit').textContent = vg ? 'Diretoria' : 'Bem-vindo!';
+    $('#eq-intro').textContent = vg ? 'Acesso dos diretores para aprovar e acompanhar os pedidos. Digite a senha da diretoria.' : 'Entre com seu login e sua senha para acessar o painel.';
+    $('#eq-sobr').textContent = vg ? 'Acesso dos diretores' : 'Equipe Institucional e diretoria';
+    $('#eq-entrar span').textContent = vg ? 'Entrar como diretor' : 'Entrar no painel';
+    $('#l-senha').value = ''; setTimeout(() => (vg ? $('#l-senha') : $('#l-login')).focus(), 50);
+  };
+  $$('[data-aba]').forEach((b) => (b.onclick = () => trocarAba(b.dataset.aba === 'visao')));
   $('#f-equipe').onsubmit = async (e) => {
     e.preventDefault();
     const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
-      const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
+      const r = abaVisao ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#l-senha').value } })
+        : await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
       guardar('tok_painel', r.token); guardar('tok_painel_user', r.usuario); location.href = '/painel.html';
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
@@ -252,20 +267,22 @@ function desenharResumoTec() {
   const lista = (ativas.length ? ativas : minhas).slice(0, 4);
   box.innerHTML = `
     <div class="rh-cont tres">${cont.map(([r, v]) => `<div class="rh-n"><b class="tab">${v}</b><span>${r}</span></div>`).join('')}</div>
+    ${(() => { const fb = minhas.filter((s) => s.fb_faltam > 0 && s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue')); return fb.length ? `<button type="button" class="aviso-fb" data-fb-ir="${fb[0].id}"><span>⭐</span><span><b>Como foi o teste?</b> ${fb.length === 1 ? `Conte como foi o pedido #${fb[0].id}` : `${fb.length} pedidos esperando o seu feedback`}.</span></button>` : ''; })()}
     ${confirmar_.length ? `<div class="aviso-entrega">Chegou? Confirme a entrega de <b>${confirmar_.length}</b> solicitaç${confirmar_.length === 1 ? 'ão' : 'ões'}: toque nela e diga se veio tudo certo.</div>` : ''}
     <div class="rh-cab"><span>${ativas.length ? 'Em andamento' : 'Últimas solicitações'}</span>${minhas.length > 4 ? '<button type="button" class="link-sub" id="rh-todas">ver todas</button>' : ''}</div>
     <ul class="rh-lista">${lista.map((s) => `<li data-id="${s.id}"><span class="idx tab">#${s.id}</span>
-      <span class="rh-t"><b>${esc(ROT_TIPO(s.tipo))}</b><small>${s.tipo === 'material' ? 'Para você' : esc((s.clientes || '').slice(0, 42))}</small></span>${badge(s.status)}</li>`).join('')
+      <span class="rh-t"><b>${esc(ROT_TIPO(s.tipo))}</b><small>${s.tipo === 'material' || s.tipo === 'ferramenta' ? 'Para você' : esc((s.clientes || '').slice(0, 42))}</small></span>${badge(s.status)}</li>`).join('')
       || '<li class="vazio">Você ainda não fez nenhuma solicitação. Toque em <b>Nova solicitação</b> para começar.</li>'}</ul>`;
   $$('.rh-lista li[data-id]', box).forEach((li) => (li.onclick = () => verSolicitacao(+li.dataset.id)));
+  const fbIr = $('[data-fb-ir]', box); if (fbIr) fbIr.onclick = () => verSolicitacao(+fbIr.dataset.fbIr);
   const t = $('#rh-todas', box); if (t) t.onclick = () => rolarPara($('#minhas'));
 }
 function linhaSol(s, k) {
   return `<li data-r style="--y:24px;--d:${Math.min(k, 8) * 80}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
-    <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : esc(s.clientes || '')}</div>
-      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
-      ${passosHTML(s)}</div>
+    <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : s.tipo === 'ferramenta' ? 'Ferramentas para você' : esc(s.clientes || '')}</div>
+      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || s.tipo === 'ferramenta' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
+      ${passosHTML(s)}${s.fb_faltam > 0 && s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue') ? '<div class="meta"><span class="tag-fb">⭐ Conte como foi o teste</span></div>' : ''}</div>
     <div class="lado">${badge(s.status)}</div>
     <span class="bola-seta">${ICONES.diag}</span>
   </div></li>`;
@@ -337,6 +354,52 @@ function ligarEntrega(s, raiz) {
     };
   });
 }
+// feedback do teste: depois da entrega de amostras, o técnico conta como o produto foi no cliente (brinde não tem)
+const FB_FIN = ['teste', 'prospeccao', 'demonstracao', 'reposicao'];
+const podeFeedback = (s) => s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue');
+const estrelas = (n) => '★'.repeat(n) + `<span class="apag">${'★'.repeat(5 - n)}</span>`;
+function feedbackHTML(s) {
+  if (!podeFeedback(s)) return '';
+  const cls = s.clientes.filter((c) => FB_FIN.includes(c.finalidade));
+  if (!cls.length) return '';
+  const falta = cls.some((c) => !c.feedback);
+  return `<span class="rot-campo" style="margin-top:1.5rem">Como foi o teste?</span>
+    ${falta ? '<div class="nota-fb">Seu pedido foi entregue. Conte como o produto se saiu no cliente: leva 1 minuto.</div>' : ''}
+    ${cls.map((c) => c.feedback ? `<div class="fb-box feito"><div class="fb-cab"><b>${esc(c.nome_cliente)}</b><span class="fb-res ${c.feedback.resultado}">${c.feedback.resultado === 'aprovado' ? '✓ Aprovado' : '✕ Não aprovado'}</span></div>
+        <div class="fb-est">${estrelas(c.feedback.nota)}</div>${c.feedback.comentario ? `<p class="sub" style="margin:.35rem 0 0">${esc(c.feedback.comentario)}</p>` : ''}
+        <button type="button" class="link-sub" data-fb-edit="${c.id}" style="padding:0;margin-top:.4rem">Alterar</button></div>`
+      : fbFormHTML(c)).join('')}`;
+}
+function fbFormHTML(c, fb = {}) {
+  return `<div class="fb-box" data-fb="${c.id}"><div class="fb-cab"><b>${esc(c.nome_cliente)}</b><span class="sub">${c.itens.map((i) => esc(nomeLimpo(i.descricao))).slice(0, 2).join(', ')}</span></div>
+    <span class="rot-mini">Desempenho do produto</span>
+    <div class="fb-notas" role="radiogroup" aria-label="Nota de 1 a 5">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" class="${fb.nota >= n ? 'on' : ''}" aria-label="${n} de 5">★</button>`).join('')}</div>
+    <span class="rot-mini">Resultado final</span>
+    <div class="fb-res-esc"><button type="button" data-res="aprovado" class="${fb.resultado === 'aprovado' ? 'on' : ''}">✓ Aprovado</button><button type="button" data-res="reprovado" class="${fb.resultado === 'reprovado' ? 'on' : ''}">✕ Não aprovado</button></div>
+    <label>Comentário (opcional)</label><textarea data-fb-com rows="3" placeholder="Ex.: cliente gostou, vai pedir 4 caixas no mês que vem">${esc(fb.comentario || '')}</textarea>
+    <div class="acoes">${pilula('Enviar feedback', { cls: 'escura peq', attrs: 'data-fb-env' })}</div></div>`;
+}
+function ligarFeedback(s, raiz) {
+  $$('[data-fb-edit]', raiz).forEach((b) => (b.onclick = () => {
+    const c = s.clientes.find((x) => x.id === +b.dataset.fbEdit);
+    const box = b.closest('.fb-box'); box.outerHTML = fbFormHTML(c, c.feedback); ligarFeedback(s, raiz);
+  }));
+  $$('[data-fb]', raiz).forEach((box) => {
+    if (box._ligado) return; box._ligado = true;
+    const c = s.clientes.find((x) => x.id === +box.dataset.fb);
+    const st = { nota: (c.feedback || {}).nota || 0, resultado: (c.feedback || {}).resultado || '' };
+    $$('[data-n]', box).forEach((b) => (b.onclick = () => { st.nota = +b.dataset.n; $$('[data-n]', box).forEach((x) => x.classList.toggle('on', +x.dataset.n <= st.nota)); }));
+    $$('[data-res]', box).forEach((b) => (b.onclick = () => { st.resultado = b.dataset.res; $$('[data-res]', box).forEach((x) => x.classList.toggle('on', x === b)); }));
+    $('[data-fb-env]', box).onclick = async (e) => {
+      if (!st.nota) return toast('Dê uma nota de 1 a 5 para o desempenho.', 'erro');
+      if (!st.resultado) return toast('Diga se o produto foi aprovado ou não.', 'erro');
+      const bt = e.currentTarget; bt.disabled = true;
+      try { await api(`solicitacoes/${s.id}/feedback`, { metodo: 'POST', token, corpo: { cliente_id: c.id, nota: st.nota, resultado: st.resultado, comentario: $('[data-fb-com]', box).value.trim() } });
+        toast('Obrigado pelo feedback!', 'ok'); verSolicitacao(s.id); if ($('#lista')) telaInicio(); }
+      catch (er) { tratarErro(er); bt.disabled = false; }
+    };
+  });
+}
 // abre na hora (com esqueleto) e completa no lugar; vários toques seguidos não abrem várias janelas
 let verPedido = 0;
 async function verSolicitacao(id) {
@@ -359,13 +422,14 @@ async function verSolicitacao(id) {
       ${s.observacao ? `<p class="sub" style="margin-top:.75rem"><b>Observação:</b> ${esc(s.observacao)}</p>` : ''}
       ${espelhoTecHTML(s)}${modeloTecHTML(s)}
       ${entregaHTML(s)}
+      ${feedbackHTML(s)}
       <span class="rot-campo" style="margin-top:1.5rem">Andamento</span>
       ${historicoHTML(s.historico)}
       <div class="acoes">
         ${pilula('Repetir este pedido', { id: 'repetir', cls: 'escura' })}
         ${['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status) ? '<button class="pilula vermelha peq" id="cancelar">Cancelar solicitação</button>' : ''}
       </div>`, ROT_TIPO(s.tipo));
-    ligarEntrega(s, corpo); ligarEspelhoTec(s, corpo);
+    ligarEntrega(s, corpo); ligarEspelhoTec(s, corpo); ligarFeedback(s, corpo);
     const c = $('#cancelar', corpo);
     if (c) c.onclick = async () => {
       if (!(await confirmar('Cancelar esta solicitação? A equipe deixa de preparar o envio.', { titulo: 'Cancelar solicitação', ok: 'Cancelar solicitação', perigo: true }))) return;
@@ -412,6 +476,7 @@ const ICONE_TIPO = {
   peca: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
   divulgacao: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h16v11H4z"/><path d="M12 15v5M8 20h8M8 8h8M8 11h5"/></svg>',
   material: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3 4 6l2 4 2-1v12h8V9l2 1 2-4-4-3c-.5 1.7-2.1 3-4 3S8.5 4.7 8 3Z"/></svg>',
+  ferramenta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3.5 17.2a1.8 1.8 0 0 0 2.5 2.5l5.8-5.8a4 4 0 0 0 5.1-5.4l-2.5 2.5-2.1-.4-.4-2.1z"/></svg>',
 };
 function telaTipo(tid = '') {
   app.innerHTML = `
@@ -442,12 +507,13 @@ async function descartarRascunho() {
   guardar(chRasc(), null); form = null; toast('Solicitação excluída.', 'ok');
   if (MODO_EQUIPE) novaSolicitacao(false); else telaInicio();
 }
-const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peças para', 'o seu cliente'], divulgacao: ['Banners e adesivos', 'para o cliente'], material: ["EPI's e camisetas", 'para você'] };
+const TITULO_TIPO = { amostra: ['Amostras para', 'os seus testes'], peca: ['Peças para', 'o seu cliente'], divulgacao: ['Banners e adesivos', 'para o cliente'], material: ["EPI's e camisetas", 'para você'], ferramenta: ['Qual ferramenta', 'você precisa?'] };
 const TEXTO_TIPO = {
   amostra: 'Preencha um bloco para cada cliente: código, data do teste, o motivo e os produtos.',
   peca: 'Preencha um bloco para cada cliente: código, data da instalação ou troca, o motivo e as peças.',
   divulgacao: 'Preencha um bloco para cada cliente: código, o motivo e os banners ou adesivos (a data é opcional). No adesivo, escreva exatamente o texto que vai nele.',
   material: 'Itens para o seu uso: escolha os EPI\'s e as camisetas. Não precisa informar cliente.',
+  ferramenta: 'Escreva qual ferramenta você precisa e para quê. Vai no Folder, junto com o seu carregamento.',
 };
 
 function desenharForm() {
@@ -468,7 +534,6 @@ function desenharForm() {
     <div id="clientes"></div>
     ${TIPOS[form.tipo].cliente ? `<button class="pilula contorno cheia" id="add-cli" style="justify-content:center;margin-bottom:1rem">${ICONES.mais} Adicionar outro cliente</button>` : ''}
     <div class="bloco"><div class="topo-b"><h3>Entrega e observações</h3></div>
-      <div class="linha"><div><label for="data-nec">Precisa receber até (opcional)</label><input type="date" id="data-nec" min="${hojeISO()}" value="${esc(form.data_necessaria)}"></div></div>
       <label for="obs">Observação (opcional)</label>
       <textarea id="obs" placeholder="Ex.: entregar junto com o pedido do cliente, enviar para outro endereço…">${esc(form.observacao)}</textarea>
     </div>
@@ -485,7 +550,6 @@ function desenharForm() {
     const tid = form.tecnico_id; guardar(chRasc(), null); telaTipo(tid);
   };
   if ($('#add-cli')) $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
-  $('#data-nec').onchange = (e) => { form.data_necessaria = e.target.value; salvarRascunho(); };
   $('#obs').oninput = (e) => { form.observacao = e.target.value; salvarRascunho(); };
   if (MODO_EQUIPE) {
     $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); carregarMaisPedidos(); desenharClientes(); };
@@ -552,7 +616,7 @@ function desenharClientes() {
   const temCarteira = carteiraDe(nomeTecnicoAtual()).length > 0;
   const tp = form.tipo;
   if (!TIPOS[tp].cliente) {
-    box.innerHTML = `<div class="cliente bloco" data-i="0"><div class="topo-b"><h3><span class="num">${ICONES.ponto}</span>Itens para você</h3></div>
+    box.innerHTML = `<div class="cliente bloco" data-i="0"><div class="topo-b"><h3><span class="num">${ICONES.ponto}</span>${tp === 'ferramenta' ? 'Ferramentas' : 'Itens para você'}</h3></div>
       <div class="itens-sel"></div><div class="area-add"></div></div>`;
     const el = $('.cliente', box); ligarCliente(el, form.clientes[0]); return;
   }
@@ -580,10 +644,14 @@ function desenharClientes() {
         <div><label>Telefone (opcional)</label><input type="tel" data-num="tel" data-f="telefone" value="${esc(c.telefone || '')}" placeholder="(34) 99999-9999"></div></div></div>` : ''}
     ${tp === 'amostra' ? `<span class="rot-campo">Para quê?</span>
     <div class="chips" data-fin>${Object.entries(FINALIDADE).map(([k, v]) => `<button type="button" class="chip ${c.finalidade === k ? 'ativo' : ''}" data-v="${k}">${v}</button>`).join('')}</div>` : ''}
-    <div class="linha">
+    ${tp === 'amostra' && c.finalidade === 'brinde' ? `<div class="dest-brinde"><label>Para que é o brinde? <span class="obrig">*</span></label>
+      <textarea data-f="motivo" rows="3" placeholder="Ex.: cliente fechou contrato anual, vou levar como agradecimento" required>${esc(c.motivo)}</textarea>
+      <div class="dica-cli">Obrigatório. Conte o motivo do brinde.</div></div>
+    <div class="linha"><div><label>Para quando? (opcional)</label><input type="date" data-f="data_teste" min="${hojeISO(-30)}" value="${esc(c.data_teste)}"></div></div>`
+    : `<div class="linha">
       <div><label>${ROT_DATA[tp]}</label><input type="date" data-f="data_teste" min="${hojeISO(-30)}" value="${esc(c.data_teste)}"></div>
       <div style="flex:2"><label>${ROT_MOT[tp]} <span class="obrig">*</span></label><input type="text" data-f="motivo" value="${esc(c.motivo)}" placeholder="${PH_MOT[tp]}" required></div>
-    </div>
+    </div>`}
     <span class="rot-campo" style="margin-top:1.5rem">${{ amostra: 'Produtos', peca: 'Peças', divulgacao: 'Banners e adesivos' }[tp]}</span>
     <div class="itens-sel"></div>
     <div class="area-add"></div>
@@ -597,14 +665,44 @@ function desenharClientes() {
   }));
 }
 
-// estoque das camisetas da sala (atualiza toda vez que abre a aba de camisetas)
-let ESTOQUE_CAM = null;
-async function carregarEstoqueCam() {
-  try { ESTOQUE_CAM = await api('estoque-camisetas', { token }); }
-  catch { ESTOQUE_CAM = [{ modelo: 'polo_start', nome: NOMES_CAMISETA.polo_start, tams: CAMISETAS.map((x) => x.t), estoque: false, qtd: null }]; }
+// estoque da sala: quanto tem disponível de cada item do Folder e a lista de banners e adesivos prontos
+let EST = null, estCarregando = null;
+function carregarEstoque(forcar = false) {
+  if (estCarregando && !forcar) return estCarregando;
+  estCarregando = api('estoque/disponivel', { token }).then((r) => (EST = r)).catch(() => (EST = { disp: {}, lista: [], falhou: true }));
+  return estCarregando;
 }
+// chave do item no estoque (igual ao servidor): só o que vai no Folder
+function chaveEst(it) {
+  const cat = it.categoria || 'amostra';
+  if (cat === 'camiseta') return MODELOS_CAM[it.modelo] ? `cam:${it.modelo}:${it.tamanho}` : null;
+  if (cat === 'banner' || cat === 'adesivo') return it.estoque_chave || null;
+  if (cat === 'peca') return it.cod_produto && !PECAS_CIF.includes(Number(it.cod_produto)) ? 'p:' + it.cod_produto : null;
+  if (cat === 'amostra') return it.cod_produto && qtdFolder(it) > 0 ? 'p:' + it.cod_produto : null;
+  return null;
+}
+// quantas unidades deste item vão no Folder (amostra: só o avulso, que não fecha caixa, menor que 10L e não vendido em KG)
+function qtdFolder(it) {
+  const cat = it.categoria || 'amostra', q = Number(it.qtd) || 0;
+  if (cat !== 'amostra') return q;
+  if (it.unidade === 'CX' || soCaixa(it.descricao) || litrosDe(embDe(it.descricao).vol) >= 10 || /\d\s*KG\b/i.test(it.descricao)) return 0;
+  const n = porCaixa(it.descricao); return n >= 2 ? q % n : q;
+}
+const nomePeca = (p) => (EST && EST.nomes && EST.nomes['p:' + p.c]) || p.d; // nome do estoque da sala, se a equipe renomeou
+const dispSala = (ch) => (EST && EST.disp && ch in EST.disp ? EST.disp[ch] : 0);
+// aviso embaixo do item: tem na sala ou vai por FOB
+function salaHTML(it, c) {
+  if (!EST || EST.falhou) return '';
+  const ch = chaveEst(it); if (!ch) return '';
+  const pedido = c ? c.itens.filter((x) => chaveEst(x) === ch).reduce((a, x) => a + qtdFolder(x), 0) : qtdFolder(it);
+  const d = dispSala(ch);
+  if (!d) return `<div class="sala-it sem"><span class="pt"></span><span><b>Sem estoque na sala.</b> Pode pedir: vai por FOB e pode demorar mais.</span></div>`;
+  if (pedido > d) return `<div class="sala-it parcial"><span class="pt"></span><span><b>Na sala: ${d} un.</b> O que passar disso vai por FOB e pode demorar mais.</span></div>`;
+  return `<div class="sala-it ok"><span class="pt"></span><span><b>Na sala: ${d} un.</b></span></div>`;
+}
+const tagSala = (ch) => (!EST || EST.falhou || !ch ? '' : dispSala(ch) ? `<span class="sala-tag ok">Na sala: ${dispSala(ch)}</span>` : '<span class="sala-tag sem">Sem estoque na sala</span>');
 // ---------- itens ----------
-function itemHTML(it, j) {
+function itemHTML(it, j, c) {
   const cat = it.categoria || 'amostra';
   const e = it.emb || embDe(it.descricao);
   const multi = e.tipo === 'multi';
@@ -623,7 +721,7 @@ function itemHTML(it, j) {
       <div class="qtd"><button type="button" data-q="-1" aria-label="Menos">−</button><input type="number" min="1" step="1" inputmode="numeric" data-num="int" value="${fmtQtd(it.qtd)}" data-qv aria-label="Quantidade"><button type="button" data-q="1" aria-label="Mais">+</button></div>
       ${seg}
       <button type="button" class="rem" data-rem>Remover</button>
-    </div><div class="conv" data-conv>${textoConversao(it)}</div></div>`;
+    </div><div class="conv" data-conv>${textoConversao(it)}</div><div data-sala>${salaHTML(it, c)}</div></div>`;
 }
 function ligarCliente(el, c) {
   $$('[data-f]', el).forEach((inp) => {
@@ -644,7 +742,12 @@ function ligarCliente(el, c) {
     });
   });
   $$('[data-f=cod_cliente], [data-f=nome_cliente]', el).forEach((inp) => inp.addEventListener('blur', () => setTimeout(() => { const s = $('[data-sug]', el); if (s) s.classList.add('oculto'); }, 200)));
-  $$('[data-fin] .chip', el).forEach((b) => (b.onclick = () => { c.finalidade = b.dataset.v; salvarRascunho(); $$('[data-fin] .chip', el).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+  $$('[data-fin] .chip', el).forEach((b) => (b.onclick = () => {
+    const mudouBrinde = (c.finalidade === 'brinde') !== (b.dataset.v === 'brinde');
+    c.finalidade = b.dataset.v; salvarRascunho();
+    if (mudouBrinde) { desenharClientes(); const m = $$('.cliente')[+el.dataset.i]; if (m && c.finalidade === 'brinde') $('[data-f=motivo]', m).focus(); return; } // brinde troca o campo do motivo
+    $$('[data-fin] .chip', el).forEach((x) => x.classList.toggle('ativo', x === b));
+  }));
   const cp = $('[data-copiar]', el);
   if (cp) cp.onclick = () => {
     const ant = form.clientes[+el.dataset.i - 1];
@@ -697,7 +800,21 @@ function incluirItem(el, c, novo) {
   el._pk.aberto = false; redesenharItens(el, c);
 }
 function redesenharItens(el, c) {
-  $('.itens-sel', el).innerHTML = c.itens.map((it, j) => itemHTML(it, j)).join('');
+  if (!EST) carregarEstoque().then(() => { if (el.isConnected) redesenharItens(el, c); });
+  // itens do Kit Indy Studio: uma faixa antes do primeiro, com o botão para tirar o kit inteiro de uma vez
+  const nKit = c.itens.filter((i) => i.kit === 'indy').length;
+  let faixa = false;
+  $('.itens-sel', el).innerHTML = c.itens.map((it, j) => {
+    let h = '';
+    if (it.kit === 'indy' && !faixa) { faixa = true; h = `<div class="kit-faixa"><div><b>Kit Indy Studio</b><span>${nKit} ite${nKit === 1 ? 'm' : 'ns'} do kit neste cliente</span></div><button type="button" class="pilula vermelha peq" data-tirar-kit="indy">Remover kit inteiro</button></div>`; }
+    return h + itemHTML(it, j, c);
+  }).join('');
+  const tk = $('[data-tirar-kit]', el);
+  if (tk) tk.onclick = async () => {
+    if (!(await confirmar(`Remover os ${nKit} itens do Kit Indy Studio deste cliente?`, { titulo: 'Remover kit', ok: 'Remover kit', perigo: true }))) return;
+    c.itens = c.itens.filter((i) => i.kit !== 'indy');
+    salvarRascunho(); toast('Kit Indy Studio removido', 'ok'); redesenharItens(el, c);
+  };
   ligarItens(el, c);
   desenharSeletor(el, c);
 }
@@ -705,7 +822,7 @@ function ligarItens(el, c) {
   $$('.it', el).forEach((row) => {
     const it = c.itens[+row.dataset.j];
     const inp = $('[data-qv]', row);
-    const conv = () => { const cv = $('[data-conv]', row); if (cv) cv.innerHTML = textoConversao(it); };
+    const conv = () => { const cv = $('[data-conv]', row); if (cv) cv.innerHTML = textoConversao(it); $$('.it', el).forEach((r2) => { const x = c.itens[+r2.dataset.j], sl = $('[data-sala]', r2); if (x && sl) sl.innerHTML = salaHTML(x, c); }); };
     $$('[data-q]', row).forEach((b) => (b.onclick = () => { it.qtd = Math.max(1, Number(it.qtd) + Number(b.dataset.q)); inp.value = fmtQtd(it.qtd); salvarRascunho(); conv(); }));
     inp.onchange = () => { it.qtd = Math.max(1, Math.min(999, Number(inp.value.replace(',', '.')) || 1)); inp.value = fmtQtd(it.qtd); salvarRascunho(); conv(); };
     $$('[data-u]', row).forEach((b) => (b.onclick = () => { it.unidade = b.dataset.u; $$('[data-u]', row).forEach((x) => x.classList.toggle('ativo', x === b)); salvarRascunho(); conv(); }));
@@ -716,7 +833,8 @@ function ligarItens(el, c) {
 // seletor de itens: abas por categoria, aparece embaixo dos itens
 const PLACEHOLDER = { epi: 'Ex.: Bota de segurança nº 41, luva nitrílica M, óculos', banner: 'Ex.: Banner linha Profissional 80x120 cm' };
 const ROT_ADD = { amostra: ['Adicionar produto', 'Adicionar mais um produto', 'Busque pelo nome ou código'], peca: ['Adicionar peça', 'Adicionar mais uma peça', 'Escolha pelo fornecedor ou busque'],
-  banner: ['Adicionar item', 'Adicionar mais um item', 'Banner ou adesivo'], material: ['Adicionar item', 'Adicionar mais um item', "EPI's ou camisetas"] };
+  banner: ['Adicionar item', 'Adicionar mais um item', 'Banner ou adesivo'], material: ['Adicionar item', 'Adicionar mais um item', "EPI's ou camisetas"],
+  ferramenta: ['Adicionar ferramenta', 'Adicionar outra ferramenta', 'Parafusadeira, chave de fenda, chave philips…'] };
 function desenharSeletor(el, c) {
   const area = $('.area-add', el), pk = el._pk;
   if (!pk.aberto) {
@@ -726,7 +844,16 @@ function desenharSeletor(el, c) {
     return;
   }
   let corpo = '';
-  if (pk.cat === 'amostra' || pk.cat === 'peca') {
+  if (pk.cat === 'amostra' && pk.kits) {
+    // aba Kits: o Indy Studio entra item por item; o Bianco é um produto só (já é kit no Sankhya)
+    corpo = `<div class="lista-kits">${KITS.map((k) => {
+      const prods = k.itens ? k.itens.map((x) => PRODUTOS.find((p) => p.c === x)).filter(Boolean) : [k.produto];
+      const ja = prods.length && prods.every((p) => c.itens.some((i) => i.cod_produto === p.c));
+      return `<div class="kit-card"><div class="kit-txt"><b>${esc(k.nome)}</b><span>${esc(k.sub)}${k.produto ? ` · Cód. ${k.produto.c}` : ''}</span>
+          <small>${k.itens ? prods.map((p) => esc(KIT_INDY_NOMES[p.c] || nomeLimpo(p.d).split(' ')[0])).join(' · ') : ''}${k.produto ? tagSala('p:' + k.produto.c) : ''}</small></div>
+        ${ja ? '<span class="sala-tag ok kit-ja">Kit no pedido</span>' : pilula('Adicionar kit', { cls: 'escura peq', attrs: `data-kit="${k.id}"` })}</div>`;
+    }).join('')}</div>`;
+  } else if (pk.cat === 'amostra' || pk.cat === 'peca') {
     const chips = pk.cat === 'amostra'
       ? [['', 'Todos'], ['5L', 'Só 5L'], ...LINHAS.map((l) => [l, l])].map(([v, r]) => `<button type="button" class="chip ${pk.filtro === v ? 'ativo' : ''}" data-fl="${esc(v)}">${esc(r)}</button>`).join('')
       : [['', 'Todos'], ...FORNECEDORES.map((f) => [f, f])].map(([v, r]) => `<button type="button" class="chip ${pk.forn === v ? 'ativo' : ''}" data-fo="${esc(v)}">${esc(r)}${v ? ` <span class="n">${PECAS.filter((p) => p.f === v).length}</span>` : ''}</button>`).join('');
@@ -736,58 +863,101 @@ function desenharSeletor(el, c) {
       <div class="resultados"></div>
       <button type="button" class="link-sub" data-outro style="margin-top:.6rem">Não achou? Adicionar item que não está na lista</button>`;
   } else if (pk.cat === 'camiseta') {
-    // modelos: a polo azul vai direto pelo sistema; as outras saem do estoque da sala (mostra quantas tem e trava no que tem)
-    if (!ESTOQUE_CAM) { corpo = '<p class="sub" style="margin:0">Carregando as camisetas…</p>'; carregarEstoqueCam().then(() => desenharSeletor(el, c)); }
+    // modelos: a polo azul vai direto pelo sistema; as outras saem do estoque da sala (mostra quantas tem; sem estoque ainda pode pedir, vai por FOB)
+    if (!EST) { corpo = '<p class="sub" style="margin:0">Carregando as camisetas…</p>'; carregarEstoque().then(() => desenharSeletor(el, c)); }
     else {
-      const mods = ESTOQUE_CAM, mo = mods.find((x) => x.modelo === pk.modelo);
+      const mods = Object.keys(NOMES_CAMISETA).map((m) => ({ modelo: m, nome: NOMES_CAMISETA[m], tams: MODELOS_CAM[m] || CAMISETAS.map((x) => x.t), estoque: !!MODELOS_CAM[m] }));
+      const mo = mods.find((x) => x.modelo === pk.modelo);
       const noCarrinho = (m, t) => c.itens.filter((i) => i.categoria === 'camiseta' && (i.modelo || 'polo_start') === m && i.tamanho === t).reduce((a, i) => a + Number(i.qtd), 0);
-      const disp = (m, t) => (m.estoque ? Math.max(0, (m.qtd[t] || 0) - noCarrinho(m.modelo, t)) : 999);
+      const disp = (m, t) => Math.max(0, dispSala(`cam:${m.modelo}:${t}`) - noCarrinho(m.modelo, t));
       corpo = `<span class="rot-mini" style="margin-top:0">Modelo</span>
         <div class="chips">${mods.map((m) => `<button type="button" class="chip ${pk.modelo === m.modelo ? 'ativo' : ''}" data-mod="${m.modelo}">${esc(m.nome)}</button>`).join('')}</div>
-        ${mo ? `<p class="sub" style="margin:.5rem 0 0">${mo.estoque ? 'Sai do estoque da sala.' : 'Vai direto pelo sistema.'}</p>
+        ${mo ? `<p class="sub" style="margin:.5rem 0 0">${mo.estoque ? 'Sai do estoque da sala. Sem estoque você ainda pode pedir: vai por FOB e pode demorar mais.' : 'Vai direto pelo sistema.'}</p>
           <span class="rot-mini">Tamanho</span>
-          <div class="chips" data-tams>${mo.tams.map((t) => { const d = disp(mo, t); return `<button type="button" class="chip tam ${pk.tam === t ? 'ativo' : ''}" data-t="${t}" ${mo.estoque && !d ? 'disabled title="Sem estoque"' : ''}>${t}${mo.estoque ? ` <span class="n">${d ? d + (d === 1 ? ' disponível' : ' disponíveis') : 'esgotado'}</span>` : ''}</button>`; }).join('')}</div>
-          <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="${pk.tam && mo.estoque ? disp(mo, pk.tam) || 1 : 999}" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
+          <div class="chips" data-tams>${mo.tams.map((t) => { const d = mo.estoque ? disp(mo, t) : 0; return `<button type="button" class="chip tam ${pk.tam === t ? 'ativo' : ''} ${mo.estoque && !d ? 'sem-est' : ''}" data-t="${t}">${t}${mo.estoque ? ` <span class="n">${d ? 'na sala: ' + d : 'sem estoque'}</span>` : ''}</button>`; }).join('')}</div>
+          <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="99" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
             <div>${pilula('Adicionar camiseta', { cls: 'escura peq', id: 'add-livre' })}</div></div>` : '<p class="sub" style="margin:.5rem 0 0">Escolha o modelo.</p>'}`;
     }
+  } else if (pk.cat === 'ferramenta') {
+    corpo = `<label>Ferramenta <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: Parafusadeira a bateria" maxlength="120">
+      <label>Para que você precisa? <span class="obrig">*</span></label><input type="text" class="txt-pq" placeholder="Ex.: instalar os dosadores nos clientes da rota" maxlength="200">
+      <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="99" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
+        <div>${pilula('Adicionar ferramenta', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
+  } else if ((pk.cat === 'banner' || pk.cat === 'adesivo') && !pk.livre) {
+    // banners e adesivos prontos da sala (lista que a equipe cadastra); o adesivo personalizado continua indo para a gráfica
+    if (!EST) { corpo = '<p class="sub" style="margin:0">Carregando…</p>'; carregarEstoque().then(() => desenharSeletor(el, c)); }
+    else {
+      const lst = (EST.lista || []).filter((x) => x.categoria === pk.cat);
+      const ja = (ch) => c.itens.filter((i) => i.estoque_chave === ch).reduce((a, i) => a + Number(i.qtd), 0);
+      corpo = `<span class="rot-mini" style="margin-top:0">${pk.cat === 'banner' ? 'Banners da sala' : 'Adesivos prontos da sala'}</span>
+        ${lst.length ? `<div class="lista-sala">${lst.map((x) => { const d = Math.max(0, x.disp - ja(x.chave)); return `<button type="button" class="it-sala ${pk.sel === x.chave ? 'ativo' : ''}" data-sel="${esc(x.chave)}"><span class="nm">${esc(x.nome)}${x.embalagem ? `<small>${esc(x.embalagem)}</small>` : ''}</span>${d ? `<span class="sala-tag ok">Na sala: ${d}</span>` : '<span class="sala-tag sem">Sem estoque</span>'}</button>`; }).join('')}</div>`
+          : `<p class="sub" style="margin:.4rem 0 0">A equipe ainda não cadastrou ${pk.cat === 'banner' ? 'banners' : 'adesivos prontos'} na sala.</p>`}
+        ${pk.sel ? `${dispSala(pk.sel) - ja(pk.sel) > 0 ? '' : '<div class="sala-it sem" style="margin-top:.6rem"><span class="pt"></span><span><b>Sem estoque na sala.</b> Pode pedir: vai por FOB e pode demorar mais.</span></div>'}
+          <div class="linha" style="align-items:flex-end;margin-top:.75rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
+          <div>${pilula(pk.cat === 'banner' ? 'Adicionar banner' : 'Adicionar adesivo', { cls: 'escura peq', id: 'add-livre' })}</div></div>` : ''}
+        <button type="button" class="link-sub" data-livre style="margin-top:.85rem">${pk.cat === 'banner' ? 'Não achou? Descrever outro banner' : 'Precisa de um adesivo personalizado? (vai para a gráfica)'}</button>`;
+    }
   } else if (pk.cat === 'adesivo') {
-    corpo = `<label>O que precisa estar escrito no adesivo? <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: SABONETE ÁLCOOL" maxlength="120">
+    corpo = `<button type="button" class="link-sub" data-lista style="margin:0 0 .6rem">← Voltar para os adesivos prontos da sala</button>
+      <label>O que precisa estar escrito no adesivo? <span class="obrig">*</span></label><input type="text" class="txt-livre" placeholder="Ex.: SABONETE ÁLCOOL" maxlength="120">
       <label>Onde vai colar? (opcional)</label><input type="text" class="txt-onde" placeholder="Ex.: dispenser de sabonete do banheiro" maxlength="120">
       <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
         <div>${pilula('Adicionar adesivo', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
   } else {
-    corpo = `<label>O que você precisa?</label><input type="text" class="txt-livre" placeholder="${PLACEHOLDER[pk.cat]}" maxlength="140">
+    corpo = `${pk.cat === 'banner' ? '<button type="button" class="link-sub" data-lista style="margin:0 0 .6rem">← Voltar para os banners da sala</button>' : ''}<label>O que você precisa?</label><input type="text" class="txt-livre" placeholder="${PLACEHOLDER[pk.cat]}" maxlength="140">
       <div class="linha" style="align-items:flex-end;margin-top:.25rem"><div style="flex:0 0 7rem"><label>Quantidade</label><input type="number" min="1" max="999" value="1" inputmode="numeric" data-num="int" class="qtd-livre"></div>
         <div>${pilula('Adicionar', { cls: 'escura peq', id: 'add-livre' })}</div></div>`;
   }
   area.innerHTML = `<div class="seletor">
     <div class="sel-topo"><b>${TIPOS[form.tipo].cats.length > 1 ? 'O que você quer adicionar?' : ROT_ADD[form.tipo === 'divulgacao' ? 'banner' : form.tipo][0]}</b>${c.itens.length ? '<button type="button" class="link-sub" data-fechar>Fechar</button>' : ''}</div>
+    ${form.tipo === 'amostra' ? `<div class="abas-cat"><button type="button" class="${pk.kits ? '' : 'ativo'}" data-kits="0">Produtos</button><button type="button" class="${pk.kits ? 'ativo' : ''}" data-kits="1">Kits</button></div>` : ''}
     ${TIPOS[form.tipo].cats.length > 1 ? `<div class="abas-cat">${TIPOS[form.tipo].cats.map((k) => `<button type="button" class="${pk.cat === k ? 'ativo' : ''}" data-cat="${k}">${CATEGORIAS[k]}</button>`).join('')}</div>` : ''}
     <div class="sel-corpo">${corpo}</div></div>`;
   const f = $('[data-fechar]', area); if (f) f.onclick = () => { pk.aberto = false; desenharSeletor(el, c); };
-  $$('[data-cat]', area).forEach((b) => (b.onclick = () => { pk.cat = b.dataset.cat; if (pk.cat === 'camiseta') ESTOQUE_CAM = null; desenharSeletor(el, c); const x = $('.busca, .txt-livre', area); if (x) x.focus(); }));
-  if (pk.cat === 'amostra' || pk.cat === 'peca') ligarBusca(el, c, area);
+  $$('[data-cat]', area).forEach((b) => (b.onclick = () => { pk.cat = b.dataset.cat; pk.livre = false; pk.sel = ''; if (['camiseta', 'banner', 'adesivo'].includes(pk.cat)) carregarEstoque(true).then(() => el.isConnected && desenharSeletor(el, c)); desenharSeletor(el, c); const x = $('.busca, .txt-livre', area); if (x) x.focus(); }));
+  $$('[data-kits]', area).forEach((b) => (b.onclick = () => { pk.kits = b.dataset.kits === '1'; desenharSeletor(el, c); const x = $('.busca', area); if (x) x.focus(); }));
+  $$('[data-kit]', area).forEach((b) => (b.onclick = () => {
+    const k = KITS.find((x) => x.id === b.dataset.kit); if (!k) return;
+    const prods = k.itens ? k.itens.map((x) => PRODUTOS.find((p) => p.c === x)).filter(Boolean) : [k.produto];
+    let n = 0;
+    prods.forEach((p) => {
+      if (c.itens.some((i) => i.cod_produto === p.c)) return; // já estava no pedido: não soma
+      c.itens.push({ categoria: 'amostra', cod_produto: p.c, descricao: p.d, qtd: 1, unidade: 'UN', fora_catalogo: false, ...(k.itens ? { kit: k.id } : {}) }); n++;
+    });
+    salvarRascunho(); toast(n ? `${k.nome} adicionado${k.itens ? ` (${n} itens)` : ''}` : 'Esse kit já estava no pedido', 'ok');
+    pk.aberto = false; redesenharItens(el, c);
+  }));
+  if (pk.cat === 'amostra' && pk.kits) { /* aba de kits: sem busca */ }
+  else if (pk.cat === 'amostra' || pk.cat === 'peca') ligarBusca(el, c, area);
   else {
     $$('[data-t]', area).forEach((b) => (b.onclick = () => { pk.tam = b.dataset.t; if (pk.cat === 'camiseta') return desenharSeletor(el, c); $$('[data-t]', area).forEach((x) => x.classList.toggle('ativo', x === b)); }));
     $$('[data-mod]', area).forEach((b) => (b.onclick = () => { pk.modelo = b.dataset.mod; pk.tam = ''; desenharSeletor(el, c); }));
+    $$('[data-sel]', area).forEach((b) => (b.onclick = () => { pk.sel = b.dataset.sel; desenharSeletor(el, c); const q = $('.qtd-livre', area); if (q) q.focus(); }));
+    const lv = $('[data-livre]', area); if (lv) lv.onclick = () => { pk.livre = true; pk.sel = ''; desenharSeletor(el, c); const x = $('.txt-livre', area); if (x) x.focus(); };
+    const vl = $('[data-lista]', area); if (vl) vl.onclick = () => { pk.livre = false; desenharSeletor(el, c); };
     const txtIn = $('.txt-livre', area) || { value: '', focus() {}, set onkeydown(_) {} };
     const add = () => {
       if (!$('.qtd-livre', area)) return;
       const qtd = Math.max(1, Math.min(999, parseInt($('.qtd-livre', area).value, 10) || 1));
       const t = txtIn.value.trim().toUpperCase();
-      if (pk.cat === 'camiseta') {
+      if ((pk.cat === 'banner' || pk.cat === 'adesivo') && pk.sel && !pk.livre) {
+        const x = (EST.lista || []).find((y) => y.chave === pk.sel); if (!x) return;
+        incluirItem(el, c, { categoria: pk.cat, estoque_chave: x.chave, descricao: x.nome, detalhe: x.embalagem || '', qtd });
+        pk.sel = '';
+      } else if (pk.cat === 'camiseta') {
         if (!pk.modelo) return toast('Escolha o modelo da camiseta.', 'erro');
         if (!pk.tam) return toast('Escolha o tamanho da camiseta.', 'erro');
-        const mo = ESTOQUE_CAM.find((x) => x.modelo === pk.modelo);
-        if (mo.estoque) {
-          const ja = c.itens.filter((i) => i.categoria === 'camiseta' && i.modelo === pk.modelo && i.tamanho === pk.tam).reduce((a, i) => a + Number(i.qtd), 0);
-          const tem = (mo.qtd[pk.tam] || 0) - ja;
-          if (qtd > tem) return toast(tem > 0 ? `Só tem ${tem} ${mo.nome.toLowerCase()} tamanho ${pk.tam} no estoque.` : `Acabou a ${mo.nome.toLowerCase()} tamanho ${pk.tam}.`, 'erro');
-          incluirItem(el, c, { categoria: 'camiseta', modelo: pk.modelo, cod_produto: null, descricao: `${mo.nome.toUpperCase()} TAM ${pk.tam}`, tamanho: pk.tam, qtd });
+        if (MODELOS_CAM[pk.modelo]) {
+          incluirItem(el, c, { categoria: 'camiseta', modelo: pk.modelo, cod_produto: null, descricao: `${NOMES_CAMISETA[pk.modelo].toUpperCase()} TAM ${pk.tam}`, tamanho: pk.tam, qtd });
         } else {
           const cm = CAMISETAS.find((x) => x.t === pk.tam);
           incluirItem(el, c, { categoria: 'camiseta', modelo: 'polo_start', cod_produto: cm.c, descricao: cm.d, tamanho: pk.tam, qtd });
         }
+      } else if (pk.cat === 'ferramenta') {
+        if (!t) { txtIn.focus(); return toast('Escreva qual ferramenta você precisa.', 'erro'); }
+        const pq = $('.txt-pq', area).value.trim();
+        if (!pq) { $('.txt-pq', area).focus(); return toast('Conte para que você precisa da ferramenta.', 'erro'); }
+        incluirItem(el, c, { categoria: 'ferramenta', descricao: t, detalhe: 'Para: ' + pq, qtd, fora_catalogo: true });
       } else if (pk.cat === 'adesivo') {
         if (!t) { txtIn.focus(); return toast('Escreva o texto do adesivo.', 'erro'); }
         const onde = $('.txt-onde', area).value.trim();
@@ -805,10 +975,11 @@ function ligarBusca(el, c, area) {
   const pk = el._pk, busca = $('.busca', area), res = $('.resultados', area);
   const ehPeca = pk.cat === 'peca';
   const linhaRes = (p) => {
-    if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(p.d)}</div><div class="lin">${esc(p.f)}</div></div></div>`;
+    if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomePeca(p))}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
     const e = p.e || embDe(p.d);
     const emb = soCaixa(p.d) ? `caixa ${e.n ? e.n + 'x' : ''}${e.vol}` : e.tipo === 'multi' ? `${e.vol} · caixa ${e.n}x${e.vol}` : e.vol;
-    return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomeLimpo(p.d))} ${emb ? `<span class="emb">${esc(emb)}</span>` : ''}</div><div class="lin">${esc(p.l.join(' · '))}</div></div></div>`;
+    const avulso = !soCaixa(p.d) && litrosDe(e.vol) < 10 && !/\d\s*KG\b/i.test(p.d); // o que pode ir avulso no Folder
+    return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomeLimpo(p.d))} ${emb ? `<span class="emb">${esc(emb)}</span>` : ''}</div><div class="lin">${esc(p.l.join(' · '))}${avulso ? ' ' + tagSala('p:' + p.c) : ''}</div></div></div>`;
   };
   const mostrar = () => {
     const termos = norm(busca.value).split(/\s+/).filter(Boolean);
@@ -820,7 +991,7 @@ function ligarBusca(el, c, area) {
         $$('[data-ir-forn]', res).forEach((b) => (b.onclick = () => { pk.forn = b.dataset.irForn; desenharSeletor(el, c); }));
         return;
       }
-      lista = PECAS.filter((p) => termos.every((t) => p.n.includes(t)) && (!pk.forn || p.f === pk.forn));
+      lista = PECAS.filter((p) => { const n = nomePeca(p) === p.d ? p.n : p.n + ' ' + norm(nomePeca(p)); return termos.every((t) => n.includes(t)) && (!pk.forn || p.f === pk.forn); });
     } else {
       if (!termos.length && !pk.filtro) { // sem busca: mostra os produtos que o técnico mais pede (se houver)
         const meus = MAIS.filter((x) => x.cat === 'amostra').map((x) => PRODUTOS.find((p) => p.c === x.c)).filter(Boolean).slice(0, 6);
@@ -836,13 +1007,14 @@ function ligarBusca(el, c, area) {
     if (lista.length > lim) res.innerHTML += `<div class="res sub">Mostrando ${lim} de ${lista.length}. Digite mais para filtrar.</div>`;
   };
   busca.addEventListener('input', mostrar);
+  if (!EST) carregarEstoque().then(() => { if (res.isConnected) mostrar(); });
   $$('[data-fl]', area).forEach((b) => (b.onclick = () => { pk.filtro = b.dataset.fl; $$('[data-fl]', area).forEach((x) => x.classList.toggle('ativo', x === b)); mostrar(); }));
   $$('[data-fo]', area).forEach((b) => (b.onclick = () => { pk.forn = b.dataset.fo; $$('[data-fo]', area).forEach((x) => x.classList.toggle('ativo', x === b)); mostrar(); }));
   res.addEventListener('click', (e) => {
     const r = e.target.closest('.res'); if (!r) return;
     if (r.hasAttribute('data-outro-busca')) { adicionarOutro(el, c, busca.value); return; }
     if (!r.dataset.c) return;
-    if (ehPeca) { const p = PECAS.find((x) => x.c == r.dataset.c); incluirItem(el, c, { categoria: 'peca', cod_produto: p.c, descricao: p.d, fornecedor: p.f }); return; }
+    if (ehPeca) { const p = PECAS.find((x) => x.c == r.dataset.c); incluirItem(el, c, { categoria: 'peca', cod_produto: p.c, descricao: nomePeca(p), fornecedor: p.f }); return; }
     const p = PRODUTOS.find((x) => x.c == r.dataset.c);
     incluirItem(el, c, { categoria: 'amostra', cod_produto: p.c, descricao: p.d, unidade: soCaixa(p.d) ? 'CX' : 'UN', emb: p.e });
   });
@@ -875,8 +1047,9 @@ function validar() {
     const n = `Cliente ${i + 1}: `;
     if (!c.sem_cadastro && !/^\d+$/.test(String(c.cod_cliente).trim())) return n + 'informe o código do cliente (ou marque "ainda não tem cadastro").';
     if (!c.nome_cliente.trim()) return n + 'informe o nome do cliente.';
-    if (!c.data_teste && form.tipo !== 'divulgacao') return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
-    if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
+    const brinde = form.tipo === 'amostra' && c.finalidade === 'brinde';
+    if (!c.data_teste && form.tipo !== 'divulgacao' && !brinde) return n + (form.tipo === 'amostra' ? 'informe a data do teste.' : 'informe a data.');
+    if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (brinde ? 'conte para que é o brinde.' : form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
     if (!c.itens.length) return n + 'adicione pelo menos um item.';
   }
   return '';
@@ -889,7 +1062,6 @@ function revisar() {
     <div class="grade">
       ${tec ? `<div class="campo"><div class="rot">Técnico</div><div class="val">${esc(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}</div></div>` : ''}
       <div class="campo"><div class="rot">Tipo do pedido</div><div class="val">${TIPOS[form.tipo].rot}</div></div>
-      ${form.data_necessaria ? `<div class="campo"><div class="rot">Receber até</div><div class="val">${fmtData(form.data_necessaria)}</div></div>` : ''}
     </div>
     ${TIPOS[form.tipo].cliente ? form.clientes.map((c) => blocoCliente({ ...c, itens: dividirEmCaixas(c.itens), finalidade: form.tipo === 'amostra' ? c.finalidade : { peca: 'pecas', divulgacao: 'divulgacao' }[form.tipo], cod_cliente: c.sem_cadastro ? '' : c.cod_cliente })).join('')
       : blocoCliente({ finalidade: 'uso_proprio', itens: form.clientes[0].itens })}
