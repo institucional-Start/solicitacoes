@@ -30,7 +30,7 @@ function ITENS() {
   ];
   return [
     { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' },
-    ...(ehEquipe() ? [{ id: '__lancar', rot: 'Lançar para técnico' }, { id: 'tecnicos', rot: 'Técnicos' }] : []),
+    ...(ehEquipe() ? [{ id: '__lancar', rot: 'Lançar para técnico' }, { id: 'estoque', rot: 'Estoque da Sala' }, { id: 'tecnicos', rot: 'Técnicos' }] : []),
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
     { id: '__senha', rot: 'Minha senha', soMenu: true },
@@ -61,6 +61,7 @@ function irPara(aba) {
   if (aba === 'solicitacoes') telaSolicitacoes();
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
+  if (aba === 'estoque') telaEstoque();
 }
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
 function acoesUsuario() {
@@ -582,11 +583,6 @@ function andamentoHTML(s) {
       ${ent.faltou ? `<br>Faltou: ${esc(ent.faltou)}` : ''}${ent.errado ? `<br>Erro da equipe: ${esc(ent.errado)}` : ''}${ent.obs ? `<br>${esc(ent.obs)}` : ''}<br><span class="sub">${esc(ent.quem || '')} · ${fmtDataHora(ent.quando)}</span></div>`;
     let btn = ''; // o botão do próximo passo fica ao lado da barra de progresso, no topo do pedido
     if (op && prox && EM_ANDAMENTO.includes(s.status) && !esperaArte) corpo += `<p class="sub">Próximo passo: <b>${prox[1]}</b> (botão no topo do pedido).</p>`;
-    if (p === 'folder' && et === 'pedido' && op && EM_ANDAMENTO.includes(s.status) && !esperaArte) {
-      const fob = aguardandoFob(s) ? (typeof s.fob === 'string' ? JSON.parse(s.fob) : s.fob) : null;
-      if (fob) corpo += `<p class="sub">Aguardando FOB desde ${fmtDataHora(fob.quando)} (${esc(fob.quem || '')}). O aviso sai sozinho quando o Folder for marcado como separado.</p>`;
-      btn += fob ? ` <button class="pilula clara peq" data-fob="0">Tirar aviso de FOB</button>` : ` <button class="pilula clara peq" data-fob="1">Sem estoque na sala: pedido FOB feito</button>`;
-    }
     return `<div class="parte-bloco"><div class="parte-cab"><span class="rot-parte ${p}">${ROT_PARTE[p]}</span><b>${ROT_ETAPA[et]}</b></div>${corpo}${btn ? `<div class="acoes" style="margin-top:.5rem">${btn}</div>` : ''}</div>`;
   };
   return `<span class="rot-campo" style="margin-top:1.5rem">Andamento por parte</span><div class="partes-grade">${ps.map(bloco).join('')}</div>`;
@@ -696,10 +692,6 @@ function ligarAndamento(s, c) {
   };
   $$('[data-pa]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.pa, b.dataset.parte)));
   $$('[data-imprimir]', c).forEach((b) => (b.onclick = () => imprimirPdf(+b.dataset.imprimir)));
-  $$('[data-fob]', c).forEach((b) => (b.onclick = async () => {
-    try { await chamar(`solicitacoes/${s.id}/acao`, { metodo: 'POST', corpo: { acao: 'fob', ligar: b.dataset.fob === '1' } });
-      toast(b.dataset.fob === '1' ? 'Aviso de FOB ligado. O técnico já vê.' : 'Aviso de FOB retirado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
-  }));
   $$('[data-ver-esp]', c).forEach((b) => (b.onclick = () => abrirVisorPdf(+b.dataset.verEsp, b.dataset.nome, token)));
   $$('[data-rem-esp]', c).forEach((b) => (b.onclick = async () => {
     if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
@@ -853,6 +845,7 @@ function desenharDetalhe(s) {
       ${espelhoHTML(s)}
       ${arteHTML(s)}
       ${andamentoHTML(s)}
+      ${veOperacional() ? estoqueSalaHTML(s) : ''}
       ${veOperacional() ? separacaoHTML(s) : ''}
       ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && EM_ANDAMENTO.includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você nas mesmas etapas e fica registrado no histórico.</div>` : ''}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
@@ -862,6 +855,7 @@ function desenharDetalhe(s) {
   $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
   ligarAndamento(s, c);
   ligarSeparacao(s, c);
+  ligarEstoqueSala(s, c);
 }
 // feedback do teste que o técnico mandou depois da entrega
 function feedbackPainelHTML(s) {
@@ -1034,7 +1028,7 @@ function paginaInterna(sobr, titulo, sub, extra, corpo) {
 let tecs = [], equipePlan = null, filtroRegTec = '';
 async function telaTecnicos() {
   paginaInterna('Cadastro', 'Técnicos e GMs', 'Quem aparece aqui com senha entra no site escolhendo o nome na lista. O código Sankhya, a região e o PLT são usados na separação dos envios (CX e Folder) e na etiqueta da caixa.',
-    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="base-cli">Base de clientes</button><button class="pilula contorno" id="estoque-cam">Estoque de camisetas</button><button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
+    `${pilula('Aplicar lista de senhas', { id: 'aplicar-senhas', cls: 'escura' })}<button class="pilula contorno" id="base-cli">Base de clientes</button><button class="pilula contorno" id="importar">Importar lista</button><button class="pilula contorno" id="add">${ICONES.mais} Adicionar um</button>`,
     `<div id="aviso-equipe"></div>
     <div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem">
       <input type="search" id="bt" placeholder="Buscar por nome, código, cidade ou região…" style="border-radius:9999px;max-width:28rem">
@@ -1045,7 +1039,6 @@ async function telaTecnicos() {
   $('#importar').onclick = importarTecnicos;
   $('#aplicar-senhas').onclick = aplicarListaSenhas;
   $('#base-cli').onclick = baseClientes;
-  $('#estoque-cam').onclick = estoqueCamisetas;
   $('#add').onclick = () => editarTecnico(null);
   $('#bt').oninput = desenharTecnicos;
   $('#f-reg-tec').onchange = (e) => { filtroRegTec = e.target.value; desenharTecnicos(); };
@@ -1381,23 +1374,6 @@ async function lerArquivoClientes(arq) {
     .map((r) => [parseInt(r['Cód. Parceiro'], 10), String(r['Razão social']).replace(/\s+/g, ' ').trim().toUpperCase()]).filter((x) => x[0]);
 }
 // estoque das camisetas da sala: a equipe vê e corrige; cada pedido desconta, cancelado/recusado/excluído devolve
-async function estoqueCamisetas() {
-  try {
-    const mods = (await chamar('estoque-camisetas')).filter((m) => m.estoque);
-    const c = abrirModal('Estoque de camisetas', `<p class="sub" style="margin-top:0">Quantidade na sala. Cada pedido desconta sozinho; pedido cancelado, recusado ou excluído devolve. A polo Start/Qualifood azul vai direto pelo sistema e não tem estoque aqui.</p>
-      ${mods.map((m) => `<span class="rot-campo" style="margin-top:1.25rem">${esc(m.nome)}</span>
-        <div class="est-grade">${m.tams.map((t) => `<label class="est-cel"><span>${t}</span><input type="number" min="0" max="9999" inputmode="numeric" data-num="int" value="${m.qtd[t]}" data-mod="${m.modelo}" data-tam="${t}" data-orig="${m.qtd[t]}"></label>`).join('')}</div>`).join('')}
-      <div class="acoes" style="margin-top:1.25rem">${pilula('Salvar estoque', { id: 'est-salvar', cls: 'escura' })}</div>`, { sobr: 'Sala' });
-    $('#est-salvar', c).onclick = async () => {
-      const mud = $$('input[data-mod]', c).filter((i) => i.value !== i.dataset.orig);
-      if (!mud.length) return toast('Nada mudou.', 'ok');
-      try {
-        for (const i of mud) await chamar('estoque-camisetas', { metodo: 'POST', corpo: { modelo: i.dataset.mod, tamanho: i.dataset.tam, qtd: parseInt(i.value, 10) || 0 } });
-        toast('Estoque salvo.', 'ok'); fecharModal();
-      } catch (e) { tratarErro(e); }
-    };
-  } catch (e) { tratarErro(e); }
-}
 async function baseClientes() {
   const c = abrirModal('Base de clientes', `
     <p class="sub">Quando o técnico digita o código ou o nome do cliente, o site sugere a partir desta base. Para atualizar, envie a planilha de parceiros exportada do Sankhya: entram só os clientes com última venda a partir de ${ANO_MIN_CLIENTES} (código e razão social). Clientes novos que os técnicos digitam nos pedidos entram sozinhos.</p>
@@ -1483,4 +1459,232 @@ async function desenharCfgEmail() {
       b.disabled = false; b.textContent = 'Mandar um e-mail de teste';
     };
   } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar a configuração de e-mail.</p>'; }
+}
+
+// ================= estoque da sala =================
+const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const CAT_EST = { amostra: 'Amostras', peca: 'Peças', banner: 'Banners', adesivo: 'Adesivos', camiseta: 'Camisetas' };
+const ROT_MOV = { entrada: 'Entrada', reserva: 'Reserva', liberacao: 'Liberação', baixa: 'Baixa', ajuste: 'Ajuste' };
+const nomeEst = (e) => `${esc(e.nome)}${e.embalagem && !String(e.nome).toUpperCase().includes(String(e.embalagem).toUpperCase()) ? ` <span class="sub">· ${esc(e.embalagem)}</span>` : ''}`;
+const dispDe = (e) => Math.max(0, e.qtd_sala - e.reservado);
+const abaixoMin = (e) => e.ativo && e.minimo != null && dispDe(e) < e.minimo;
+const SINAL = { entrada: '+', liberacao: '+', baixa: '−', reserva: '' };
+function qtdMov(m) {
+  if (m.tipo === 'ajuste') return `${m.qtd > 0 ? '+' : '−'}${Math.abs(m.qtd)}`;
+  return `${SINAL[m.tipo] || ''}${m.qtd}`;
+}
+let estoque = [], filtroEst = '', buscaEst = '';
+async function telaEstoque() {
+  paginaInterna('Sala', 'Estoque da Sala', 'Amostras, peças, banners, adesivos e camisetas que saem no Folder. Pedido aprovado reserva, "Liberar para carregamento" dá baixa e recusado ou cancelado devolve. <b>Disponível = na sala − reservado.</b>',
+    `${pilula('Registrar entrada', { id: 'est-entrada', cls: 'escura' })}<button class="pilula contorno" id="est-ajuste">Ajuste de inventário</button><button class="pilula contorno" id="est-importar">Importar planilha</button><button class="pilula contorno" id="est-novo">${ICONES.mais} Novo item</button>`,
+    `<div class="est-resumo" id="est-resumo"></div>
+    <div class="chips" id="est-filtros" style="margin:1.5rem 0 1rem"></div>
+    <input type="search" id="est-busca" placeholder="Buscar por nome, código ou tamanho…" style="border-radius:9999px;max-width:28rem;margin-bottom:1rem" value="${esc(buscaEst)}">
+    <div class="cartao-tab est-tab"><table><thead><tr><th>Item</th><th>Tipo</th><th class="num">Na sala</th><th class="num">Reservado</th><th class="num">Disponível</th><th>Última movimentação</th></tr></thead><tbody id="est-tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>`);
+  $('#est-entrada').onclick = () => formMovEstoque('entrada');
+  $('#est-ajuste').onclick = () => formMovEstoque('ajuste');
+  $('#est-importar').onclick = importarEstoque;
+  $('#est-novo').onclick = () => editarItemEstoque(null);
+  $('#est-busca').oninput = (e) => { buscaEst = e.target.value; desenharEstoque(); };
+  await recarregarEstoque();
+}
+async function recarregarEstoque() {
+  try { estoque = await chamar('estoque'); if ($('#est-tb')) desenharEstoque(); } catch (e) { tratarErro(e); }
+}
+function desenharEstoque() {
+  const ativos = estoque.filter((e) => e.ativo);
+  const grupos = [['', 'Todos', () => true], ...Object.entries(CAT_EST).map(([k, r]) => [k, r, (e) => e.categoria === k]), ['__min', 'Abaixo do mínimo', abaixoMin], ['__inat', 'Inativos', (e) => !e.ativo]];
+  const base = (k) => (k === '__inat' ? estoque : ativos);
+  $('#est-filtros').innerHTML = grupos.filter(([k, , f]) => !k || k.startsWith('__') ? (k === '' || base(k).some(f)) : true)
+    .map(([k, r, f]) => `<button class="chip ${filtroEst === k ? 'ativo' : ''} ${k === '__min' ? 'chip-min' : ''}" data-k="${k}">${r}<span class="n">${base(k).filter(f).length}</span></button>`).join('');
+  $$('#est-filtros .chip').forEach((b) => (b.onclick = () => { filtroEst = b.dataset.k; desenharEstoque(); }));
+  const tot = (f) => ativos.reduce((a, e) => a + f(e), 0);
+  const nMin = ativos.filter(abaixoMin).length, semDisp = ativos.filter((e) => !dispDe(e)).length;
+  $('#est-resumo').innerHTML = `
+    <div class="est-num"><span class="r">Na sala</span><b class="tab">${tot((e) => e.qtd_sala)}</b><span class="s">unidades em ${ativos.length} itens</span></div>
+    <div class="est-num"><span class="r">Reservado</span><b class="tab">${tot((e) => e.reservado)}</b><span class="s">para pedidos aprovados</span></div>
+    <div class="est-num"><span class="r">Disponível</span><b class="tab">${tot(dispDe)}</b><span class="s">${semDisp} ite${semDisp === 1 ? 'm' : 'ns'} zerado${semDisp === 1 ? '' : 's'}</span></div>
+    <div class="est-num ${nMin ? 'alerta' : ''}"><span class="r">Abaixo do mínimo</span><b class="tab">${nMin}</b><span class="s">${nMin ? 'hora de repor' : 'tudo em dia'}</span></div>`;
+  const g = grupos.find(([k]) => k === filtroEst) || grupos[0];
+  const q = norm(buscaEst);
+  const l = base(filtroEst).filter(g[2]).filter((e) => !q || norm([e.nome, e.embalagem, e.cod_produto].join(' ')).includes(q));
+  $('#est-tb').innerHTML = l.length ? l.map((e) => {
+    const d = dispDe(e), [ut, uo, us, uq] = (e.ult || '').split('¦');
+    return `<tr data-est="${e.id}" class="${e.ativo ? '' : 'inativo'}">
+      <td class="c-nome"><b>${nomeEst(e)}</b>${e.cod_produto ? `<div class="sub mono">Cód. ${e.cod_produto}</div>` : ''}${e.ativo ? '' : ' <span class="st st-cancelado">inativo</span>'}</td>
+      <td class="c-tipo"><span class="tag-cat c-${e.categoria}">${CAT_ITEM[e.categoria]}</span></td>
+      <td class="num c-n" data-rot="Na sala">${e.qtd_sala}</td>
+      <td class="num c-n" data-rot="Reservado">${e.reservado || '<span class="sub">0</span>'}</td>
+      <td class="num c-n c-disp" data-rot="Disponível"><span class="disp ${!d ? 'zero' : abaixoMin(e) ? 'baixo' : ''}">${d}</span>${abaixoMin(e) ? `<div class="min">mín. ${e.minimo}</div>` : ''}</td>
+      <td class="c-ult">${ut ? `<span class="mov-tag m-${ut}">${ROT_MOV[ut]}</span> <span class="sub">${tempoDesde(uq)}${us ? ' · #' + us : ''}</span>` : '<span class="sub">—</span>'}</td></tr>`;
+  }).join('') : `<tr><td colspan="6" class="sub" style="padding:1.5rem">${estoque.length ? 'Nada encontrado com esse filtro.' : 'Nenhum item ainda. Use "Importar planilha" para carregar a contagem da sala ou "Novo item".'}</td></tr>`;
+  $$('[data-est]').forEach((tr) => (tr.onclick = () => abrirItemEstoque(+tr.dataset.est)));
+}
+// janela do item: números, reservas, quem espera FOB e o histórico
+async function abrirItemEstoque(id) {
+  try {
+    const e = await chamar('estoque/' + id), d = dispDe(e);
+    const c = abrirModal(e.nome + (e.embalagem && !e.nome.includes(String(e.embalagem).toUpperCase()) ? ' · ' + e.embalagem : ''), `
+      <div class="est-cab"><span class="tag-cat c-${e.categoria}">${CAT_ITEM[e.categoria]}</span>${e.cod_produto ? `<span class="sub mono">Cód. ${e.cod_produto}</span>` : ''}${e.un_caixa ? `<span class="sub">Caixa FOB: ${e.un_caixa} un.</span>` : ''}${e.minimo != null ? `<span class="sub">Mínimo: ${e.minimo}</span>` : ''}${e.ativo ? '' : '<span class="st st-cancelado">inativo</span>'}</div>
+      <div class="est-nums3"><div><span>Na sala</span><b class="tab">${e.qtd_sala}</b></div><div><span>Reservado</span><b class="tab">${e.reservado}</b></div><div class="${!d ? 'zero' : abaixoMin(e) ? 'baixo' : 'ok'}"><span>Disponível</span><b class="tab">${d}</b></div></div>
+      <div class="acoes" style="margin-top:1rem">${pilula('Registrar entrada', { id: 'ie-ent', cls: 'escura peq' })}<button class="pilula contorno peq" id="ie-aj">Ajuste de inventário</button><button class="pilula clara peq" id="ie-ed">Editar item</button></div>
+      ${e.reservas.length ? `<span class="rot-campo" style="margin-top:1.5rem">Reservado para</span><div class="est-peds">${e.reservas.map((r) => `<button class="est-ped" data-ped="${r.solicitacao_id}"><span class="tab">#${r.solicitacao_id}</span><span class="nm">${esc(r.tecnico_nome)}</span><b>${r.qtd} un.</b></button>`).join('')}</div>` : ''}
+      ${e.aguardando.length ? `<span class="rot-campo" style="margin-top:1.5rem">Aguardando FOB</span><div class="est-peds">${e.aguardando.map((r) => `<button class="est-ped fob" data-ped="${r.solicitacao_id}"><span class="tab">#${r.solicitacao_id}</span><span class="nm">${esc(r.tecnico_nome)}</span><span class="tag-envio fob">${r.estoque === 'fob_pedido' ? 'FOB pedido' : 'Aguardando FOB'}</span><b>${r.qtd} un.</b></button>`).join('')}</div>` : ''}
+      <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
+      ${e.movs.length ? `<ul class="est-hist">${e.movs.map((m) => `<li><span class="mov-tag m-${m.tipo}">${ROT_MOV[m.tipo]}</span>
+        <div class="corpo"><div><b class="tab q">${qtdMov(m)}</b>${m.tipo === 'reserva' || m.tipo === 'liberacao' ? '' : ` <span class="sub">→ ${m.saldo} na sala</span>`}${m.solicitacao_id ? ` · <button class="link-sub" data-ped="${m.solicitacao_id}">pedido #${m.solicitacao_id}</button>` : ''}${m.origem ? ` · ${esc(m.origem)}` : ''}</div>
+        ${m.obs ? `<div class="obs">${esc(m.obs)}</div>` : ''}<div class="q2">${esc(m.quem || '')} · ${fmtDataHora(m.criado_em)}</div></div></li>`).join('')}</ul>` : '<p class="sub">Nenhuma movimentação ainda.</p>'}`, { sobr: 'Estoque da Sala' });
+    $('#ie-ent', c).onclick = () => formMovEstoque('entrada', e.id);
+    $('#ie-aj', c).onclick = () => formMovEstoque('ajuste', e.id);
+    $('#ie-ed', c).onclick = () => editarItemEstoque(e);
+    $$('[data-ped]', c).forEach((b) => (b.onclick = () => abrirDetalhe(+b.dataset.ped)));
+  } catch (er) { tratarErro(er); }
+}
+// entrada (FOB, sobra de CX, outro) e ajuste de inventário
+async function formMovEstoque(tipo, itemId = null) {
+  if (!estoque.length) { try { estoque = await chamar('estoque'); } catch (e) { return tratarErro(e); } }
+  const ent = tipo === 'entrada';
+  const opts = estoque.filter((e) => e.ativo).map((e) => `<option value="${e.id}" ${e.id === itemId ? 'selected' : ''}>${esc(e.nome)}${e.embalagem && !e.nome.includes(String(e.embalagem).toUpperCase()) ? ' · ' + esc(e.embalagem) : ''} (${CAT_ITEM[e.categoria]})</option>`).join('');
+  const c = abrirModal(ent ? 'Registrar entrada' : 'Ajuste de inventário', `<form id="f-mov">
+    <p class="sub" style="margin-top:0">${ent ? 'O que chegou na sala. Soma no "Na sala" e fica disponível para os próximos pedidos.' : 'Use quando a contagem da sala não bate com o site. Informe quanto tem de verdade: o site registra a diferença no histórico.'}</p>
+    <label>Item</label><select id="m-item" required><option value="">Escolha o item</option>${opts}</select>
+    <div id="m-info" class="sub" style="margin-top:.4rem"></div>
+    ${ent ? `<label>Quantidade que entrou</label><input type="number" id="m-qtd" min="1" max="99999" inputmode="numeric" data-num="int" required>
+      <span class="rot-campo" style="margin-top:1rem">Origem</span><div class="chips" id="m-origem">${['FOB', 'Sobra de CX', 'Outro'].map((o, i) => `<button type="button" class="chip ${i ? '' : 'ativo'}" data-o="${o}">${o}</button>`).join('')}</div>
+      <label>Observação (opcional)</label><input type="text" id="m-obs" maxlength="300" placeholder="Ex.: sobra da caixa do pedido #120">`
+    : `<label>Quantidade contada na sala</label><input type="number" id="m-qtd" min="0" max="99999" inputmode="numeric" data-num="int" required>
+      <label>Motivo do ajuste <span class="obrig">*</span></label><input type="text" id="m-obs" maxlength="300" required placeholder="Ex.: contagem mensal, uma bombona furou">`}
+    <div class="acoes">${pilula(ent ? 'Registrar entrada' : 'Salvar ajuste', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+  const sel = $('#m-item', c);
+  const info = () => { const e = estoque.find((x) => x.id == sel.value); $('#m-info', c).innerHTML = e ? `Hoje no site: <b>${e.qtd_sala}</b> na sala · ${e.reservado} reservado · <b>${dispDe(e)}</b> disponível` : ''; };
+  sel.onchange = info; info();
+  escolhaComBusca(sel, { busca: 'Digite o nome, código ou tamanho…' });
+  let origem = 'FOB';
+  $$('#m-origem .chip', c).forEach((b) => (b.onclick = () => { origem = b.dataset.o; $$('#m-origem .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+  (itemId ? $('#m-qtd', c) : sel).focus();
+  $('#f-mov', c).onsubmit = async (ev) => {
+    ev.preventDefault();
+    try {
+      await chamar('estoque/' + tipo, { metodo: 'POST', corpo: { item_id: +sel.value, qtd: $('#m-qtd', c).value, origem, obs: $('#m-obs', c).value } });
+      toast(ent ? 'Entrada registrada.' : 'Ajuste salvo.', 'ok'); fecharModal(); await recarregarEstoque();
+    } catch (e) { tratarErro(e); }
+  };
+}
+function editarItemEstoque(e) {
+  const novo = !e;
+  const c = abrirModal(novo ? 'Novo item do estoque' : 'Editar item', `<form id="f-ie">
+    ${novo ? `<span class="rot-campo" style="margin-top:0">Tipo</span><div class="chips" id="ie-cat">${Object.entries(CAT_EST).map(([k, r]) => `<button type="button" class="chip" data-c="${k}">${CAT_ITEM[k]}</button>`).join('')}</div>` : ''}
+    <label>Nome</label><input type="text" id="ie-nome" maxlength="150" required value="${esc(e ? e.nome : '')}" placeholder="Ex.: Banner Linha Profissional">
+    <div class="linha"><div><label>Embalagem / tamanho</label><input type="text" id="ie-emb" maxlength="40" value="${esc(e && e.embalagem || '')}" placeholder="Ex.: 80x120, 5L, Tam G"></div>
+      ${novo ? '<div id="ie-cod-w"><label>Código Sankhya</label><input type="text" id="ie-cod" inputmode="numeric" data-num="int" placeholder="Amostras e peças"></div>' : ''}</div>
+    <div class="linha"><div><label>Unidades por caixa FOB</label><input type="number" id="ie-unc" min="1" max="999" inputmode="numeric" data-num="int" value="${e && e.un_caixa != null ? e.un_caixa : ''}" placeholder="5L = 4 · 2L = 6 · 1L = 12"></div>
+      <div><label>Estoque mínimo (opcional)</label><input type="number" id="ie-min" min="0" max="99999" inputmode="numeric" data-num="int" value="${e && e.minimo != null ? e.minimo : ''}" placeholder="Avisa quando ficar abaixo"></div></div>
+    ${novo ? '<p class="ajuda">A quantidade entra depois, em "Registrar entrada". Amostras e peças com código ligam sozinhas aos pedidos dos técnicos.</p>' : `<label class="check" style="margin-top:1rem"><input type="checkbox" id="ie-ativo" ${e.ativo ? 'checked' : ''}> Ativo (aparece para os técnicos e na lista)</label>`}
+    <div class="acoes">${pilula(novo ? 'Cadastrar item' : 'Salvar', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+  let cat = '';
+  $$('#ie-cat .chip', c).forEach((b) => (b.onclick = () => { cat = b.dataset.c; $$('#ie-cat .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+  $('#f-ie', c).onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (novo && !cat) return toast('Escolha o tipo do item.', 'erro');
+    const corpo = { categoria: cat, nome: $('#ie-nome', c).value, embalagem: $('#ie-emb', c).value, un_caixa: $('#ie-unc', c).value, minimo: $('#ie-min', c).value };
+    if (novo) corpo.cod_produto = $('#ie-cod', c).value; else corpo.ativo = $('#ie-ativo', c).checked;
+    try {
+      const r = await chamar('estoque/itens' + (novo ? '' : '/' + e.id), { metodo: 'POST', corpo });
+      toast(novo ? 'Item cadastrado.' : 'Item salvo.', 'ok'); await recarregarEstoque();
+      if (novo) fecharModal(); else abrirItemEstoque(r.id);
+    } catch (er) { tratarErro(er); }
+  };
+}
+// planilha da contagem da sala: arquivo .xlsx ou colar do Excel
+const COLS_EST = [['tipo', /^tipo/], ['item', /^(item|produto|descri|nome)/], ['embalagem', /^(embal|tamanho|emb)/], ['cod', /(codigo|cod\b|sankhya)/], ['qtd', /^(quant|qtd)/], ['un_caixa', /(caixa|un.*cx|por cx)/], ['minimo', /(minimo|min\b)/]];
+function linhasEstoque(rows) {
+  if (!rows.length) return [];
+  const cab = rows[0].map((x) => norm(x));
+  const temCab = cab.some((x) => /^tipo/.test(x)) && cab.some((x) => /^(item|produto|nome)/.test(x));
+  const idx = temCab ? Object.fromEntries(COLS_EST.map(([k, re]) => [k, cab.findIndex((x) => re.test(x))])) : { tipo: 0, item: 1, embalagem: 2, cod: 3, qtd: 4, un_caixa: 5, minimo: 6 };
+  if (temCab && idx.un_caixa === idx.qtd) idx.un_caixa = cab.findIndex((x, i) => i !== idx.qtd && /caixa/.test(x));
+  return rows.slice(temCab ? 1 : 0).map((r) => Object.fromEntries(Object.entries(idx).map(([k, i]) => [k, i >= 0 && r[i] != null ? String(r[i]).trim() : ''])))
+    .filter((l) => l.tipo || l.item);
+}
+function importarEstoque() {
+  let linhas = [];
+  const c = abrirModal('Importar planilha', `
+    <p class="sub" style="margin-top:0">Envie o arquivo da contagem da sala (.xlsx) ou copie as colunas do Excel e cole abaixo, nesta ordem:</p>
+    <div class="grade" style="font-size:.82rem"><b style="font-weight:500">Tipo · Item · Embalagem/Tamanho · Código Sankhya · Quantidade na sala · Unidades por caixa FOB · Estoque mínimo</b></div>
+    <p class="ajuda">Tipo: Amostra, Peça, Banner, Adesivo ou Camiseta. Quem já existe é atualizado e a quantidade vira a da planilha (fica no histórico como ajuste). Colunas vazias não apagam o que já está no site.</p>
+    <label>Arquivo (.xlsx)</label><input type="file" id="ei-arq" accept=".xlsx,.xls,.csv">
+    <label>ou cole aqui</label><textarea id="ei-txt" style="min-height:9rem" placeholder="Amostra	SH QUALIFOOD	5L	2001	3	4	2"></textarea>
+    <div id="ei-prev"></div>
+    <div class="acoes">${pilula('Importar', { id: 'ei-ok', cls: 'escura' })}</div>`, { sobr: 'Estoque da Sala' });
+  const prev = () => {
+    $('#ei-prev', c).innerHTML = linhas.length ? `<div class="cartao-tab tabela-wrap" style="margin-top:1rem;max-height:16rem;overflow:auto"><table><thead><tr><th>Tipo</th><th>Item</th><th>Emb.</th><th>Cód.</th><th class="num">Qtd</th><th class="num">Cx</th><th class="num">Mín.</th></tr></thead><tbody>
+      ${linhas.slice(0, 60).map((l) => `<tr><td>${esc(l.tipo)}</td><td>${esc(l.item)}</td><td>${esc(l.embalagem)}</td><td class="mono">${esc(l.cod)}</td><td class="num">${esc(l.qtd)}</td><td class="num">${esc(l.un_caixa)}</td><td class="num">${esc(l.minimo)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="ajuda">${linhas.length} linha${linhas.length === 1 ? '' : 's'} reconhecida${linhas.length === 1 ? '' : 's'}${linhas.length > 60 ? ' (mostrando 60)' : ''}.</p>` : '';
+  };
+  $('#ei-txt', c).oninput = (e) => { linhas = linhasEstoque(e.target.value.split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(/\t|;/))); prev(); };
+  $('#ei-arq', c).onchange = async (e) => {
+    const arq = e.target.files[0]; if (!arq) return;
+    try {
+      const X = await carregarSheetJS(), wb = X.read(await arq.arrayBuffer(), { type: 'array' });
+      linhas = linhasEstoque(X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' })); prev();
+      if (!linhas.length) toast('Não reconheci nenhuma linha na planilha.', 'erro');
+    } catch (er) { toast(er.message, 'erro'); }
+  };
+  $('#ei-ok', c).onclick = async () => {
+    if (!linhas.length) return toast('Envie o arquivo ou cole as linhas da planilha.', 'erro');
+    const b = $('#ei-ok', c); if (b.disabled) return; b.disabled = true;
+    try {
+      const r = await chamar('estoque/importar', { metodo: 'POST', corpo: { linhas } });
+      await recarregarEstoque();
+      if (r.erros.length) { colocarNoModal('ei', 'Importação concluída', `<p>${r.novos} novos e ${r.atualizados} atualizados.</p><div class="aviso" style="margin-top:1rem"><b>${r.erros.length} linha(s) ficaram de fora:</b><br>${r.erros.slice(0, 30).map(esc).join('<br>')}</div>`, 'Estoque da Sala'); }
+      else { fecharModal(); toast(`${r.novos} novos e ${r.atualizados} atualizados.`, 'ok'); }
+    } catch (er) { tratarErro(er); b.disabled = false; }
+  };
+}
+// no pedido: cada item do Folder mostra se está reservado da sala ou esperando a caixa FOB
+function estoqueSalaHTML(s) {
+  const its = (s.clientes || []).flatMap((c) => c.itens).filter((i) => i.estoque_chave && i.envio === 'FOLDER');
+  if (!its.length || ['recusado', 'cancelado'].includes(s.status)) return '';
+  const ativo = EM_ANDAMENTO.includes(s.status);
+  const linha = (i) => {
+    const e = i.est || {}, q = Number(i.qtd), res = e.reservado || 0, falta = q - res - (e.baixado || 0);
+    let tag, acoes = '', det = '';
+    if (e.baixado >= q) tag = '<span class="est-st baixado">Saiu da sala</span>';
+    else if (i.estoque === 'sala') tag = '<span class="est-st sala">Reservado da sala</span>';
+    else if (i.estoque === 'aguardando_fob' || i.estoque === 'fob_pedido') {
+      tag = i.estoque === 'fob_pedido' ? '<span class="est-st fob-p">FOB pedido</span>' : '<span class="est-st fob">Aguardando FOB</span>';
+      det = `${res ? `${res} reservado da sala · ` : ''}falta${falta === 1 ? '' : 'm'} <b>${falta}</b>${e.un_caixa ? ` · caixa FOB com ${e.un_caixa} un.` : ''}`;
+      if (ativo) acoes = `${i.estoque === 'aguardando_fob' ? `<button class="pilula clara peq" data-fobp="${i.id}">FOB pedido</button>` : ''}<button class="pilula escura peq" data-fobc="${i.id}">Chegou a caixa FOB</button>`;
+    } else { // ainda não aprovado
+      const d = e.disponivel ?? 0;
+      tag = d >= q ? '<span class="est-st prev-ok">Tem na sala</span>' : d > 0 ? '<span class="est-st prev-parc">Tem parte na sala</span>' : '<span class="est-st prev-sem">Sem estoque na sala</span>';
+      det = `${d} disponível agora · reserva quando o diretor aprovar`;
+    }
+    return `<div class="est-linha"><div class="nm"><b>${esc(nomeLimpo(i.descricao, i.categoria))}</b><span class="sub">${fmtQtd(q)} ${esc(rotUnidade(i))}${det ? ' · ' + det : ''}</span></div><div class="lado">${tag}${acoes ? `<div class="bts">${acoes}</div>` : ''}</div></div>`;
+  };
+  return `<span class="rot-campo" style="margin-top:1.5rem">Estoque da sala</span><div class="est-bloco">${its.map(linha).join('')}</div>`;
+}
+function ligarEstoqueSala(s, c) {
+  const item = (id) => (s.clientes || []).flatMap((x) => x.itens).find((i) => i.id == id);
+  $$('[data-fobp]', c).forEach((b) => (b.onclick = async () => {
+    try { await chamar(`solicitacoes/${s.id}/fob`, { metodo: 'POST', corpo: { acao: 'pedido', sol_item_id: +b.dataset.fobp } }); toast('Marcado: caixa FOB pedida.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+  }));
+  $$('[data-fobc]', c).forEach((b) => (b.onclick = async () => {
+    const i = item(b.dataset.fobc), e = i.est || {};
+    const m = abrirModal('Chegou a caixa FOB', `<form id="f-fobc">
+      <p class="sub" style="margin-top:0"><b>${esc(nomeLimpo(i.descricao, i.categoria))}</b></p>
+      <p class="sub">A caixa inteira entra no estoque da sala. O que este pedido precisa fica reservado e o resto fica disponível para os próximos.</p>
+      <label>Unidades que vieram na caixa</label><input type="number" id="fc-q" min="1" max="9999" inputmode="numeric" data-num="int" required value="${e.un_caixa || ''}" placeholder="Quantas unidades">
+      ${e.un_caixa ? `<p class="ajuda">Padrão deste item: ${e.un_caixa} un. por caixa.</p>` : `<label class="check" style="margin-top:.75rem"><input type="checkbox" id="fc-salvar" checked> Guardar como o padrão de caixa deste item</label>`}
+      <div class="acoes">${pilula('Dar entrada e reservar', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: `Pedido #${s.id}` });
+    $('#fc-q', m).focus();
+    $('#f-fobc', m).onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const r = await chamar(`solicitacoes/${s.id}/fob`, { metodo: 'POST', corpo: { acao: 'chegou', sol_item_id: i.id, qtd_caixa: $('#fc-q', m).value, salvar_un_caixa: !!($('#fc-salvar', m) || {}).checked } });
+        toast(r.completo ? 'Caixa no estoque. Item reservado para este pedido.' : 'Caixa no estoque. Ainda falta para completar o pedido.', 'ok');
+        await atualizarLista(true); abrirDetalhe(s.id);
+      } catch (er) { tratarErro(er); }
+    };
+  }));
 }

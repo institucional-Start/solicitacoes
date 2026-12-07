@@ -155,7 +155,7 @@ async function garantirEsquema(db) {
   for (const c of ['cnpj', 'contato', 'telefone', 'feedback']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
-  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT' };
+  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT', estoque_chave: 'TEXT', estoque: 'TEXT' };
   const altIt = Object.entries(novasIt).filter(([c]) => !ic.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE sol_itens ADD COLUMN ${c} ${t}`));
   if (altIt.length) await db.batch(altIt);
   if (!ic.includes('envio')) {
@@ -180,6 +180,17 @@ async function garantirEsquema(db) {
   // estoque das camisetas da sala (só cria as linhas que faltam; o que a equipe editar fica)
   await db.prepare('CREATE TABLE IF NOT EXISTS estoque_camisetas ( modelo TEXT NOT NULL, tamanho TEXT NOT NULL, qtd INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (modelo, tamanho) )').run();
   await db.batch(Object.entries(ESTOQUE_INICIAL).flatMap(([m, ts]) => Object.entries(ts).map(([t, q]) => db.prepare('INSERT OR IGNORE INTO estoque_camisetas (modelo, tamanho, qtd) VALUES (?,?,?)').bind(m, t, q))));
+  // estoque da sala: itens, reservas dos pedidos aprovados e histórico de movimentos
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS estoque_itens ( id INTEGER PRIMARY KEY AUTOINCREMENT, chave TEXT NOT NULL UNIQUE, categoria TEXT NOT NULL, cod_produto INTEGER, nome TEXT NOT NULL, embalagem TEXT, un_caixa INTEGER, qtd_sala INTEGER NOT NULL DEFAULT 0, minimo INTEGER, ativo INTEGER NOT NULL DEFAULT 1, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+    db.prepare("CREATE TABLE IF NOT EXISTS estoque_reservas ( id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, solicitacao_id INTEGER NOT NULL, sol_item_id INTEGER NOT NULL, qtd INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'reservado', criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+    db.prepare("CREATE TABLE IF NOT EXISTS estoque_movs ( id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, tipo TEXT NOT NULL, qtd INTEGER NOT NULL, saldo INTEGER, solicitacao_id INTEGER, origem TEXT, obs TEXT, quem TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_res_item ON estoque_reservas(item_id, status)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_res_sol ON estoque_reservas(solicitacao_id)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_mov_item ON estoque_movs(item_id)'),
+  ]);
+  // uma vez só: as camisetas da sala (controle antigo) viram itens do estoque da sala
+  if (!(await db.prepare("SELECT valor FROM config WHERE chave='estoque_migrado'").first())) await migrarCamisetas(db);
   // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
@@ -232,32 +243,105 @@ const envioDoItem = (unidade, desc, cat = 'amostra', cod = null) =>
 // Ex.: SH 5000 4X5L — 6 unidades = 1 caixa + 2 unidades. Vale para qualquer embalagem NxV (4x5L, 6x2L, 12x1L…)
 // bombona de 5L sem o "4X" no nome (ex.: LAT 200 FOAM 5L) também fecha caixa com 4 unidades
 const porCaixa = (desc) => { const d = String(desc || '').toUpperCase(); const m = d.match(/\b(\d+)\s*X\s*\d+(?:[.,]\d+)?\s*(ML|LT|L|KG|G|M)\b/); return m ? parseInt(m[1], 10) : /\b5\s*(L|LT|LTS)\b/.test(d) ? 4 : 0; };
-// ---------- estoque das camisetas da sala ----------
-async function itensDeEstoque(db, id) {
-  const r = (await db.prepare("SELECT modelo, tamanho, SUM(qtd) q FROM sol_itens WHERE solicitacao_id=? AND categoria='camiseta' AND modelo IS NOT NULL GROUP BY modelo, tamanho").bind(id).all()).results;
-  return r.filter((x) => MODELOS_CAMISETA[x.modelo] && MODELOS_CAMISETA[x.modelo].estoque);
-}
-async function faltaEstoque(db, pedidos) { // pedidos: [{modelo, tamanho, q}] → mensagem de erro ou null
-  for (const p of pedidos) {
-    const e = await db.prepare('SELECT qtd FROM estoque_camisetas WHERE modelo=? AND tamanho=?').bind(p.modelo, p.tamanho).first();
-    const tem = e ? e.qtd : 0;
-    if (p.q > tem) return `Só ${tem === 1 ? 'tem 1' : 'tem ' + tem} ${MODELOS_CAMISETA[p.modelo].nome.toLowerCase()} tamanho ${p.tamanho} no estoque da sala.`;
+// ---------- estoque da sala (itens do Folder: amostras, peças, banners, adesivos e camisetas) ----------
+// unidades por caixa FOB: padrão da embalagem (5L = 4, 2L = 6, 1L = 12); os outros tamanhos a equipe preenche
+function unCaixaPadrao(desc) { const v = volumeLitros(desc); return v === 5 ? 4 : v === 2 ? 6 : v === 1 ? 12 : null; }
+const CAT_ESTOQUE = ['amostra', 'peca', 'banner', 'adesivo', 'camiseta'];
+const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+const TIPO_PLANILHA = { amostra: 'amostra', amostras: 'amostra', peca: 'peca', pecas: 'peca', banner: 'banner', banners: 'banner', adesivo: 'adesivo', adesivos: 'adesivo', camiseta: 'camiseta', camisetas: 'camiseta' };
+// chave de um item cadastrado à mão ou pela planilha (a mesma que o pedido usa, para ligar os dois)
+function chaveEstoque(cat, cod, nome, emb) {
+  if ((cat === 'amostra' || cat === 'peca') && cod) return 'p:' + cod;
+  if (cat === 'camiseta') {
+    const n = norm(nome), mod = /indy/.test(n) ? 'polo_indy' : /social/.test(n) ? 'social_start' : null;
+    const t = String(emb || '').toUpperCase().replace(/^TAM(ANHO)?\.?\s*/, '').trim();
+    if (mod && MODELOS_CAMISETA[mod].tams.includes(t)) return `cam:${mod}:${t}`;
   }
+  const slug = norm(nome + ' ' + (emb || '')).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
+  return { amostra: 'am', peca: 'pc', banner: 'ban', adesivo: 'ade', camiseta: 'cm' }[cat] + ':' + slug;
+}
+// chave do item no estoque: código Sankhya (amostras e peças), modelo+tamanho (camisetas) ou o item escolhido da lista (banners e adesivos)
+function chaveDoItem(it) {
+  if (it.envio !== 'FOLDER') return null;
+  const cat = it.categoria || 'amostra';
+  if (cat === 'camiseta') return MODELOS_CAMISETA[it.modelo] && MODELOS_CAMISETA[it.modelo].estoque ? `cam:${it.modelo}:${it.tamanho}` : null;
+  if (cat === 'banner' || cat === 'adesivo') return it.estoque_chave || null;
+  if ((cat === 'amostra' || cat === 'peca') && parseInt(it.cod_produto, 10)) return 'p:' + parseInt(it.cod_produto, 10);
   return null;
 }
-async function baixarEstoque(db, id) {
-  const its = await itensDeEstoque(db, id);
-  if (!its.length) return;
-  const erro = await faltaEstoque(db, its); if (erro) falha(erro);
-  await db.batch([...its.map((x) => db.prepare('UPDATE estoque_camisetas SET qtd=MAX(0, qtd-?) WHERE modelo=? AND tamanho=?').bind(x.q, x.modelo, x.tamanho)),
-    db.prepare('UPDATE solicitacoes SET estoque_baixado=1 WHERE id=?').bind(id)]);
+async function itemEstoque(db, chave, it) { // acha o item; amostra/peça/camiseta que ainda não está no estoque entra com 0
+  let e = await db.prepare('SELECT * FROM estoque_itens WHERE chave=?').bind(chave).first();
+  if (e || !it) return e;
+  const cat = it.categoria || 'amostra';
+  await db.prepare('INSERT OR IGNORE INTO estoque_itens (chave, categoria, cod_produto, nome, embalagem, un_caixa) VALUES (?,?,?,?,?,?)')
+    .bind(chave, cat, parseInt(it.cod_produto, 10) || null, String(it.descricao || '').toUpperCase().slice(0, 150), cat === 'camiseta' ? 'Tam ' + it.tamanho : null, cat === 'camiseta' ? null : unCaixaPadrao(it.descricao)).run();
+  return db.prepare('SELECT * FROM estoque_itens WHERE chave=?').bind(chave).first();
 }
-async function devolverEstoque(db, id) {
-  const s = await db.prepare('SELECT estoque_baixado FROM solicitacoes WHERE id=?').bind(id).first();
-  if (!s || !Number(s.estoque_baixado)) return;
-  const its = await itensDeEstoque(db, id);
-  await db.batch([...its.map((x) => db.prepare('UPDATE estoque_camisetas SET qtd=qtd+? WHERE modelo=? AND tamanho=?').bind(x.q, x.modelo, x.tamanho)),
-    db.prepare('UPDATE solicitacoes SET estoque_baixado=0 WHERE id=?').bind(id)]);
+const reservadoSQL = "(SELECT COALESCE(SUM(r.qtd),0) FROM estoque_reservas r WHERE r.item_id=estoque_itens.id AND r.status='reservado')";
+async function saldoItem(db, itemId) {
+  return db.prepare(`SELECT qtd_sala, ${reservadoSQL} reservado FROM estoque_itens WHERE id=?`).bind(itemId).first();
+}
+const movSQL = (db, itemId, tipo, qtd, saldo, solId, origem, obs, quem) =>
+  db.prepare('INSERT INTO estoque_movs (item_id, tipo, qtd, saldo, solicitacao_id, origem, obs, quem) VALUES (?,?,?,?,?,?,?,?)').bind(itemId, tipo, qtd, saldo, solId || null, origem || null, obs || null, quem || null);
+const reservadoDoItem = async (db, solItemId) => (await db.prepare("SELECT COALESCE(SUM(qtd),0) q FROM estoque_reservas WHERE sol_item_id=? AND status IN ('reservado','baixado')").bind(solItemId).first()).q;
+// diretor aprovou: o que tem na sala fica reservado; o que falta fica "aguardando FOB"
+async function reservarPedido(db, solId, quem) {
+  const its = (await db.prepare("SELECT * FROM sol_itens WHERE solicitacao_id=? AND envio='FOLDER' AND estoque_chave IS NOT NULL").bind(solId).all()).results;
+  for (const it of its) {
+    const e = await itemEstoque(db, it.estoque_chave, it); if (!e) continue;
+    const ja = await reservadoDoItem(db, it.id), falta = Number(it.qtd) - ja;
+    if (falta <= 0) continue;
+    const sd = await saldoItem(db, e.id), disp = Math.max(0, sd.qtd_sala - sd.reservado), r = Math.min(falta, disp);
+    const ops = [];
+    if (r > 0) ops.push(db.prepare('INSERT INTO estoque_reservas (item_id, solicitacao_id, sol_item_id, qtd) VALUES (?,?,?,?)').bind(e.id, solId, it.id, r),
+      movSQL(db, e.id, 'reserva', r, sd.qtd_sala, solId, 'Pedido aprovado', null, quem));
+    ops.push(db.prepare('UPDATE sol_itens SET estoque=? WHERE id=?').bind(r >= falta ? 'sala' : 'aguardando_fob', it.id));
+    await db.batch(ops);
+  }
+}
+// pedido recusado, cancelado ou excluído: as reservas voltam para o disponível
+async function liberarPedido(db, solId, quem, motivo) {
+  const rs = (await db.prepare("SELECT r.*, e.qtd_sala FROM estoque_reservas r JOIN estoque_itens e ON e.id=r.item_id WHERE r.solicitacao_id=? AND r.status='reservado'").bind(solId).all()).results;
+  const ops = rs.flatMap((r) => [db.prepare("UPDATE estoque_reservas SET status='liberado' WHERE id=?").bind(r.id), movSQL(db, r.item_id, 'liberacao', r.qtd, r.qtd_sala, solId, motivo, null, quem)]);
+  ops.push(db.prepare("UPDATE sol_itens SET estoque=NULL WHERE solicitacao_id=? AND estoque IS NOT NULL").bind(solId));
+  await db.batch(ops);
+}
+// Folder liberado para o carregamento (= enviado): a reserva vira baixa definitiva
+async function baixarPedido(db, solId, quem) {
+  const rs = (await db.prepare("SELECT r.*, e.qtd_sala FROM estoque_reservas r JOIN estoque_itens e ON e.id=r.item_id WHERE r.solicitacao_id=? AND r.status='reservado'").bind(solId).all()).results;
+  const saldo = {};
+  const ops = [];
+  for (const r of rs) {
+    saldo[r.item_id] = (saldo[r.item_id] ?? r.qtd_sala) - r.qtd;
+    ops.push(db.prepare("UPDATE estoque_reservas SET status='baixado' WHERE id=?").bind(r.id),
+      db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala-? WHERE id=?').bind(r.qtd, r.item_id),
+      movSQL(db, r.item_id, 'baixa', r.qtd, saldo[r.item_id], solId, 'Enviado (liberado para carregamento)', null, quem));
+  }
+  if (ops.length) await db.batch(ops);
+}
+// controle antigo das camisetas → estoque da sala (pedidos em andamento que já tinham dado baixa voltam como reserva)
+async function migrarCamisetas(db) {
+  const rows = (await db.prepare('SELECT modelo, tamanho, qtd FROM estoque_camisetas').all().catch(() => ({ results: [] }))).results;
+  for (const [mod, mo] of Object.entries(MODELOS_CAMISETA)) {
+    if (!mo.estoque) continue;
+    for (const t of mo.tams) {
+      const q = (rows.find((x) => x.modelo === mod && x.tamanho === t) || {}).qtd || 0;
+      await db.prepare('INSERT OR IGNORE INTO estoque_itens (chave, categoria, nome, embalagem, qtd_sala) VALUES (?,?,?,?,?)').bind(`cam:${mod}:${t}`, 'camiseta', mo.nome.toUpperCase(), 'Tam ' + t, q).run();
+    }
+  }
+  const its = (await db.prepare(`SELECT i.*, s.status, s.aprovado_em FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id
+    WHERE i.categoria='camiseta' AND s.estoque_baixado=1 AND s.status NOT IN ('recusado','cancelado','concluido')`).all()).results;
+  for (const it of its) {
+    const ch = chaveDoItem(it); if (!ch) continue;
+    const e = await db.prepare('SELECT id FROM estoque_itens WHERE chave=?').bind(ch).first(); if (!e) continue;
+    await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(it.qtd, e.id), db.prepare('UPDATE sol_itens SET estoque_chave=? WHERE id=?').bind(ch, it.id)]);
+  }
+  const sols = [...new Set(its.map((x) => x.solicitacao_id))];
+  for (const id of sols) { const s1 = its.find((x) => x.solicitacao_id === id); if (s1.aprovado_em) await reservarPedido(db, id, 'Migração do estoque'); }
+  await db.batch([db.prepare('UPDATE solicitacoes SET estoque_baixado=0 WHERE estoque_baixado=1'),
+    db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('estoque_migrado', datetime('now'))")]);
+  const todos = (await db.prepare('SELECT id, qtd_sala FROM estoque_itens WHERE qtd_sala > 0').all()).results;
+  if (todos.length) await db.batch(todos.map((e) => movSQL(db, e.id, 'entrada', e.qtd_sala, e.qtd_sala, null, 'Estoque inicial', 'Vindo do controle antigo de camisetas', 'Sistema')));
 }
 function dividirEmCaixas(itens) {
   const out = [];
@@ -577,7 +661,7 @@ async function rota(req, env, partes) {
       if (!itens.length) falha(n + 'adicione pelo menos um item.');
       itens.forEach((it) => {
         if (!txt(it.descricao)) falha(n + 'item sem descrição.');
-        if (it.categoria === 'adesivo' && !txt(it.detalhe)) falha(n + 'informe o que precisa estar escrito no adesivo.');
+        if (it.categoria === 'adesivo' && !it.estoque_chave && !txt(it.detalhe)) falha(n + 'informe o que precisa estar escrito no adesivo.');
         if (it.categoria === 'ferramenta' && !txt(it.detalhe)) falha(`Conte para que você precisa de "${txt(it.descricao, 40)}".`);
         if (!(Number(it.qtd) > 0 && Number(it.qtd) <= 999)) falha(n + `quantidade inválida em "${txt(it.descricao, 40)}".`);
         if (!['UN', 'CX'].includes(it.unidade)) falha(n + 'unidade inválida.');
@@ -596,15 +680,16 @@ async function rota(req, env, partes) {
       c.itens = dividirEmCaixas(itens);
     });
     const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
-    // camisetas da sala: confere o estoque antes de criar o pedido
-    const pedEst = {};
-    for (const c of clientes) for (const it of c.itens) if (it.categoria === 'camiseta' && MODELOS_CAMISETA[it.modelo].estoque) { const k = it.modelo + '|' + it.tamanho; pedEst[k] = (pedEst[k] || 0) + Number(it.qtd); }
-    const errEst = await faltaEstoque(db, Object.entries(pedEst).map(([k, q]) => ({ modelo: k.split('|')[0], tamanho: k.split('|')[1], q })));
-    if (errEst) falha(errEst);
+    // banners e adesivos escolhidos da lista do estoque da sala: confere se o item existe
+    for (const c of clientes) for (const it of c.itens) {
+      if (!['banner', 'adesivo'].includes(it.categoria) || !it.estoque_chave) { delete it.estoque_chave; continue; }
+      const e = await db.prepare('SELECT chave, nome, categoria FROM estoque_itens WHERE chave=? AND ativo=1').bind(String(it.estoque_chave)).first();
+      if (!e || e.categoria !== it.categoria) delete it.estoque_chave; else it.descricao = e.nome;
+    }
     // banners e adesivos juntos: o site divide em dois pedidos (o banner segue como Folder normal; o adesivo passa pela arte e pela gráfica)
     const grupos = [];
-    if (tipo === 'divulgacao' && clientes.some((c) => c.itens.some((it) => it.categoria === 'adesivo'))) {
-      const so = (adesivo) => clientes.map((c) => ({ ...c, itens: c.itens.filter((it) => (it.categoria === 'adesivo') === adesivo) })).filter((c) => c.itens.length);
+    if (tipo === 'divulgacao' && clientes.some((c) => c.itens.some((it) => it.categoria === 'adesivo' && !it.estoque_chave))) { // adesivo pronto da sala não passa pela arte
+      const so = (adesivo) => clientes.map((c) => ({ ...c, itens: c.itens.filter((it) => (it.categoria === 'adesivo' && !it.estoque_chave) === adesivo) })).filter((c) => c.itens.length);
       const ban = so(false), ade = so(true);
       if (ban.length) grupos.push({ clientes: ban, arte: null });
       grupos.push({ clientes: ade, arte: 'modelo' });
@@ -635,11 +720,11 @@ async function rota(req, env, partes) {
           const cid = rc.meta.last_row_id;
           if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
             await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
-          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo, estoque_chave) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
-              envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null, it.categoria === 'camiseta' ? it.modelo : null)));
+              envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null, it.categoria === 'camiseta' ? it.modelo : null,
+              chaveDoItem({ ...it, envio: envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto) }))));
         }
-        await baixarEstoque(db, id); // camisetas da sala saem do estoque
         await historico(db, id, quem, 'Solicitação criada', grupos.length > 1 ? (grupo.arte ? 'Parte dos adesivos (o pedido foi dividido: banners e adesivos andam separados)' : 'Parte dos banners (o pedido foi dividido: banners e adesivos andam separados)') : null).run();
       } catch (e) {
         await db.batch([db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id), db.prepare('DELETE FROM solicitacoes WHERE id=?').bind(id)]);
@@ -687,6 +772,7 @@ async function rota(req, env, partes) {
         (SELECT GROUP_CONCAT(json_extract(c.feedback, '$.resultado') || '|' || json_extract(c.feedback, '$.nota'), ',') FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.feedback IS NOT NULL) fb_resumo,
         (SELECT COUNT(*) FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.feedback IS NULL AND c.finalidade IN ('teste','prospeccao','demonstracao','reposicao')) fb_faltam,
         (SELECT COUNT(*) FROM avisos a WHERE a.solicitacao_id=s.id AND a.tipo='comentario') n_coment,
+        (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND i.estoque IN ('aguardando_fob','fob_pedido')) n_fob,
         (SELECT a.texto || '¦' || a.quem FROM avisos a WHERE a.solicitacao_id=s.id AND a.tipo='comentario' ORDER BY a.id DESC LIMIT 1) ult_coment,
         t.regiao, t.plt_cod, t.papel, t.retira_local
       FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`;
@@ -719,6 +805,18 @@ async function rota(req, env, partes) {
     // a equipe abriu o pedido: os comentários dos diretores nele contam como lidos
     if (['equipe', 'admin'].includes(papel) && avs.results.some((a) => !a.lido_em))
       await db.prepare("UPDATE avisos SET lido_em=datetime('now'), lido_por=? WHERE solicitacao_id=? AND lido_em IS NULL").bind(user.nome, id).run();
+    // estoque da sala de cada item do Folder: quanto ficou reservado para este pedido e quanto tem disponível
+    if (papel !== 'tecnico' && it.results.some((i) => i.estoque_chave)) {
+      const chs = [...new Set(it.results.map((i) => i.estoque_chave).filter(Boolean))];
+      const est = (await db.prepare(`SELECT id, chave, nome, un_caixa, qtd_sala, ${reservadoSQL} reservado FROM estoque_itens WHERE chave IN (${chs.map(() => '?').join(',')})`).bind(...chs).all()).results;
+      const res = (await db.prepare("SELECT sol_item_id, status, SUM(qtd) q FROM estoque_reservas WHERE solicitacao_id=? GROUP BY sol_item_id, status").bind(id).all()).results;
+      it.results.forEach((i) => {
+        const e = est.find((x) => x.chave === i.estoque_chave);
+        if (!e) return;
+        const r = (st) => (res.find((x) => x.sol_item_id === i.id && x.status === st) || {}).q || 0;
+        i.est = { item_id: e.id, un_caixa: e.un_caixa, na_sala: e.qtd_sala, disponivel: e.qtd_sala - e.reservado, reservado: r('reservado'), baixado: r('baixado') };
+      });
+    }
     const clientes = cl.results.map((c) => ({ ...c, feedback: lerJson(c.feedback), itens: it.results.filter((i) => i.cliente_id === c.id) }));
     const base = { ...s, entrega_cif: lerJson(s.entrega_cif), entrega_folder: lerJson(s.entrega_folder), contestacao: lerJson(s.contestacao), fob: lerJson(s.fob), imprimir: lerJson(s.imprimir),
       podeImprimir: papel === 'diretor' && user.quem === PEDE_IMPRESSAO && !!s.st_cif,
@@ -735,7 +833,7 @@ async function rota(req, env, partes) {
     const id = parseInt(r1, 10);
     const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
     if (!s) falha('Solicitação não encontrada.', 404);
-    await devolverEstoque(db, id);
+    await liberarPedido(db, id, user.nome, 'Pedido excluído');
     await db.batch([
       db.prepare('DELETE FROM sol_itens WHERE solicitacao_id=?').bind(id),
       db.prepare('DELETE FROM sol_clientes WHERE solicitacao_id=?').bind(id),
@@ -778,7 +876,6 @@ async function rota(req, env, partes) {
       }
       // Folder separado depois que o pedido já foi aprovado segue direto como aprovado
       avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
-      if (parte === 'folder' && s.fob) sets.push('fob=NULL'); // separou: o item do FOB já chegou na sala
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
     } else if (acao === 'aprovar' && s.arte && s.arte !== 'sala') {
       pode('diretor', 'admin'); exigeArte('aprov_modelo');
@@ -819,7 +916,12 @@ async function rota(req, env, partes) {
     } else if (acao === 'confirmar') {
       pode('equipe', 'admin'); exigeParte('aprovado'); avancar('confirmado'); nomeAcao = `Confirmou no sistema a parte ${ROT_PARTE[parte]}`;
     } else if (acao === 'carregar') {
-      pode('equipe', 'admin'); exigeParte('confirmado'); avancar('carregamento'); nomeAcao = `Parte ${ROT_PARTE[parte]} aguardando carregamento`;
+      pode('equipe', 'admin'); exigeParte('confirmado');
+      if (parte === 'folder') { // não dá para enviar o que ainda não chegou na sala
+        const fob = await db.prepare("SELECT descricao FROM sol_itens WHERE solicitacao_id=? AND estoque IN ('aguardando_fob','fob_pedido') LIMIT 1").bind(id).first();
+        if (fob) falha(`"${fob.descricao}" ainda está aguardando a caixa FOB. Quando ela chegar, marque "Chegou a caixa FOB" no pedido.`);
+      }
+      avancar('carregamento'); nomeAcao = `Parte ${ROT_PARTE[parte]} aguardando carregamento`;
     } else if (acao === 'entregar') {
       pode('tecnico', 'admin'); exigeParte('carregamento');
       const rel = { completo: !!corpo.completo, faltou: txt(corpo.faltou, 300), errado: txt(corpo.errado, 300), obs };
@@ -834,7 +936,6 @@ async function rota(req, env, partes) {
       statusFinal = 'cancelado'; nomeAcao = 'Cancelou';
     } else if (acao === 'reabrir') {
       pode('admin'); if (!['recusado', 'cancelado', 'concluido'].includes(s.status)) falha('Só dá para reabrir pedido recusado, cancelado ou entregue.');
-      if (!Number(s.estoque_baixado)) await baixarEstoque(db, id); // camisetas voltam a sair do estoque (se tiver)
       for (const k of ['cif', 'folder']) if (st[k]) st[k] = 'pedido';
       sets.push('aprovado_por=NULL', 'aprovado_em=NULL'); aprovadoAgora = false; if (s.arte) { arte = 'modelo'; sets.push('arte_prev=NULL'); } nomeAcao = 'Reabriu';
     } else if (acao === 'contestar') {
@@ -845,14 +946,6 @@ async function rota(req, env, partes) {
       if (!obs) falha('Conte o que está errado no espelho.');
       sets.push('contestacao=?'); args.push(JSON.stringify({ texto: obs, quem, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
       nomeAcao = 'Contestou o espelho';
-    } else if (acao === 'fob') {
-      // aviso "aguardando FOB": item do Folder sem estoque na sala, pedido FOB feito; não muda etapa
-      pode('equipe', 'admin'); if (!ativo) falha('Este pedido não está em andamento.');
-      if (st.folder !== 'pedido') falha('O aviso de FOB só vale enquanto o Folder não foi separado.');
-      if (corpo.ligar) {
-        sets.push('fob=?'); args.push(JSON.stringify({ quem: user.nome, quando: new Date().toISOString().replace('T', ' ').slice(0, 19) }));
-        nomeAcao = 'Marcou o Folder como aguardando FOB'; detalhe = 'Item sem estoque na sala, pedido FOB feito';
-      } else { sets.push('fob=NULL'); nomeAcao = 'Tirou o aviso de FOB'; }
     } else if (acao === 'impresso') {
       pode('equipe', 'admin'); if (!s.imprimir) falha('Não há pedido de impressão neste pedido.');
       sets.push('imprimir=NULL'); nomeAcao = 'Imprimiu o espelho e deixou na mesa';
@@ -863,12 +956,15 @@ async function rota(req, env, partes) {
     } else if (acao === 'comentar') {
       if (!obs) falha('Escreva o comentário.'); nomeAcao = 'Comentou';
     } else falha('Ação desconhecida.');
-    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
+    if (!['assumir', 'comentar', 'recusar', 'cancelar', 'contestar', 'resolver_contestacao', 'impresso'].includes(acao)) { sets.push('st_cif=?', 'st_folder=?'); args.push(st.cif, st.folder); }
     if (arte !== s.arte) { sets.push('arte=?'); args.push(arte); }
-    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'fob', 'impresso'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
+    const novo = statusFinal || (['assumir', 'comentar', 'contestar', 'resolver_contestacao', 'impresso'].includes(acao) ? s.status : statusPedido(st.cif, st.folder, aprovadoAgora, arte));
     sets.push('status=?'); args.push(novo);
     await db.batch([db.prepare(`UPDATE solicitacoes SET ${sets.join(', ')} WHERE id=?`).bind(...args, id), historico(db, id, quem, nomeAcao, detalhe)]);
-    if (['recusado', 'cancelado'].includes(novo)) await devolverEstoque(db, id); // camisetas da sala voltam para o estoque
+    // estoque da sala: aprovado reserva, recusado/cancelado libera, Folder liberado para carregamento dá baixa
+    if (acao === 'aprovar') await reservarPedido(db, id, quem); // aprovar o modelo do adesivo também aprova o pedido
+    if (['recusado', 'cancelado'].includes(novo)) await liberarPedido(db, id, quem, novo === 'recusado' ? 'Pedido recusado' : 'Pedido cancelado');
+    if (acao === 'carregar' && parte === 'folder') await baixarPedido(db, id, quem);
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
     if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${quem}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
@@ -994,6 +1090,134 @@ async function rota(req, env, partes) {
     await db.batch([db.prepare('UPDATE sol_clientes SET feedback=? WHERE id=?').bind(JSON.stringify(fb), c.id),
       historico(db, id, quem, 'Enviou o feedback do teste', `${c.nome_cliente}: ${resultado === 'aprovado' ? 'aprovado' : 'não aprovado'} · nota ${nota}${fb.comentario ? ' · ' + fb.comentario : ''}`)]);
     return json({ ok: true });
+  }
+  // ================= estoque da sala =================
+  // técnico e painel: quanto tem disponível de cada item (para mostrar "Na sala: X" na solicitação) e as listas de banners e adesivos
+  if (r0 === 'estoque' && r1 === 'disponivel' && m === 'GET') {
+    exigir(user);
+    const r = (await db.prepare(`SELECT chave, categoria, nome, embalagem, qtd_sala - ${reservadoSQL} disp FROM estoque_itens WHERE ativo=1`).all()).results;
+    return json({ disp: Object.fromEntries(r.map((x) => [x.chave, Math.max(0, x.disp)])),
+      lista: r.filter((x) => ['banner', 'adesivo'].includes(x.categoria)).map((x) => ({ chave: x.chave, categoria: x.categoria, nome: x.nome, embalagem: x.embalagem, disp: Math.max(0, x.disp) })) });
+  }
+  if (r0 === 'estoque' && !r1 && m === 'GET') {
+    exigir(user, 'equipe', 'admin');
+    const r = await db.prepare(`SELECT estoque_itens.*, ${reservadoSQL} reservado,
+        (SELECT m.tipo || '¦' || COALESCE(m.origem,'') || '¦' || COALESCE(m.solicitacao_id,'') || '¦' || m.criado_em FROM estoque_movs m WHERE m.item_id=estoque_itens.id ORDER BY m.id DESC LIMIT 1) ult
+      FROM estoque_itens ORDER BY ativo DESC, categoria, nome`).all();
+    return json(r.results);
+  }
+  if (r0 === 'estoque' && /^\d+$/.test(r1 || '') && !r2 && m === 'GET') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
+    const e = await db.prepare(`SELECT estoque_itens.*, ${reservadoSQL} reservado FROM estoque_itens WHERE id=?`).bind(id).first();
+    if (!e) falha('Item não encontrado.', 404);
+    const [mv, rs] = await db.batch([
+      db.prepare('SELECT * FROM estoque_movs WHERE item_id=? ORDER BY id DESC LIMIT 200').bind(id),
+      db.prepare("SELECT r.solicitacao_id, r.qtd, s.tecnico_nome, s.status FROM estoque_reservas r JOIN solicitacoes s ON s.id=r.solicitacao_id WHERE r.item_id=? AND r.status='reservado' ORDER BY r.id").bind(id),
+    ]);
+    const aguardando = (await db.prepare(`SELECT i.solicitacao_id, i.qtd, i.estoque, s.tecnico_nome FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id
+      WHERE i.estoque_chave=? AND i.estoque IN ('aguardando_fob','fob_pedido') AND s.status NOT IN ('recusado','cancelado') ORDER BY i.id`).bind(e.chave).all()).results;
+    return json({ ...e, movs: mv.results, reservas: rs.results, aguardando });
+  }
+  // cadastrar ou editar um item (banners e adesivos da sala, ou um produto pelo código Sankhya)
+  if (r0 === 'estoque' && r1 === 'itens' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r2, 10) || 0;
+    const nome = txt(corpo.nome, 150).toUpperCase(), cat = corpo.categoria, emb = txt(corpo.embalagem, 40) || null;
+    const unc = corpo.un_caixa === '' || corpo.un_caixa == null ? null : parseInt(corpo.un_caixa, 10);
+    const min = corpo.minimo === '' || corpo.minimo == null ? null : parseInt(corpo.minimo, 10);
+    if (unc != null && !(unc >= 1 && unc <= 999)) falha('Unidades por caixa: use um número de 1 a 999 (ou deixe em branco).');
+    if (min != null && !(min >= 0 && min <= 99999)) falha('Estoque mínimo inválido.');
+    if (id) {
+      const e = await db.prepare('SELECT id FROM estoque_itens WHERE id=?').bind(id).first(); if (!e) falha('Item não encontrado.', 404);
+      if (!nome) falha('Informe o nome do item.');
+      await db.prepare('UPDATE estoque_itens SET nome=?, embalagem=?, un_caixa=?, minimo=?, ativo=? WHERE id=?').bind(nome, emb, unc, min, corpo.ativo === false ? 0 : 1, id).run();
+      return json({ ok: true, id });
+    }
+    if (!CAT_ESTOQUE.includes(cat)) falha('Escolha o tipo do item.');
+    if (!nome) falha('Informe o nome do item.');
+    const cod = parseInt(corpo.cod_produto, 10) || null;
+    const chave = chaveEstoque(cat, cod, nome, emb);
+    if (await db.prepare('SELECT id FROM estoque_itens WHERE chave=?').bind(chave).first()) falha('Esse item já está no estoque.');
+    const r = await db.prepare('INSERT INTO estoque_itens (chave, categoria, cod_produto, nome, embalagem, un_caixa, minimo) VALUES (?,?,?,?,?,?,?)')
+      .bind(chave, cat, cod, nome, emb, unc ?? (cat === 'amostra' ? unCaixaPadrao(nome + ' ' + (emb || '')) : null), min).run();
+    return json({ ok: true, id: r.meta.last_row_id });
+  }
+  // entrada (FOB, sobra de CX ou outro) e ajuste de inventário (contagem da sala, com motivo)
+  if (r0 === 'estoque' && (r1 === 'entrada' || r1 === 'ajuste') && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const e = await db.prepare('SELECT * FROM estoque_itens WHERE id=?').bind(parseInt(corpo.item_id, 10) || 0).first();
+    if (!e) falha('Escolha o item.');
+    const q = parseInt(corpo.qtd, 10), obs = txt(corpo.obs, 300);
+    if (r1 === 'entrada') {
+      if (!(q >= 1 && q <= 99999)) falha('Informe a quantidade que entrou.');
+      const origem = ['FOB', 'Sobra de CX', 'Outro'].includes(corpo.origem) ? corpo.origem : null;
+      if (!origem) falha('Escolha a origem da entrada.');
+      await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, null, origem, obs, user.nome)]);
+    } else {
+      if (!(q >= 0 && q <= 99999)) falha('Informe a quantidade contada na sala.');
+      if (!obs) falha('Conte o motivo do ajuste.');
+      if (q === e.qtd_sala) falha('A quantidade contada é a mesma que já está no site.');
+      await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'ajuste', q - e.qtd_sala, q, null, 'Ajuste de inventário', obs, user.nome)]);
+    }
+    return json({ ok: true });
+  }
+  // importar a planilha da contagem da sala: Tipo, Item, Embalagem/Tamanho, Código, Quantidade, Unidades por caixa, Mínimo
+  if (r0 === 'estoque' && r1 === 'importar' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const linhas = Array.isArray(corpo.linhas) ? corpo.linhas.slice(0, 2000) : [];
+    if (!linhas.length) falha('Cole as linhas da planilha.');
+    let novos = 0, atualizados = 0; const erros = [];
+    for (const [n, l] of linhas.entries()) {
+      const cat = TIPO_PLANILHA[norm(l.tipo)];
+      const nome = txt(l.item, 150).toUpperCase(), emb = txt(l.embalagem, 40) || null, cod = parseInt(l.cod, 10) || null;
+      const qtd = String(l.qtd ?? '').trim() === '' ? null : parseInt(l.qtd, 10);
+      const unc = parseInt(l.un_caixa, 10) || null, min = String(l.minimo ?? '').trim() === '' ? null : parseInt(l.minimo, 10);
+      if (!cat) { erros.push(`Linha ${n + 1}: tipo "${txt(l.tipo, 20)}" não é Amostra, Peça, Banner, Adesivo ou Camiseta.`); continue; }
+      if (!nome) { erros.push(`Linha ${n + 1}: sem o nome do item.`); continue; }
+      if (qtd != null && !(qtd >= 0)) { erros.push(`Linha ${n + 1}: quantidade inválida.`); continue; }
+      const chave = chaveEstoque(cat, cod, nome, emb);
+      const e = await db.prepare('SELECT * FROM estoque_itens WHERE chave=?').bind(chave).first();
+      let itemId;
+      if (e) {
+        await db.prepare('UPDATE estoque_itens SET nome=?, embalagem=COALESCE(?, embalagem), un_caixa=COALESCE(?, un_caixa), minimo=COALESCE(?, minimo), ativo=1 WHERE id=?').bind(nome, emb, unc, min, e.id).run();
+        itemId = e.id; atualizados++;
+      } else {
+        const r = await db.prepare('INSERT INTO estoque_itens (chave, categoria, cod_produto, nome, embalagem, un_caixa, minimo) VALUES (?,?,?,?,?,?,?)')
+          .bind(chave, cat, cod, nome, emb, unc ?? (cat === 'amostra' ? unCaixaPadrao(nome + ' ' + (emb || '')) : null), min).run();
+        itemId = r.meta.last_row_id; novos++;
+      }
+      const atual = e ? e.qtd_sala : 0;
+      if (qtd != null && qtd !== atual) await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=? WHERE id=?').bind(qtd, itemId),
+        movSQL(db, itemId, e ? 'ajuste' : 'entrada', qtd - atual, qtd, null, 'Importação da planilha', e ? 'Contagem da sala (planilha)' : 'Carga inicial (planilha)', user.nome)]);
+    }
+    return json({ novos, atualizados, erros });
+  }
+  // FOB de um item do pedido: a equipe marca que pediu a caixa e, quando chega, a caixa inteira entra no estoque e o pedido fica reservado
+  if (r0 === 'solicitacoes' && r1 && r2 === 'fob' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
+    const it = await db.prepare('SELECT * FROM sol_itens WHERE id=? AND solicitacao_id=?').bind(parseInt(corpo.sol_item_id, 10) || 0, id).first();
+    if (!it || !it.estoque_chave) falha('Item não encontrado no pedido.');
+    if (!['aguardando_fob', 'fob_pedido'].includes(it.estoque)) falha('Este item não está aguardando FOB.');
+    const s = await db.prepare('SELECT status FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!s || !ATIVOS.includes(s.status)) falha('Este pedido não está em andamento.');
+    const e = await itemEstoque(db, it.estoque_chave, it);
+    if (corpo.acao === 'pedido') {
+      await db.batch([db.prepare("UPDATE sol_itens SET estoque='fob_pedido' WHERE id=?").bind(it.id),
+        historico(db, id, user.nome, 'Pediu a caixa FOB', `${it.descricao}${e.un_caixa ? ' · 1 caixa (' + e.un_caixa + ' un.)' : ''}`)]);
+      return json({ ok: true });
+    }
+    if (corpo.acao !== 'chegou') falha('Ação desconhecida.');
+    const q = parseInt(corpo.qtd_caixa, 10);
+    if (!(q >= 1 && q <= 9999)) falha('Informe quantas unidades vieram na caixa.');
+    if (corpo.salvar_un_caixa && !e.un_caixa) await db.prepare('UPDATE estoque_itens SET un_caixa=? WHERE id=?').bind(q, e.id).run();
+    await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(q, e.id),
+      movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, id, 'FOB', `Caixa FOB do pedido #${id}`, user.nome)]);
+    await reservarPedido(db, id, user.nome); // reserva o que falta deste pedido; o resto fica disponível
+    const depois = await db.prepare('SELECT estoque FROM sol_itens WHERE id=?').bind(it.id).first();
+    await historico(db, id, user.nome, 'Chegou a caixa FOB', `${it.descricao} · +${q} un. no estoque da sala${depois.estoque === 'sala' ? ' · reservado para este pedido' : ' · ainda falta para completar'}`).run();
+    return json({ ok: true, completo: depois.estoque === 'sala' });
   }
   if (r0 === 'clientes-novos' && m === 'GET') {
     exigir(user);
@@ -1209,21 +1433,6 @@ async function rota(req, env, partes) {
       db.prepare('UPDATE solicitacoes SET responsavel_id=NULL WHERE responsavel_id=?').bind(id),
       db.prepare('DELETE FROM usuarios WHERE id=?').bind(id),
     ]);
-    return json({ ok: true });
-  }
-  // estoque das camisetas da sala: todos veem; a equipe ajusta
-  if (r0 === 'estoque-camisetas' && m === 'GET') {
-    if (!user) falha('Faça login.', 401);
-    const r = (await db.prepare('SELECT modelo, tamanho, qtd FROM estoque_camisetas').all()).results;
-    return json(Object.entries(MODELOS_CAMISETA).map(([k, mo]) => ({ modelo: k, nome: mo.nome, tams: mo.tams, estoque: mo.estoque,
-      qtd: mo.estoque ? Object.fromEntries(mo.tams.map((t) => [t, (r.find((x) => x.modelo === k && x.tamanho === t) || {}).qtd || 0])) : null })));
-  }
-  if (r0 === 'estoque-camisetas' && m === 'POST') {
-    exigir(user, 'equipe', 'admin');
-    const mo = MODELOS_CAMISETA[corpo.modelo];
-    if (!mo || !mo.estoque || !mo.tams.includes(corpo.tamanho)) falha('Modelo ou tamanho inválido.');
-    const q = parseInt(corpo.qtd, 10); if (!(q >= 0 && q <= 9999)) falha('Quantidade inválida.');
-    await db.prepare('INSERT INTO estoque_camisetas (modelo, tamanho, qtd) VALUES (?,?,?) ON CONFLICT(modelo, tamanho) DO UPDATE SET qtd=excluded.qtd').bind(corpo.modelo, corpo.tamanho, q).run();
     return json({ ok: true });
   }
   if (r0 === 'minha-senha' && m === 'POST') {

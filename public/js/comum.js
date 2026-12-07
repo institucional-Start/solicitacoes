@@ -98,7 +98,7 @@ function passosHTML(s, botoes = null) {
       <div class="etapa-txt">Etapa ${at + 1} de ${FLUXO_ROT.length} · <b>${FLUXO_ROT[at]}</b></div></div>${botoes && botoes[k] ? botoes[k] : ''}</div>`; };
   const linhas = ps.map(linha).join('');
   const comVez = botoes && ps.some((k) => botoes[k]);
-  return linhaArte(s) + (comVez ? `<div class="prox-wrap"><div class="t"><span class="pulso"></span>Próximo passo · sua vez</div><div class="sub2">Clique no botão ao lado da parte para avançar a etapa.</div>${linhas}</div>` : linhas) + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala e já foi pedido. Assim que chegar, a equipe separa e envia.</div>` : '');
+  return linhaArte(s) + (comVez ? `<div class="prox-wrap"><div class="t"><span class="pulso"></span>Próximo passo · sua vez</div><div class="sub2">Clique no botão ao lado da parte para avançar a etapa.</div>${linhas}</div>` : linhas) + (aguardandoFob(s) ? `<div class="aviso-fob"><b>Aguardando FOB:</b> um item do Folder não tem na sala. Assim que a caixa chegar, a equipe separa e envia.</div>` : '');
 }
 // adesivo: arte e gráfica antes de virar Folder (o diretor aprova o modelo no WhatsApp e o orçamento por e-mail; a equipe marca no site)
 const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
@@ -113,8 +113,8 @@ function linhaArte(s) {
     <div class="etapa-txt">Etapa ${at + 1} de ${ROT_ARTE.length} · <b>${ROT_ARTE[at]}</b></div></div></div>`
     + (s.arte === 'grafica' ? `<div class="aviso-fob"><b>Em produção na gráfica.</b> Previsão de chegada na sala: <b>${dataBr(s.arte_prev)}</b>. Depois a equipe envia como Folder.</div>` : '');
 }
-// aviso de FOB só vale enquanto o Folder não foi separado
-const aguardandoFob = (s) => !!(s && s.fob && s.st_folder === 'pedido' && !['recusado', 'cancelado'].includes(s.status));
+// algum item do Folder ainda espera a caixa FOB chegar na sala
+const aguardandoFob = (s) => !!(s && !['recusado', 'cancelado'].includes(s.status) && (s.n_fob > 0 || (Array.isArray(s.clientes) ? s.clientes : []).some((c) => (c.itens || []).some((i) => ['aguardando_fob', 'fob_pedido'].includes(i.estoque)))));
 
 // ---------- pílulas e linhas animadas ----------
 function pilula(rotulo, { cls = 'escura', id = '', seta = 'seta', tipo = 'button', attrs = '' } = {}) {
@@ -414,7 +414,9 @@ const CATEGORIAS = { amostra: 'Amostras', peca: 'Peças', epi: "EPI's", banner: 
 // camisetas do estoque (código por tamanho)
 const CAMISETAS = [{ t: 'P', c: 34359, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 7 (P)' }, { t: 'M', c: 24646, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 8 (M)' },
   { t: 'G', c: 24647, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 9 (G)' }, { t: 'XG', c: 24648, d: 'CAMISETA POLO START/QUALIFOOD AZUL TAM 10 (XG)' }];
-// modelos de camiseta (o estoque da sala vem do servidor em /api/estoque-camisetas)
+// modelos de camiseta: polo azul vai pelo sistema; Indy e social saem do estoque da sala (tamanhos de cada uma)
+const MODELOS_CAM = { polo_indy: ['M', 'G', 'GG'], social_start: ['P', 'G', 'GG', 'EGG'] };
+const PECAS_CIF = [34326, 34327, 38436]; // geradores de espuma grandes: vão CIF, não saem da sala
 const NOMES_CAMISETA = { polo_start: 'Camiseta polo Start/Qualifood azul', polo_indy: 'Camiseta polo Indy Studio', social_start: 'Camiseta social Start' };
 const nomeCamiseta = (it) => NOMES_CAMISETA[it.modelo] || NOMES_CAMISETA.polo_start;
 const CAT_ITEM = { amostra: 'Amostra', peca: 'Peça', epi: 'EPI', banner: 'Banner', adesivo: 'Adesivo', camiseta: 'Camiseta', ferramenta: 'Ferramenta' };
