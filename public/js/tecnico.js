@@ -856,7 +856,7 @@ function desenharSeletor(el, c) {
   } else if (pk.cat === 'amostra' || pk.cat === 'peca') {
     const chips = pk.cat === 'amostra'
       ? [['', 'Todos'], ['sala', 'Tem na sala'], ['5L', 'Só 5L'], ...LINHAS.map((l) => [l, l])].map(([v, r]) => `<button type="button" class="chip ${pk.filtro === v ? 'ativo' : ''}" data-fl="${esc(v)}">${esc(r)}</button>`).join('')
-      : [['', 'Todos'], ...FORNECEDORES.map((f) => [f, f])].map(([v, r]) => `<button type="button" class="chip ${pk.forn === v ? 'ativo' : ''}" data-fo="${esc(v)}">${esc(r)}${v ? ` <span class="n">${PECAS.filter((p) => p.f === v).length}</span>` : ''}</button>`).join('');
+      : [['', 'Todos'], ['__sala', 'Tem na sala'], ...FORNECEDORES.map((f) => [f, f])].map(([v, r]) => `<button type="button" class="chip ${pk.forn === v ? 'ativo' : ''}" data-fo="${esc(v)}">${esc(r)}${v && v !== '__sala' ? ` <span class="n">${PECAS.filter((p) => p.f === v).length}</span>` : ''}</button>`).join('');
     corpo = `<input type="search" class="busca" placeholder="${pk.cat === 'amostra' ? 'Buscar produto por nome ou código…' : 'Buscar peça por nome ou código…'}" autocomplete="off">
       ${pk.cat === 'peca' ? '<span class="rot-mini">Fornecedor</span>' : ''}
       <div class="chips filtros" style="margin-top:.6rem">${chips}</div>
@@ -992,7 +992,10 @@ function ligarBusca(el, c, area) {
         $$('[data-ir-forn]', res).forEach((b) => (b.onclick = () => { pk.forn = b.dataset.irForn; desenharSeletor(el, c); }));
         return;
       }
-      lista = PECAS.filter((p) => { const n = nomePeca(p) === p.d ? p.n : p.n + ' ' + norm(nomePeca(p)); return termos.every((t) => n.includes(t)) && (!pk.forn || p.f === pk.forn); });
+      const naSala = pk.forn === '__sala';
+      if (naSala && !EST) { res.innerHTML = '<div class="res sub">Carregando o estoque da sala…</div>'; return; }
+      lista = PECAS.filter((p) => { const n = nomePeca(p) === p.d ? p.n : p.n + ' ' + norm(nomePeca(p)); return termos.every((t) => n.includes(t)) && (naSala ? !PECAS_CIF.includes(p.c) && dispSala('p:' + p.c) > 0 : !pk.forn || p.f === pk.forn); });
+      if (naSala && !lista.length) { res.innerHTML = `<div class="res sub">${termos.length ? 'Nenhuma peça com esse nome tem na sala agora.' : 'A sala está sem peças disponíveis agora.'}</div>`; return; }
     } else {
       if (!termos.length && !pk.filtro) { // sem busca: mostra os produtos que o técnico mais pede (se houver)
         const meus = MAIS.filter((x) => x.cat === 'amostra').map((x) => PRODUTOS.find((p) => p.c === x.c)).filter(Boolean).slice(0, 6);
