@@ -1550,7 +1550,7 @@ async function formMovEstoque(tipo, itemId = null) {
     <label>Item</label><select id="m-item" required><option value="">Escolha o item</option>${opts}</select>
     <div id="m-info" class="sub" style="margin-top:.4rem"></div>
     ${ent ? `<label>Quantidade que entrou</label><input type="number" id="m-qtd" min="1" max="99999" inputmode="numeric" data-num="int" required>
-      <span class="rot-campo" style="margin-top:1rem">Origem</span><div class="chips" id="m-origem">${['FOB', 'Sobra de CX', 'Outro'].map((o, i) => `<button type="button" class="chip ${i ? '' : 'ativo'}" data-o="${o}">${o}</button>`).join('')}</div>
+      <span class="rot-campo" style="margin-top:1rem">Origem</span><div class="chips" id="m-origem">${['FOB', 'Reprocesso', 'Sobra de CX', 'Outro'].map((o, i) => `<button type="button" class="chip ${i ? '' : 'ativo'}" data-o="${o}">${o}</button>`).join('')}</div>
       <label>Observação (opcional)</label><input type="text" id="m-obs" maxlength="300" placeholder="Ex.: sobra da caixa do pedido #120">`
     : `<label>Quantidade contada na sala</label><input type="number" id="m-qtd" min="0" max="99999" inputmode="numeric" data-num="int" required>
       <label>Motivo do ajuste <span class="obrig">*</span></label><input type="text" id="m-obs" maxlength="300" required placeholder="Ex.: contagem mensal, uma bombona furou">`}
@@ -1654,7 +1654,7 @@ function estoqueSalaHTML(s) {
     else if (i.estoque === 'aguardando_fob' || i.estoque === 'fob_pedido') {
       tag = i.estoque === 'fob_pedido' ? '<span class="est-st fob-p">FOB pedido</span>' : '<span class="est-st fob">Aguardando FOB</span>';
       det = `${res ? `${res} reservado da sala · ` : ''}falta${falta === 1 ? '' : 'm'} <b>${falta}</b>${e.un_caixa ? ` · caixa FOB com ${e.un_caixa} un.` : ''}`;
-      if (ativo) acoes = `${i.estoque === 'aguardando_fob' ? `<button class="pilula clara peq" data-fobp="${i.id}">FOB pedido</button>` : ''}<button class="pilula escura peq" data-fobc="${i.id}">Chegou a caixa FOB</button>`;
+      if (ativo) acoes = `<button class="pilula contorno peq" data-fobr="${i.id}">Pegou do reprocesso</button>${i.estoque === 'aguardando_fob' ? `<button class="pilula clara peq" data-fobp="${i.id}">FOB pedido</button>` : ''}<button class="pilula escura peq" data-fobc="${i.id}">Chegou a caixa FOB</button>`;
     } else { // ainda não aprovado
       const d = e.disponivel ?? 0;
       tag = d >= q ? '<span class="est-st prev-ok">Tem na sala</span>' : d > 0 ? '<span class="est-st prev-parc">Tem parte na sala</span>' : '<span class="est-st prev-sem">Sem estoque na sala</span>';
@@ -1668,6 +1668,25 @@ function ligarEstoqueSala(s, c) {
   const item = (id) => (s.clientes || []).flatMap((x) => x.itens).find((i) => i.id == id);
   $$('[data-fobp]', c).forEach((b) => (b.onclick = async () => {
     try { await chamar(`solicitacoes/${s.id}/fob`, { metodo: 'POST', corpo: { acao: 'pedido', sol_item_id: +b.dataset.fobp } }); toast('Marcado: caixa FOB pedida.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
+  }));
+  // achou no setor de reprocesso: entra na sala e reserva para o pedido (o que passar fica disponível)
+  $$('[data-fobr]', c).forEach((b) => (b.onclick = () => {
+    const i = item(b.dataset.fobr), e = i.est || {}, falta = Math.max(1, Number(i.qtd) - (e.reservado || 0) - (e.baixado || 0));
+    const m = abrirModal('Pegou do reprocesso', `<form id="f-fobr">
+      <p class="sub" style="margin-top:0"><b>${esc(nomeLimpo(i.descricao, i.categoria))}</b></p>
+      <p class="sub">O que você pegou no reprocesso entra no estoque da sala e fica reservado para este pedido. Se pegou a mais, a sobra fica disponível para os próximos.</p>
+      <label>Unidades que pegou do reprocesso</label><input type="number" id="fr-q" min="1" max="9999" inputmode="numeric" data-num="int" required value="${falta}">
+      <p class="ajuda">Este pedido precisa de ${falta} un. Se pegar menos, o resto continua aguardando FOB.</p>
+      <div class="acoes">${pilula('Dar entrada e reservar', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: `Pedido #${s.id}` });
+    $('#fr-q', m).focus();
+    $('#f-fobr', m).onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const r = await chamar(`solicitacoes/${s.id}/fob`, { metodo: 'POST', corpo: { acao: 'reprocesso', sol_item_id: i.id, qtd: $('#fr-q', m).value } });
+        toast(r.completo ? 'Entrada do reprocesso feita. Item reservado para este pedido.' : 'Entrada feita. Ainda falta para completar: continua aguardando FOB.', 'ok');
+        await atualizarLista(true); abrirDetalhe(s.id);
+      } catch (er) { tratarErro(er); }
+    };
   }));
   $$('[data-fobc]', c).forEach((b) => (b.onclick = async () => {
     const i = item(b.dataset.fobc), e = i.est || {};

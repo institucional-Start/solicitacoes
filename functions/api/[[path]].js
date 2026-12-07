@@ -1153,7 +1153,7 @@ async function rota(req, env, partes) {
     const q = parseInt(corpo.qtd, 10), obs = txt(corpo.obs, 300);
     if (r1 === 'entrada') {
       if (!(q >= 1 && q <= 99999)) falha('Informe a quantidade que entrou.');
-      const origem = ['FOB', 'Sobra de CX', 'Outro'].includes(corpo.origem) ? corpo.origem : null;
+      const origem = ['FOB', 'Reprocesso', 'Sobra de CX', 'Outro'].includes(corpo.origem) ? corpo.origem : null;
       if (!origem) falha('Escolha a origem da entrada.');
       await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, null, origem, obs, user.nome)]);
     } else {
@@ -1210,15 +1210,17 @@ async function rota(req, env, partes) {
         historico(db, id, user.nome, 'Pediu a caixa FOB', `${it.descricao}${e.un_caixa ? ' · 1 caixa (' + e.un_caixa + ' un.)' : ''}`)]);
       return json({ ok: true });
     }
-    if (corpo.acao !== 'chegou') falha('Ação desconhecida.');
-    const q = parseInt(corpo.qtd_caixa, 10);
-    if (!(q >= 1 && q <= 9999)) falha('Informe quantas unidades vieram na caixa.');
-    if (corpo.salvar_un_caixa && !e.un_caixa) await db.prepare('UPDATE estoque_itens SET un_caixa=? WHERE id=?').bind(q, e.id).run();
+    // "chegou": a caixa FOB chegou; "reprocesso": a equipe achou o item no setor de reprocesso e trouxe para a sala
+    if (corpo.acao !== 'chegou' && corpo.acao !== 'reprocesso') falha('Ação desconhecida.');
+    const repro = corpo.acao === 'reprocesso';
+    const q = parseInt(repro ? corpo.qtd : corpo.qtd_caixa, 10);
+    if (!(q >= 1 && q <= 9999)) falha(repro ? 'Informe quantas unidades pegou do reprocesso.' : 'Informe quantas unidades vieram na caixa.');
+    if (!repro && corpo.salvar_un_caixa && !e.un_caixa) await db.prepare('UPDATE estoque_itens SET un_caixa=? WHERE id=?').bind(q, e.id).run();
     await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(q, e.id),
-      movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, id, 'FOB', `Caixa FOB do pedido #${id}`, user.nome)]);
+      movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, id, repro ? 'Reprocesso' : 'FOB', repro ? `Pegou do reprocesso para o pedido #${id}` : `Caixa FOB do pedido #${id}`, user.nome)]);
     await reservarPedido(db, id, user.nome); // reserva o que falta deste pedido; o resto fica disponível
     const depois = await db.prepare('SELECT estoque FROM sol_itens WHERE id=?').bind(it.id).first();
-    await historico(db, id, user.nome, 'Chegou a caixa FOB', `${it.descricao} · +${q} un. no estoque da sala${depois.estoque === 'sala' ? ' · reservado para este pedido' : ' · ainda falta para completar'}`).run();
+    await historico(db, id, user.nome, repro ? 'Pegou do reprocesso' : 'Chegou a caixa FOB', `${it.descricao} · +${q} un. no estoque da sala${depois.estoque === 'sala' ? ' · reservado para este pedido' : ' · ainda falta para completar'}`).run();
     return json({ ok: true, completo: depois.estoque === 'sala' });
   }
   if (r0 === 'clientes-novos' && m === 'GET') {
