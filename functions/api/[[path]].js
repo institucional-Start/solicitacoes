@@ -234,7 +234,7 @@ function volumeLitros(desc) {
 const ehCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || ''));
 // a regra de caixa/10L vale só para amostras (produtos); peças, EPIs, banners etc. vão avulsos (folder)
 // amostra: caixa fechada, bombona de 10L ou mais e produto vendido em KG vão CIF; peça grande (10L ou mais, ex.: gerador de espuma 30/60L) também
-const vendidoEmKg = (desc) => /\d\s*KG\b/i.test(String(desc || ''));
+const vendidoEmKg = (desc) => /\d\s*KG\b/i.test(String(desc || '')) && !/\bAQUAPOOL\b/i.test(String(desc || '')); // Aquapool em unidade sai da sala, mesmo sendo KG
 // peças grandes que vão CIF (geradores de espuma móveis 30L/60L); para incluir outra, é só pôr o código aqui
 const PECAS_CIF = [34326, 34327, 38436];
 const envioDoItem = (unidade, desc, cat = 'amostra', cod = null) =>

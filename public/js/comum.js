@@ -448,6 +448,8 @@ function nomeLimpo(desc, cat) {
     .replace(/\b(CX|CAIXA)\b/g, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+-\s*$/, '').replace(/^\s*-\s+/, '').replace(/\s{2,}/g, ' ').trim();
 }
+// produto vendido em KG vai por sistema (CIF); a linha Aquapool em unidade sai da sala
+const kgCif = (desc) => /\d\s*KG\b/i.test(String(desc || '')) && !/\bAQUAPOOL\b/i.test(String(desc || ''));
 const soCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || '')); // produto vendido só em caixa
 // item de 10L ou mais não tem caixa (não existe 4x10L, 2x20L...)
 const semCaixa = (desc) => { const e = embDe(desc); return e.tipo === 'single' && litrosDe(e.vol) >= 10; };

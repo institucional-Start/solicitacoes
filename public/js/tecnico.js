@@ -685,7 +685,7 @@ function chaveEst(it) {
 function qtdFolder(it) {
   const cat = it.categoria || 'amostra', q = Number(it.qtd) || 0;
   if (cat !== 'amostra') return q;
-  if (it.unidade === 'CX' || soCaixa(it.descricao) || litrosDe(embDe(it.descricao).vol) >= 10 || /\d\s*KG\b/i.test(it.descricao)) return 0;
+  if (it.unidade === 'CX' || soCaixa(it.descricao) || litrosDe(embDe(it.descricao).vol) >= 10 || kgCif(it.descricao)) return 0;
   const n = porCaixa(it.descricao); return n >= 2 ? q % n : q;
 }
 const nomePeca = (p) => (EST && EST.nomes && EST.nomes['p:' + p.c]) || p.d; // nome do estoque da sala, se a equipe renomeou
@@ -974,7 +974,7 @@ function desenharSeletor(el, c) {
 function ligarBusca(el, c, area) {
   const pk = el._pk, busca = $('.busca', area), res = $('.resultados', area);
   const ehPeca = pk.cat === 'peca';
-  const avulsoP = (p) => { const e = p.e || embDe(p.d); return !soCaixa(p.d) && litrosDe(e.vol) < 10 && !/\d\s*KG\b/i.test(p.d); }; // o que pode ir avulso no Folder
+  const avulsoP = (p) => { const e = p.e || embDe(p.d); return !soCaixa(p.d) && litrosDe(e.vol) < 10 && !kgCif(p.d); }; // o que pode ir avulso no Folder
   const linhaRes = (p) => {
     if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomePeca(p))}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
     const e = p.e || embDe(p.d);
