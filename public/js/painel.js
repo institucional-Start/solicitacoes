@@ -1561,7 +1561,7 @@ async function formMovEstoque(tipo, itemId = null) {
 // entrada de um ou vários itens, em caixas fechadas ou unidades soltas
 async function formEntrada(itemId) {
   const cat = await catalogoEstoque();
-  const noEstoque = new Set(estoque.map((e) => e.chave));
+  const noEstoque = new Set(estoque.filter((e) => e.ativo).map((e) => e.chave)); // item inativo volta a aparecer pelo catálogo e é reativado na entrada
   const opts = [...estoque.filter((e) => e.ativo).map((e) => `<option value="i:${e.id}">${esc(nomeOpcaoEst(e))} (${CAT_ITEM[e.categoria]})</option>`),
     ...cat.filter((p) => !noEstoque.has('p:' + p.c)).map((p) => `<option value="p:${p.categoria}:${p.c}">${esc(p.d)} · ${p.c} (${CAT_ITEM[p.categoria]} · novo no estoque)</option>`)].join('');
   const c = abrirModal('Registrar entrada', `<form id="f-ent">
