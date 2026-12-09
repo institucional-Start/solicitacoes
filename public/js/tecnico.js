@@ -24,7 +24,7 @@ async function carregarProdutos() {
     PRODUTOS.forEach((p) => (p.n = norm(p.c + ' ' + p.d)));
     LINHAS = [...new Set(PRODUTOS.flatMap((p) => p.l))].sort();
     PECAS = await (await fetch('/data/pecas.json')).json();
-    PECAS.forEach((p) => (p.n = norm(p.c + ' ' + p.d + ' ' + p.f)));
+    PECAS.forEach((p) => (p.n = norm((p.sc ? '' : p.c) + ' ' + p.d + ' ' + p.f))); // sc = peça sem código no Sankhya (entra só com o nome)
     FORNECEDORES = [...new Set(PECAS.map((p) => p.f))];
   } catch { toast('Não consegui carregar a lista de produtos.', 'erro'); }
 }
@@ -976,7 +976,7 @@ function ligarBusca(el, c, area) {
   const ehPeca = pk.cat === 'peca';
   const avulsoP = (p) => { const e = p.e || embDe(p.d); return !soCaixa(p.d) && litrosDe(e.vol) < 10 && !kgCif(p.d); }; // o que pode ir avulso no Folder
   const linhaRes = (p) => {
-    if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.c}</span><div><div>${esc(nomePeca(p))}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
+    if (ehPeca) return `<div class="res" data-c="${p.c}"><span class="cod">${p.sc ? 's/ cód.' : p.c}</span><div><div>${esc(nomePeca(p))}</div><div class="lin">${esc(p.f)}${PECAS_CIF.includes(p.c) || p.sc ? '' : ' ' + tagSala('p:' + p.c)}</div></div></div>`;
     const e = p.e || embDe(p.d);
     const emb = soCaixa(p.d) ? `caixa ${e.n ? e.n + 'x' : ''}${e.vol}` : e.tipo === 'multi' ? `${e.vol} · caixa ${e.n}x${e.vol}` : e.vol;
     const avulso = avulsoP(p);
@@ -1022,7 +1022,7 @@ function ligarBusca(el, c, area) {
     const r = e.target.closest('.res'); if (!r) return;
     if (r.hasAttribute('data-outro-busca')) { adicionarOutro(el, c, busca.value); return; }
     if (!r.dataset.c) return;
-    if (ehPeca) { const p = PECAS.find((x) => x.c == r.dataset.c); incluirItem(el, c, { categoria: 'peca', cod_produto: p.c, descricao: nomePeca(p), fornecedor: p.f }); return; }
+    if (ehPeca) { const p = PECAS.find((x) => x.c == r.dataset.c); incluirItem(el, c, { categoria: 'peca', cod_produto: p.sc ? null : p.c, descricao: nomePeca(p), fornecedor: p.f }); return; }
     const p = PRODUTOS.find((x) => x.c == r.dataset.c);
     incluirItem(el, c, { categoria: 'amostra', cod_produto: p.c, descricao: p.d, unidade: soCaixa(p.d) ? 'CX' : 'UN', emb: p.e });
   });

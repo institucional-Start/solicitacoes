@@ -1547,7 +1547,7 @@ async function catalogoEstoque() {
   if (CATALOGO_EST) return CATALOGO_EST;
   try {
     const [pr, pc] = await Promise.all([fetch('/data/produtos.json').then((r) => r.json()), fetch('/data/pecas.json').then((r) => r.json())]);
-    CATALOGO_EST = [...pr.map((p) => ({ categoria: 'amostra', c: p.c, d: p.d })), ...pc.map((p) => ({ categoria: 'peca', c: p.c, d: p.d }))];
+    CATALOGO_EST = [...pr.map((p) => ({ categoria: 'amostra', c: p.c, d: p.d })), ...pc.filter((p) => !p.sc).map((p) => ({ categoria: 'peca', c: p.c, d: p.d }))];
   } catch { CATALOGO_EST = []; }
   return CATALOGO_EST;
 }
