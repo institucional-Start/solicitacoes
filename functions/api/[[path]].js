@@ -1156,6 +1156,14 @@ async function rota(req, env, partes) {
       const origem = ['FOB', 'Reprocesso', 'Sobra de CX', 'Outro'].includes(corpo.origem) ? corpo.origem : null;
       if (!origem) falha('Escolha a origem da entrada.');
       await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, null, origem, obs, user.nome)]);
+    } else if (corpo.modo === 'retirada') {
+      // retirada: a equipe informa quantas unidades saíram da sala (fora de um pedido) e o site desconta
+      if (!(q >= 1 && q <= 99999)) falha('Informe quantas unidades foram retiradas.');
+      if (!obs) falha('Conte o motivo da retirada.');
+      const res = (await db.prepare(`SELECT ${reservadoSQL} r FROM estoque_itens WHERE id=?`).bind(e.id).first()).r || 0;
+      if (q > e.qtd_sala) falha(`Na sala só tem ${e.qtd_sala} un. desse item.`);
+      if (q > e.qtd_sala - res) falha(`Só ${Math.max(0, e.qtd_sala - res)} un. estão disponíveis: ${res} estão reservadas para pedidos aprovados.`);
+      await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala-? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'ajuste', -q, e.qtd_sala - q, null, 'Retirada', obs, user.nome)]);
     } else {
       if (!(q >= 0 && q <= 99999)) falha('Informe a quantidade contada na sala.');
       if (!obs) falha('Conte o motivo do ajuste.');
@@ -1163,6 +1171,48 @@ async function rota(req, env, partes) {
       await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'ajuste', q - e.qtd_sala, q, null, 'Ajuste de inventário', obs, user.nome)]);
     }
     return json({ ok: true });
+  }
+  // entrada de vários itens de uma vez (em caixas ou unidades); produto do catálogo que ainda não está no estoque é cadastrado na hora
+  if (r0 === 'estoque' && r1 === 'entrada-lote' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const origem = ['FOB', 'Reprocesso', 'Sobra de CX', 'Outro'].includes(corpo.origem) ? corpo.origem : null;
+    if (!origem) falha('Escolha a origem da entrada.');
+    const obs = txt(corpo.obs, 300);
+    const linhas = Array.isArray(corpo.linhas) ? corpo.linhas.slice(0, 100) : [];
+    if (!linhas.length) falha('Adicione pelo menos um item.');
+    const prontos = [];
+    for (const [n, l] of linhas.entries()) {
+      const ro = `Linha ${n + 1}: `;
+      let e = null;
+      if (l.item_id) e = await db.prepare('SELECT * FROM estoque_itens WHERE id=?').bind(parseInt(l.item_id, 10) || 0).first();
+      else if ((l.categoria === 'amostra' || l.categoria === 'peca') && parseInt(l.cod_produto, 10)) {
+        const cod = parseInt(l.cod_produto, 10), nome = txt(l.nome, 150).toUpperCase();
+        if (!nome) falha(ro + 'item sem nome.');
+        e = await db.prepare('SELECT * FROM estoque_itens WHERE chave=?').bind('p:' + cod).first();
+        if (!e) {
+          const r = await db.prepare('INSERT INTO estoque_itens (chave, categoria, cod_produto, nome, un_caixa) VALUES (?,?,?,?,?)')
+            .bind('p:' + cod, l.categoria, cod, nome, l.categoria === 'amostra' ? unCaixaPadrao(nome) : null).run();
+          e = await db.prepare('SELECT * FROM estoque_itens WHERE id=?').bind(r.meta.last_row_id).first();
+        } else if (!e.ativo) await db.prepare('UPDATE estoque_itens SET ativo=1 WHERE id=?').bind(e.id).run();
+      }
+      if (!e) falha(ro + 'escolha o item.');
+      const cx = parseInt(l.caixas, 10) || 0, unc = parseInt(l.un_caixa, 10) || 0;
+      let q;
+      if (cx) {
+        if (!(cx >= 1 && cx <= 999)) falha(ro + 'quantidade de caixas inválida.');
+        if (!(unc >= 1 && unc <= 999)) falha(ro + `informe quantas unidades vêm em cada caixa de ${e.nome}.`);
+        q = cx * unc;
+        if (l.salvar_un_caixa && e.un_caixa !== unc) await db.prepare('UPDATE estoque_itens SET un_caixa=? WHERE id=?').bind(unc, e.id).run();
+      } else {
+        q = parseInt(l.qtd, 10);
+        if (!(q >= 1 && q <= 99999)) falha(ro + `informe a quantidade de ${e.nome}.`);
+      }
+      if (prontos.some((x) => x.e.id === e.id)) falha(ro + `${e.nome} está em duas linhas. Junte numa só.`);
+      prontos.push({ e, q, det: cx ? `${cx} cx × ${unc} un.` : '' });
+    }
+    await db.batch(prontos.flatMap(({ e, q, det }) => [db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala+? WHERE id=?').bind(q, e.id),
+      movSQL(db, e.id, 'entrada', q, e.qtd_sala + q, null, origem, [det, obs].filter(Boolean).join(' · ') || null, user.nome)]));
+    return json({ ok: true, itens: prontos.length, unidades: prontos.reduce((a, x) => a + x.q, 0) });
   }
   // importar a planilha da contagem da sala: Tipo, Item, Embalagem/Tamanho, Código, Quantidade, Unidades por caixa, Mínimo
   if (r0 === 'estoque' && r1 === 'importar' && m === 'POST') {
