@@ -46,7 +46,10 @@ function statusPedido(stCif, stFolder, aprovado, arte) {
   return statusGeral(stCif, stFolder, aprovado);
 }
 const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao', 'manutencao', 'brinde'];
-const FIN_PECA = ['pecas', 'manutencao']; // peças: instalação/troca ou manutenção
+const FIN_PECA = ['pecas', 'manutencao'];
+// kits com vários itens no estoque da sala (retirada do kit inteiro de uma vez)
+const KITS_SALA = { indy: { nome: 'Kit Indy Studio', itens: [82498, 84764, 82454, 82085, 82083, 82120, 82455, 82499, 82457, 82456],
+  nomes: { 82498: 'No Bac', 84764: 'Shamol', 82454: 'York', 82085: 'Graphon', 82083: 'Shift', 82120: 'Bravo', 82455: 'Renew', 82499: 'Bolt', 82457: 'Diamond', 82456: 'Splend' } } }; // peças: instalação/troca ou manutenção
 const BRINDE_OCASIAO = { visita: 'Visita ao cliente', treinamento: 'Treinamento', evento: 'Evento Start', workshop: 'Workshop', feira: 'Feira' };
 const BRINDE_PORTE = { ate20: 'Até 20 funcionários', '20a100': '20 a 100 funcionários', mais100: 'Mais de 100 funcionários' };
 // avisos de pedido repetido (dias por categoria; 0 = desligado) e brinde acima do público (itens por pessoa)
@@ -1273,6 +1276,26 @@ async function rota(req, env, partes) {
       await db.batch([db.prepare('UPDATE estoque_itens SET qtd_sala=? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'ajuste', q - e.qtd_sala, q, null, 'Ajuste de inventário', obs, user.nome)]);
     }
     return json({ ok: true });
+  }
+  // retirada de kits inteiros (ex.: saíram 2 Kits Indy Studio): desconta 1 unidade de cada item por kit, tudo de uma vez
+  if (r0 === 'estoque' && r1 === 'retirar-kit' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const kit = KITS_SALA[corpo.kit];
+    if (!kit) falha('Escolha o kit.');
+    const n = parseInt(corpo.kits, 10), obs = txt(corpo.obs, 250);
+    if (!(n >= 1 && n <= 999)) falha('Informe quantos kits saíram.');
+    if (!obs) falha('Conte o motivo da retirada.');
+    const its = (await db.prepare(`SELECT *, ${reservadoSQL} res FROM estoque_itens WHERE chave IN (${kit.itens.map(() => '?').join(',')})`).bind(...kit.itens.map((c) => 'p:' + c)).all()).results;
+    const probs = [];
+    for (const c of kit.itens) {
+      const e = its.find((x) => x.chave === 'p:' + c);
+      if (!e || !e.ativo) probs.push(`${kit.nomes[c] || c} (${c}) não está no estoque da sala`);
+      else if (e.qtd_sala - (e.res || 0) < n) probs.push(`${kit.nomes[c] || c}: só ${Math.max(0, e.qtd_sala - (e.res || 0))} disponível`);
+    }
+    if (probs.length) falha(`Não deu para retirar ${n} ${n === 1 ? 'kit' : 'kits'}: ${probs.join('; ')}.`);
+    const det = `${kit.nome} × ${n} — ${obs}`;
+    await db.batch(its.flatMap((e) => [db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala-? WHERE id=?').bind(n, e.id), movSQL(db, e.id, 'ajuste', -n, e.qtd_sala - n, null, 'Retirada', det, user.nome)]));
+    return json({ ok: true, itens: its.length });
   }
   // entrada de vários itens de uma vez (em caixas ou unidades); produto do catálogo que ainda não está no estoque é cadastrado na hora
   if (r0 === 'estoque' && r1 === 'entrada-lote' && m === 'POST') {

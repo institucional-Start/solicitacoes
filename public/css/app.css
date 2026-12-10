@@ -1136,3 +1136,7 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
   .ht-l .d{grid-area:d;font-weight:600}.ht-l .p{grid-area:p;color:rgba(17,17,17,.5)}.ht-l .q{grid-area:q;text-align:right;font-weight:600}
   .ht-l .i{grid-area:i}.ht-l .f{grid-area:f;font-size:.78rem}.ht-l .s{grid-area:s;font-size:.75rem}
 }
+.kit-prev{border:1px solid var(--line);border-radius:1rem;overflow:hidden}
+.kit-prev>div{display:flex;justify-content:space-between;gap:.75rem;padding:.45rem .8rem;font-size:.82rem;border-bottom:1px solid var(--line)}
+.kit-prev>div:last-child{border-bottom:0}
+.kit-prev>div.falta{background:#fde9e7;color:#7a1f15}

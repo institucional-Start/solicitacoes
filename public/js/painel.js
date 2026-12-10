@@ -1529,13 +1529,14 @@ function qtdMov(m) {
 let estoque = [], filtroEst = '', buscaEst = '';
 async function telaEstoque() {
   paginaInterna('Sala', 'Estoque da Sala', 'Amostras, peças, banners, adesivos e camisetas que saem no Folder. Pedido aprovado reserva, "Liberar para carregamento" dá baixa e recusado ou cancelado devolve. <b>Disponível = na sala − reservado.</b>',
-    `${pilula('Registrar entrada', { id: 'est-entrada', cls: 'escura' })}<button class="pilula contorno" id="est-ajuste">Ajuste de inventário</button><button class="pilula contorno" id="est-importar">Importar planilha</button><button class="pilula contorno" id="est-novo">${ICONES.mais} Novo item</button>`,
+    `${pilula('Registrar entrada', { id: 'est-entrada', cls: 'escura' })}<button class="pilula contorno" id="est-ajuste">Ajuste de inventário</button><button class="pilula contorno" id="est-kit">Retirar kit</button><button class="pilula contorno" id="est-importar">Importar planilha</button><button class="pilula contorno" id="est-novo">${ICONES.mais} Novo item</button>`,
     `<div class="est-resumo" id="est-resumo"></div>
     <div class="chips" id="est-filtros" style="margin:1.5rem 0 1rem"></div>
     <input type="search" id="est-busca" placeholder="Buscar por nome, código ou tamanho…" style="border-radius:9999px;max-width:28rem;margin-bottom:1rem" value="${esc(buscaEst)}">
     <div class="cartao-tab est-tab"><table><thead><tr><th>Item</th><th>Tipo</th><th class="num">Na sala</th><th class="num">Reservado</th><th class="num">Disponível</th><th>Última movimentação</th></tr></thead><tbody id="est-tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>`);
   $('#est-entrada').onclick = () => formMovEstoque('entrada');
   $('#est-ajuste').onclick = () => formMovEstoque('ajuste');
+  $('#est-kit').onclick = formRetirarKit;
   $('#est-importar').onclick = importarEstoque;
   $('#est-novo').onclick = () => editarItemEstoque(null);
   $('#est-busca').oninput = (e) => { buscaEst = e.target.value; desenharEstoque(); };
@@ -1725,6 +1726,37 @@ function formAjuste(itemId) {
     try {
       await chamar('estoque/ajuste', { metodo: 'POST', corpo: { item_id: +sel.value, qtd: q.value, modo, obs: $('#m-obs', c).value } });
       toast(modo === 'retirada' ? 'Retirada registrada.' : 'Ajuste salvo.', 'ok'); fecharModal(); await recarregarEstoque();
+    } catch (e) { tratarErro(e); }
+  };
+}
+// retirada do kit inteiro: 1 unidade de cada item por kit, de uma vez
+function formRetirarKit() {
+  const kit = KITS.find((k) => k.id === 'indy');
+  const c = abrirModal('Retirar kit', `<form id="f-kit">
+    <p class="sub">Use quando saiu o kit inteiro da sala fora de um pedido do site. O site desconta <b>1 unidade de cada item</b> por kit.</p>
+    <label>Kit</label><div class="chips"><button type="button" class="chip ativo">${esc(kit.nome)} · ${kit.itens.length} itens</button></div>
+    <label>Quantos kits saíram</label><input type="number" id="k-n" min="1" max="999" value="1" inputmode="numeric" data-num="int" required style="max-width:9rem">
+    <div id="k-prev" style="margin-top:.75rem"></div>
+    <label>Motivo da retirada <span class="obrig">*</span></label><input type="text" id="k-obs" maxlength="250" required placeholder="Ex.: 2 kits para o evento da Indy Studio">
+    <div class="acoes">${pilula('Retirar', { tipo: 'submit', cls: 'escura', id: 'k-ok' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+  const inp = $('#k-n', c);
+  const prev = () => {
+    const n = Math.max(0, parseInt(inp.value, 10) || 0);
+    let falta = 0;
+    $('#k-prev', c).innerHTML = `<div class="kit-prev">${kit.itens.map((cod) => {
+      const e = estoque.find((x) => x.chave === 'p:' + cod && x.ativo), d = e ? dispDe(e) : 0, ok = e && d >= n;
+      if (!ok) falta++;
+      return `<div class="${ok ? '' : 'falta'}"><span>${esc(KIT_INDY_NOMES[cod] || cod)} <small class="sub">${cod}</small></span><span>${!e ? 'não está no estoque' : `${d} disp. → <b>${Math.max(0, e.qtd_sala - n)}</b> na sala`}</span></div>`;
+    }).join('')}</div>${falta ? `<p class="urgente" style="font-size:.82rem;margin-top:.4rem">${falta} ${falta === 1 ? 'item não tem' : 'itens não têm'} estoque suficiente para ${n} ${n === 1 ? 'kit' : 'kits'}.</p>` : ''}`;
+    $('#k-ok span', c).textContent = n ? `Retirar ${n} ${n === 1 ? 'kit' : 'kits'}` : 'Retirar';
+  };
+  inp.oninput = prev; prev(); inp.focus();
+  $('#f-kit', c).onsubmit = async (ev) => {
+    ev.preventDefault();
+    const n = parseInt(inp.value, 10);
+    try {
+      await chamar('estoque/retirar-kit', { metodo: 'POST', corpo: { kit: 'indy', kits: n, obs: $('#k-obs', c).value } });
+      toast(`${n} ${n === 1 ? 'kit retirado' : 'kits retirados'} da sala.`, 'ok'); fecharModal(); await recarregarEstoque();
     } catch (e) { tratarErro(e); }
   };
 }
