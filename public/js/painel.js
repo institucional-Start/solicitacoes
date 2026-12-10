@@ -49,6 +49,7 @@ function ITENS() {
   ];
 }
 function ir(id) {
+  if (id === '__inicio' && eu && eu.t === 'sup') return (location.href = '/'); // supervisor: a logo leva para a tela inicial dele (área de técnico)
   if (id === '__inicio') id = abaInicial();
   if (id === '__lancar') return (location.href = '/index.html?equipe=1');
   if (id === '__exportar') return exportar();
