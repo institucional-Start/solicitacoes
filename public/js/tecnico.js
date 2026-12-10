@@ -482,8 +482,10 @@ function avisoRepHTML(it, c) {
   if (!r.length) return '';
   const ult = r[0], d = Math.max(0, Math.round((Date.now() - dt(ult.criado_em).getTime()) / 864e5));
   const qual = { ferramenta: 'esta ferramenta', camiseta: 'esta camiseta', epi: 'este EPI', peca: 'esta peça para este cliente' }[it.categoria] || 'este produto para este cliente';
-  return `<div class="av-rep">⚠ <b>Você já pediu ${qual} há ${d === 0 ? 'menos de 1 dia' : d + (d === 1 ? ' dia' : ' dias')}</b> (${fmtData(ult.criado_em)} · pedido #${ult.sid}, ${esc((STATUS[ult.status] || '').toLowerCase())}).<br>Pode seguir com o pedido normalmente. Se quiser, conte o motivo na observação.
-    ${r.length > 1 ? `<div class="hist-mini">${r.slice(0, 4).map((x) => `<span>#${x.sid} · ${fmtData(x.criado_em)} · ${fmtQtd(x.qtd)} ${esc(rotUnidade(x))}</span>`).join('')}</div>` : ''}</div>`;
+  return `<div class="av-rep">⚠ <b>Você já pediu ${qual} há ${d === 0 ? 'menos de 1 dia' : d + (d === 1 ? ' dia' : ' dias')}</b> (${fmtData(ult.criado_em)} · pedido #${ult.sid}, ${esc((STATUS[ult.status] || '').toLowerCase())}).
+    ${r.length > 1 ? `<div class="hist-mini">${r.slice(0, 4).map((x) => `<span>#${x.sid} · ${fmtData(x.criado_em)} · ${fmtQtd(x.qtd)} ${esc(rotUnidade(x))}</span>`).join('')}</div>` : ''}
+    <label class="rot-rep">Por que está pedindo de novo? <span class="obrig">*</span></label>
+    <textarea data-mrep rows="2" maxlength="300" placeholder="Ex.: a anterior quebrou, foi roubada, preciso de uma para o ajudante…">${esc(it.motivo_rep || '')}</textarea></div>`;
 }
 // brinde: quantos itens para quantas pessoas
 function avisoBrindeHTML(c) {
@@ -492,6 +494,17 @@ function avisoBrindeHTML(c) {
   if (!b.pessoas || !un) return '';
   return b.acima ? `<div class="prop-brinde">⚠ Você está pedindo <b>${un} ${un === 1 ? 'brinde' : 'brindes'} para ${b.pessoas} ${b.pessoas === 1 ? 'pessoa' : 'pessoas'}</b>. Confira as quantidades. O pedido segue normalmente para aprovação.</div>`
     : `<div class="prop-brinde ok">${un} ${un === 1 ? 'brinde' : 'brindes'} para ${b.pessoas} ${b.pessoas === 1 ? 'pessoa' : 'pessoas'}.</div>`;
+}
+// pedido repetido: o motivo é obrigatório
+function faltaMotivoRep() {
+  if (MODO_EQUIPE) return '';
+  for (const [i, c] of form.clientes.entries()) for (const [j, it] of c.itens.entries()) {
+    if (!repetidosDe(it, c).length || String(it.motivo_rep || '').trim()) continue;
+    const row = $(`.cliente[data-i="${i}"] .it[data-j="${j}"]`), t = row && $('[data-mrep]', row);
+    if (t) { t.classList.add('erro'); t.focus(); t.scrollIntoView({ block: 'center' }); }
+    return `"${nomeLimpo(it.descricao, it.categoria)}": você já pediu isso há pouco tempo. Conte por que está pedindo de novo.`;
+  }
+  return '';
 }
 function atualizarAvisoBrinde(el, c) { const a = $('[data-av-brinde]', el); if (a) a.innerHTML = avisoBrindeHTML(c); }
 function trocarPin() {
@@ -891,6 +904,8 @@ function ligarItens(el, c) {
     $$('[data-q]', row).forEach((b) => (b.onclick = () => { it.qtd = Math.max(1, Number(it.qtd) + Number(b.dataset.q)); inp.value = fmtQtd(it.qtd); salvarRascunho(); conv(); }));
     inp.onchange = () => { it.qtd = Math.max(1, Math.min(999, Number(inp.value.replace(',', '.')) || 1)); inp.value = fmtQtd(it.qtd); salvarRascunho(); conv(); };
     $$('[data-u]', row).forEach((b) => (b.onclick = () => { it.unidade = b.dataset.u; $$('[data-u]', row).forEach((x) => x.classList.toggle('ativo', x === b)); salvarRascunho(); conv(); }));
+    const mr = $('[data-mrep]', row);
+    if (mr) mr.oninput = () => { it.motivo_rep = mr.value; mr.classList.remove('erro'); salvarRascunho(); };
     $('[data-rem]', row).onclick = () => { c.itens.splice(+row.dataset.j, 1); if (!c.itens.length) el._pk.aberto = true; salvarRascunho(); redesenharItens(el, c); };
   });
 }
@@ -1115,7 +1130,7 @@ function adicionarOutro(el, c, texto) {
 }
 function validar() {
   if (MODO_EQUIPE && !form.tecnico_id) return 'Escolha o técnico.';
-  if (!TIPOS[form.tipo].cliente) return form.clientes[0].itens.length ? '' : 'Adicione pelo menos um item.';
+  if (!TIPOS[form.tipo].cliente) return form.clientes[0].itens.length ? faltaMotivoRep() : 'Adicione pelo menos um item.';
   for (const [i, c] of form.clientes.entries()) {
     const n = `Cliente ${i + 1}: `;
     if (!c.sem_cadastro && !/^\d+$/.test(String(c.cod_cliente).trim())) return n + 'informe o código do cliente (ou marque "ainda não tem cadastro").';
@@ -1131,7 +1146,7 @@ function validar() {
     if (!String(c.motivo || '').trim()) { const m = $$('.cliente')[i] && $('[data-f=motivo]', $$('.cliente')[i]); if (m) { m.classList.add('erro'); m.focus(); } return n + (brinde ? 'conte para que é o brinde.' : form.tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'); }
     if (!c.itens.length) return n + 'adicione pelo menos um item.';
   }
-  return '';
+  return faltaMotivoRep();
 }
 function revisar() {
   const msg = validar();
@@ -1153,7 +1168,11 @@ function revisar() {
       form.clientes.forEach((c) => { c.cliente_novo = !c.sem_cadastro && !!String(c.cod_cliente || '').trim() && !CLIENTES.mapa.has(String(c.cod_cliente).trim()); });
       const r = await api('solicitacoes', { metodo: 'POST', token, corpo: form });
       guardar(chRasc(), null); fecharModal(); telaOk(r.id, r.ids);
-    } catch (er) { tratarErro(er); b.disabled = false; $('span', b).textContent = 'Enviar solicitação'; }
+    } catch (er) {
+      tratarErro(er); b.disabled = false; $('span', b).textContent = 'Enviar solicitação';
+      // o servidor achou um pedido repetido que a tela ainda não mostrava: atualiza e abre o campo do motivo
+      if (/pedindo de novo/.test(er.message || '')) { fecharModal(); await carregarRep(true); desenharClientes(); setTimeout(() => faltaMotivoRep(), 300); }
+    }
   };
 }
 function telaOk(id, ids) {

@@ -30,9 +30,18 @@ function unidadesItem(it) {
 }
 // mesmo item para o aviso de "pedido repetido" (igual à regra do servidor)
 const nnRep = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+// ferramenta: vale o tipo da ferramenta, não a marca ("Parafusadeira" = "Parafusadeira Bosch" = "Parafusadeira a bateria").
+// Nomes genéricos (chave, alicate, jogo…) usam também a palavra seguinte: "chave de fenda" é diferente de "chave philips".
+const FERR_GENERICAS = new Set(['CHAVE', 'ALICATE', 'JOGO', 'KIT', 'CONJUNTO', 'BROCA', 'SERRA', 'MANGUEIRA', 'ESCOVA', 'FITA', 'CABO', 'BOLSA', 'CAIXA', 'DISCO', 'LIXA', 'ROLO', 'PINCEL']);
+const FERR_LIGACAO = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'A', 'O', 'AS', 'OS', 'E', 'COM', 'PARA', 'P', 'EM', 'NO', 'NA', 'UM', 'UMA', 'SEM', 'PRA']);
+function tipoFerramenta(desc) {
+  const p = nnRep(desc).replace(/[^A-Z0-9 ]/g, ' ').split(' ').filter((w) => w && !FERR_LIGACAO.has(w)).map((w) => (w.length > 4 && w.endsWith('S') ? w.slice(0, -1) : w));
+  if (!p.length) return nnRep(desc);
+  return FERR_GENERICAS.has(p[0]) && p[1] ? p[0] + ' ' + p[1] : p[0];
+}
 function chaveRep(it, c) {
   const cat = it.categoria || 'amostra';
-  let k = cat + '|' + (parseInt(it.cod_produto, 10) ? 'c' + parseInt(it.cod_produto, 10) : 'd' + nnRep(it.descricao));
+  let k = cat + '|' + (parseInt(it.cod_produto, 10) ? 'c' + parseInt(it.cod_produto, 10) : cat === 'ferramenta' ? 'f' + tipoFerramenta(it.descricao) : 'd' + nnRep(it.descricao));
   if (cat === 'camiseta') k += '|' + (it.modelo || 'polo_start') + '|' + (it.tamanho || '');
   if (cat === 'amostra' || cat === 'peca') k += '|' + (String(c.cod_cliente || '').trim() ? 'k' + String(c.cod_cliente).trim() : 'n' + nnRep(c.nome_cliente));
   return k;
@@ -44,7 +53,7 @@ function contaBrinde(un, pessoas, porPessoa) {
   return { un, pessoas, acima: porPessoa > 0 && pessoas > 0 && un > pessoas * porPessoa };
 }
 // "pedido repetido": as vezes anteriores, guardadas no item quando o pedido foi feito
-const repetidoHTML = (i) => Array.isArray(i.repetido) && i.repetido.length ? `<div class="rep-it">⚠ Pedido repetido: já pediu em ${i.repetido.map((r) => `${fmtData(r.em)} (#${r.id})`).join(', ')}</div>` : '';
+const repetidoHTML = (i) => Array.isArray(i.repetido) && i.repetido.length ? `<div class="rep-it">⚠ Pedido repetido: já pediu em ${i.repetido.map((r) => `${fmtData(r.em)} (#${r.id})`).join(', ')}</div>${i.motivo_rep ? `<div class="rep-mot"><b>Por que pediu de novo:</b> ${esc(i.motivo_rep)}</div>` : ''}` : '';
 // rótulos internos dos outros tipos de pedido (não aparecem como escolha para o técnico)
 const FINALIDADE_TIPO = { pecas: 'Instalação/troca', divulgacao: 'Divulgação', uso_proprio: 'Uso próprio' };
 const ROT_FIN = (f) => FINALIDADE[f] || FINALIDADE_TIPO[f] || f || '';
@@ -590,7 +599,7 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
       <div class="ht-lista">${lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
         <div class="ht-l ${x.repetido && !fora(x) ? 'rep' : ''} ${fora(x) ? 'fora' : ''}" data-hp="${x.sid}" role="button" tabindex="0">
           <span class="d">${fmtData(x.criado_em)}</span><span class="p tab">#${x.sid}</span>
-          <span class="i">${tagCat(x.grupo === 'brinde' ? '' : x.categoria)}${esc(nomeItemHist(x))}${x.repetido && !fora(x) ? ' <b class="urgente">⚠ repetido</b>' : ''}</span>
+          <span class="i">${tagCat(x.grupo === 'brinde' ? '' : x.categoria)}${esc(nomeItemHist(x))}${x.repetido && !fora(x) ? ' <b class="urgente">⚠ repetido</b>' : ''}${x.motivo_rep && !fora(x) ? `<small class="rep-mot">Motivo: ${esc(x.motivo_rep)}</small>` : ''}</span>
           <span class="q">${fmtQtd(x.qtd)} ${esc(rotUnidade(x))}</span><span class="f">${esc(paraQueHist(x))}</span><span class="s">${esc(STATUS[x.status] || x.status)}</span></div>`).join('')
         : '<p class="sub">Nenhum pedido neste período.</p>'}</div>`;
     $$('[data-hd]', box).forEach((b) => (b.onclick = () => { f.dias = +b.dataset.hd; buscar(); }));

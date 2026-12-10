@@ -63,9 +63,18 @@ async function regrasAviso(db) {
 }
 const nnRep = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 // mesmo item para o aviso de repetido: mesma categoria e produto (código ou nome); camiseta no mesmo modelo e tamanho; amostra e peça no mesmo cliente
+// ferramenta: vale o tipo da ferramenta, não a marca ("Parafusadeira" = "Parafusadeira Bosch" = "Parafusadeira a bateria").
+// Nomes genéricos (chave, alicate, jogo…) usam também a palavra seguinte: "chave de fenda" é diferente de "chave philips".
+const FERR_GENERICAS = new Set(['CHAVE', 'ALICATE', 'JOGO', 'KIT', 'CONJUNTO', 'BROCA', 'SERRA', 'MANGUEIRA', 'ESCOVA', 'FITA', 'CABO', 'BOLSA', 'CAIXA', 'DISCO', 'LIXA', 'ROLO', 'PINCEL']);
+const FERR_LIGACAO = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'A', 'O', 'AS', 'OS', 'E', 'COM', 'PARA', 'P', 'EM', 'NO', 'NA', 'UM', 'UMA', 'SEM', 'PRA']);
+function tipoFerramenta(desc) {
+  const p = nnRep(desc).replace(/[^A-Z0-9 ]/g, ' ').split(' ').filter((w) => w && !FERR_LIGACAO.has(w)).map((w) => (w.length > 4 && w.endsWith('S') ? w.slice(0, -1) : w));
+  if (!p.length) return nnRep(desc);
+  return FERR_GENERICAS.has(p[0]) && p[1] ? p[0] + ' ' + p[1] : p[0];
+}
 function chaveRep(it, c) {
   const cat = it.categoria || 'amostra';
-  let k = cat + '|' + (parseInt(it.cod_produto, 10) ? 'c' + parseInt(it.cod_produto, 10) : 'd' + nnRep(it.descricao));
+  let k = cat + '|' + (parseInt(it.cod_produto, 10) ? 'c' + parseInt(it.cod_produto, 10) : cat === 'ferramenta' ? 'f' + tipoFerramenta(it.descricao) : 'd' + nnRep(it.descricao));
   if (cat === 'camiseta') k += '|' + (it.modelo || 'polo_start') + '|' + (it.tamanho || '');
   if (cat === 'amostra' || cat === 'peca') k += '|' + (txt(c.cod_cliente) ? 'k' + txt(c.cod_cliente) : 'n' + nnRep(c.nome_cliente));
   return k;
@@ -188,7 +197,7 @@ async function garantirEsquema(db) {
   for (const c of ['brinde_pessoas', 'brinde_un']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} INTEGER`));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
-  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT', estoque_chave: 'TEXT', estoque: 'TEXT', repetido: 'TEXT' };
+  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT', estoque_chave: 'TEXT', estoque: 'TEXT', repetido: 'TEXT', motivo_rep: 'TEXT' };
   const altIt = Object.entries(novasIt).filter(([c]) => !ic.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE sol_itens ADD COLUMN ${c} ${t}`));
   if (altIt.length) await db.batch(altIt);
   if (!ic.includes('envio')) {
@@ -671,7 +680,7 @@ async function rota(req, env, partes) {
     const per = dias ? `AND s.criado_em >= datetime('now', '-${dias} days')` : '';
     const grupoSQL = `CASE WHEN COALESCE(i.categoria,'amostra')='amostra' AND c.finalidade='brinde' THEN 'brinde' WHEN COALESCE(i.categoria,'amostra') IN ('banner','adesivo') THEN 'divulgacao' ELSE COALESCE(i.categoria,'amostra') END`;
     const [its, tot, nt] = await db.batch([
-      db.prepare(`SELECT s.id sid, s.criado_em, s.status, s.tipo, ${grupoSQL} grupo, COALESCE(i.categoria,'amostra') categoria, i.cod_produto, i.descricao, i.qtd, i.unidade, i.tamanho, i.modelo, i.repetido,
+      db.prepare(`SELECT s.id sid, s.criado_em, s.status, s.tipo, ${grupoSQL} grupo, COALESCE(i.categoria,'amostra') categoria, i.cod_produto, i.descricao, i.qtd, i.unidade, i.tamanho, i.modelo, i.repetido, i.motivo_rep,
           c.finalidade, c.cod_cliente, c.nome_cliente, c.brinde_ocasiao, c.brinde_pessoas
         FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id JOIN sol_clientes c ON c.id=i.cliente_id
         WHERE s.tecnico_id=? ${per} ORDER BY s.id DESC, i.id LIMIT 1500`).bind(tid),
@@ -777,7 +786,14 @@ async function rota(req, env, partes) {
           if (!dias) continue;
           const k = chaveRep(it, c), vistos = new Set();
           const iguais = ant.filter((a) => agora - dataUTC(a.criado_em) <= dias * 864e5 && chaveRep(a, a) === k && !vistos.has(a.sid) && vistos.add(a.sid));
-          if (iguais.length) it.repetido = JSON.stringify(iguais.slice(0, 6).map((a) => ({ id: a.sid, em: a.criado_em, qtd: Number(a.qtd), un: a.unidade })));
+          if (iguais.length) {
+            it.repetido = JSON.stringify(iguais.slice(0, 6).map((a) => ({ id: a.sid, em: a.criado_em, qtd: Number(a.qtd), un: a.unidade })));
+            // o técnico precisa contar por que está pedindo de novo (a equipe, lançando em nome dele, não)
+            if (papel === 'tecnico' && !txt(it.motivo_rep)) {
+              const d = String(iguais[0].criado_em).slice(0, 10).split('-').reverse().join('/');
+              falha(`"${txt(it.descricao, 50)}": você já pediu em ${d} (pedido #${iguais[0].sid}). Conte por que está pedindo de novo.`);
+            }
+          } else delete it.motivo_rep;
         }
       }
     }
@@ -818,10 +834,10 @@ async function rota(req, env, partes) {
           const cid = rc.meta.last_row_id;
           if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
             await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
-          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo, estoque_chave, repetido) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo, estoque_chave, repetido, motivo_rep) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
               envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null, it.categoria === 'camiseta' ? it.modelo : null,
-              chaveDoItem({ ...it, envio: envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto) }), it.repetido || null)));
+              chaveDoItem({ ...it, envio: envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto) }), it.repetido || null, it.repetido ? txt(it.motivo_rep, 300) || null : null)));
         }
         await historico(db, id, quem, 'Solicitação criada', grupos.length > 1 ? (grupo.arte ? 'Parte dos adesivos (o pedido foi dividido: banners e adesivos andam separados)' : 'Parte dos banners (o pedido foi dividido: banners e adesivos andam separados)') : null).run();
       } catch (e) {
@@ -834,7 +850,7 @@ async function rota(req, env, partes) {
         for (const c of clientes) {
           linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
           if (c.finalidade === 'brinde') linhas.push(`<b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas`);
-          for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}`);
+          for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}${it.repetido ? ` <b style="color:#c0392b">(pedido repetido${it.motivo_rep ? ': ' + escH(it.motivo_rep) : ''})</b>` : ''}`);
         }
         if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
         avisarEmail(env, `Nova solicitação #${id} · ${grupo.arte ? 'Adesivos' : ROT_TIPO_PED[tipo] || tipo} · ${tec.nome}`, linhas, link);
