@@ -708,6 +708,32 @@ async function rota(req, env, partes) {
   }
 
   // ================= adiantamento Onfly =================
+  // municípios do Brasil (para sugerir a cidade com o estado): buscados uma vez no IBGE e guardados no banco
+  if (r0 === 'cidades' && !r1 && m === 'GET') {
+    exigir(user);
+    let c = await db.prepare("SELECT valor FROM config WHERE chave='cidades_br'").first();
+    if (!c) {
+      try {
+        const r = await fetch('https://servicodados.ibge.gov.br/api/v1/localidades/municipios', { headers: { accept: 'application/json' } });
+        if (!r.ok) throw new Error('IBGE respondeu ' + r.status);
+        const ufDe = (x) => (x.microrregiao && x.microrregiao.mesorregiao && x.microrregiao.mesorregiao.UF && x.microrregiao.mesorregiao.UF.sigla)
+          || (x['regiao-imediata'] && x['regiao-imediata']['regiao-intermediaria'] && x['regiao-imediata']['regiao-intermediaria'].UF && x['regiao-imediata']['regiao-intermediaria'].UF.sigla) || x['UF-sigla'] || '';
+        const lista = (await r.json()).map((x) => `${x.nome || x['municipio-nome']} - ${ufDe(x)}`).filter((x) => !/ - $/.test(x)).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        if (lista.length < 5000) throw new Error('lista incompleta (' + lista.length + ')');
+        await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('cidades_br', ?)").bind(JSON.stringify(lista)).run();
+        c = { valor: JSON.stringify(lista) };
+      } catch (e) { return json({ cidades: [], erro: 'Não consegui buscar as cidades no IBGE agora: ' + String(e.message || e).slice(0, 120) }); }
+    }
+    return new Response(`{"cidades":${c.valor}}`, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, max-age=86400' } });
+  }
+  // administrador: carregar a lista de cidades à mão (se o IBGE estiver fora do ar) ou apagar para buscar de novo
+  if (r0 === 'cidades' && !r1 && m === 'POST') {
+    exigir(user, 'admin');
+    const lista = (Array.isArray(corpo.lista) ? corpo.lista : []).map((x) => txt(x, 80)).filter((x) => / - [A-Z]{2}$/.test(x));
+    if (!lista.length) { await db.prepare("DELETE FROM config WHERE chave='cidades_br'").run(); return json({ ok: true, n: 0 }); }
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('cidades_br', ?)").bind(JSON.stringify(lista)).run();
+    return json({ ok: true, n: lista.length });
+  }
   // técnico: a semana que ele precisa pedir agora, o pedido dela, as últimas semanas e as cidades que ele já usou
   if (r0 === 'adiant' && r1 === 'meu' && !r2 && m === 'GET') {
     exigir(user, 'tecnico');

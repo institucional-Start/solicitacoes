@@ -548,7 +548,7 @@ function formAdiantTec(corpo, a) {
     ${a && a.status === 'devolvido' ? `<div class="ad-status s-dev"><b>O supervisor pediu para corrigir</b><p>${esc(a.dev_obs || '')}</p></div>` : ''}
     <div class="ad-bl"><h3><span class="n">1</span>Cidades da semana</h3><p class="sub">Toque para marcar. As cidades que você usar ficam salvas para as próximas semanas.</p>
       <div class="chips ad-cids" id="ad-cids"></div>
-      <div class="ad-add"><input type="text" id="ad-nova" maxlength="60" placeholder="Outra cidade… (ex.: Incra Nove)"><button type="button" class="pilula clara peq" id="ad-add">Adicionar</button></div>
+      <div class="ad-add"><div class="ad-busca-cid"><input type="text" id="ad-nova" maxlength="60" placeholder="Digite a cidade…" autocomplete="off"><div class="ad-sug oculto" id="ad-sug"></div></div><button type="button" class="pilula clara peq" id="ad-add">Adicionar</button></div>
       ${M.ultimas_cidades.length ? '<button type="button" class="link-sub" id="ad-rep" style="padding:0;margin-top:.6rem">↺ Repetir as cidades da semana passada</button>' : ''}</div>
     <div class="ad-bl"><h3><span class="n">2</span>RDV</h3>
       ${linhaV('alim', 'Alimentação')}${linhaV('hotel', 'Hotel')}${linhaV('outros', 'Outros', 'justificativa obrigatória')}
@@ -572,9 +572,27 @@ function formAdiantTec(corpo, a) {
     $('#ad-tot-d', corpo).textContent = `RDV ${reais(rdv)} + combustível ${reais(v('comb'))}`;
     $('#ad-just', corpo).classList.toggle('oculto', !(v('outros') > 0));
   };
-  const add = () => { const i = $('#ad-nova', corpo), c = i.value.trim().replace(/\s+/g, ' '); if (!c) return i.focus(); if (!tem(c)) F.cids.push(c); i.value = ''; cids(); i.focus(); };
-  $('#ad-add', corpo).onclick = add;
-  $('#ad-nova', corpo).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  const add = (valor) => { const i = $('#ad-nova', corpo), c = String(valor || i.value).trim().replace(/\s+/g, ' '); if (!c) return i.focus(); if (!tem(c)) F.cids.push(c); i.value = ''; sugCid(''); cids(); i.focus(); };
+  // sugestões: municípios do IBGE (nome + estado) que começam com o que ele digitou
+  let marc = 0, lista = [];
+  const sugCid = (q) => {
+    const box = $('#ad-sug', corpo), t = norm(q);
+    lista = t.length < 2 ? [] : buscarCidades(t);
+    marc = 0;
+    box.classList.toggle('oculto', !lista.length);
+    box.innerHTML = lista.map((c, k) => `<button type="button" class="${k === marc ? 'marc' : ''}" data-cs="${esc(c)}">${esc(c.replace(/ - ([A-Z]{2})$/, ''))}<span>${c.slice(-2)}</span></button>`).join('');
+    $$('[data-cs]', box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); add(b.dataset.cs); }));
+  };
+  carregarCidadesBR();
+  $('#ad-add', corpo).onclick = () => add(lista[marc]);
+  $('#ad-nova', corpo).oninput = (e) => sugCid(e.target.value);
+  $('#ad-nova', corpo).onblur = () => setTimeout(() => $('#ad-sug', corpo).classList.add('oculto'), 150);
+  $('#ad-nova', corpo).onkeydown = (e) => {
+    const bs = $$('[data-cs]', corpo);
+    if (e.key === 'ArrowDown' && bs.length) { e.preventDefault(); marc = Math.min(marc + 1, bs.length - 1); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+    else if (e.key === 'ArrowUp' && bs.length) { e.preventDefault(); marc = Math.max(marc - 1, 0); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+    else if (e.key === 'Enter') { e.preventDefault(); add(lista[marc]); }
+  };
   const rep = $('#ad-rep', corpo); if (rep) rep.onclick = () => { M.ultimas_cidades.forEach((c) => { if (!tem(c)) F.cids.push(c); }); cids(); toast('Cidades da semana passada marcadas.', 'ok'); };
   $$('[data-v]', corpo).forEach((i) => {
     i.oninput = () => { i.value = i.value.replace(/[^\d.,]/g, ''); F[i.dataset.v] = i.value; i.classList.remove('erro'); somar(); };
@@ -595,6 +613,23 @@ function formAdiantTec(corpo, a) {
     } catch (er) { b.disabled = false; tratarErro(er); }
   };
   cids(); somar();
+}
+// municípios do Brasil (nome - UF), carregados uma vez por sessão
+let CIDADES_BR = null, cidadesCarregando = null;
+function carregarCidadesBR() {
+  if (CIDADES_BR || cidadesCarregando) return cidadesCarregando;
+  cidadesCarregando = api('cidades', { token }).then((r) => { CIDADES_BR = (r.cidades || []).map((c) => [c, norm(c)]); }).catch(() => { CIDADES_BR = []; });
+  return cidadesCarregando;
+}
+// primeiro as que começam com o texto (cidade), depois as que têm uma palavra começando com ele; no máximo 8
+function buscarCidades(t) {
+  if (!CIDADES_BR) return [];
+  const ini = [], meio = [];
+  for (const [c, n] of CIDADES_BR) {
+    if (n.startsWith(t)) ini.push(c); else if (n.includes(' ' + t)) meio.push(c);
+    if (ini.length >= 8) break;
+  }
+  return [...ini, ...meio].slice(0, 8);
 }
 function naoVouPrecisar() {
   const c = abrirModal('Não vou precisar nesta semana', `<p class="sub">Semana de ${diaMes(ADM.semana)}. A equipe e o supervisor ficam sabendo e param de cobrar.</p>

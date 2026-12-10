@@ -1276,3 +1276,9 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .pdir.ad.quente .num b{color:var(--amarelo)}
 .pdir.ad.quente{box-shadow:0 0 0 2px var(--amarelo),0 16px 34px rgba(11,22,51,.3)}
 @media (max-width:767px){.portas-dir{grid-template-columns:1fr}.pdir .num b{font-size:2.4rem}}
+.ad-busca-cid{position:relative;flex:1}
+.ad-busca-cid input{width:100%}
+.ad-sug{position:absolute;left:0;right:0;top:calc(100% + .3rem);z-index:30;background:#fff;border-radius:1rem;box-shadow:0 0 0 1px var(--line),0 14px 30px rgba(11,22,51,.15);padding:.3rem;max-height:18rem;overflow:auto}
+.ad-sug button{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:.6rem .75rem;border-radius:.7rem;font-size:.92rem}
+.ad-sug button span{font-size:.72rem;font-weight:700;color:#1d4fae;background:#e8eefb;border-radius:9999px;padding:.1rem .45rem}
+.ad-sug button.marc,.ad-sug button:hover{background:var(--surface)}
