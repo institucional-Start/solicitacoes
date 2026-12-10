@@ -116,7 +116,7 @@ function trocarUsuario() {
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
 }
-const cab = (fixo) => cabecalhoHTML({ titulo: 'Amostras', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
+const cab = (fixo) => cabecalhoHTML({ titulo: 'Solicitações', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
   usuario: eu && { nome: quemAgora() || eu.nome, papel: ehDiretor() ? 'Diretoria' : ROT_PAPEL[eu.papel] || '', acoes: acoesUsuario() } });
 function ligar() {
   ligarCabecalho(app, ITENS(), ir);
