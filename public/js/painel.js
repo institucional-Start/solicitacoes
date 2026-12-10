@@ -1087,8 +1087,14 @@ function abrirAdiant(tid, foco) {
         : '<button type="button" data-m="ok" class="ativo">✓ Aprovar</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="rec">Recusar</button>'}</div>
       <div id="ad-campos"></div>
       <div class="acoes">${pilula('Confirmar', { id: 'ad-ok', cls: 'escura' })}</div></div>` : ''}
-    ${a && a.hist && a.hist.length ? `<span class="rot-campo" style="margin-top:1.25rem">Histórico</span>${histAdHTML(a.hist)}` : ''}`, { sobr: 'Adiantamento Onfly' });
+    ${a && a.hist && a.hist.length ? `<span class="rot-campo" style="margin-top:1.25rem">Histórico</span>${histAdHTML(a.hist)}` : ''}
+    ${a && papel() === 'admin' ? '<div class="acoes" style="margin-top:1.5rem;justify-content:flex-end"><button class="pilula vermelha peq" id="ad-exc">Excluir este adiantamento</button></div>' : ''}`, { sobr: 'Adiantamento Onfly' });
   $('#ad-hist', c).onclick = () => abrirHistTec(t.id);
+  const exc = $('#ad-exc', c);
+  if (exc) exc.onclick = async () => {
+    if (!(await confirmar(`Excluir de vez o adiantamento de <b>${esc(t.nome)}</b> da semana de ${diaMes(d.semana)}${a.status !== 'nao_precisa' ? ` (${reais(a.valor_final)})` : ''}? Some também o histórico dele e não dá para desfazer. O técnico volta a aparecer como "falta responder".`, { titulo: 'Excluir adiantamento', ok: 'Excluir', perigo: true }))) return;
+    try { await chamar('adiant/' + a.id, { metodo: 'DELETE' }); toast('Adiantamento excluído.', 'ok'); fecharModal(); recarregarAdiant(); } catch (e) { tratarErro(e); }
+  };
   if (!(podeSup || podeDir)) return;
   let modo = 'ok';
   const campos = () => {

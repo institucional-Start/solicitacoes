@@ -831,6 +831,14 @@ async function rota(req, env, partes) {
       histAdiant(db, r.id, quem, conferir ? 'Conferiu' : 'Aprovou', '(todos de uma vez)')]));
     return json({ ok: true, n: rows.length });
   }
+  // administrador exclui um adiantamento de vez (ex.: pedidos feitos em teste), em qualquer situação
+  if (r0 === 'adiant' && r1 && !r2 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const a = await db.prepare('SELECT id FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!a) falha('Pedido não encontrado.', 404);
+    await db.batch([db.prepare('DELETE FROM adiant_hist WHERE adiant_id=?').bind(a.id), db.prepare('DELETE FROM adiant WHERE id=?').bind(a.id)]);
+    return json({ ok: true });
+  }
   // ações num pedido: supervisor confere/ajusta/devolve; Neidson aprova/ajusta/recusa
   if (r0 === 'adiant' && r1 && r2 === 'acao' && m === 'POST') {
     const papel = exigir(user, 'supervisor', 'diretor');
