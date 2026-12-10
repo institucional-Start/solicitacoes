@@ -200,7 +200,8 @@ async function telaInicio() {
         <p class="texto-hero" data-r style="--d:650ms" id="resumo-txt">Carregando suas solicitações…</p>
         <div class="acoes" data-r style="--d:750ms;margin-top:0">
           ${pilula('Nova solicitação', { id: 'nova', cls: 'escura' })}
-          <button class="pilula contorno" id="ver-lista">Minhas solicitações</button>
+          <button class="pilula contorno" id="ver-lista">Minhas solicitações em andamento</button>
+          <button class="pilula contorno" id="meu-hist-topo">Meu histórico</button>
         </div>
         ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button> <button class="link-sub descartar" id="descartar">Excluir</button></div>` : ''}
       </div>
@@ -231,6 +232,7 @@ async function telaInicio() {
   $('#ver-lista').onclick = () => rolarPara($('#minhas'));
   $('#trocar-pin').onclick = trocarPin;
   $('#meu-hist').onclick = meuHistorico;
+  $('#meu-hist-topo').onclick = meuHistorico;
   if (rasc) $('#continuar').onclick = () => novaSolicitacao(true);
   if (rasc) $('#descartar').onclick = descartarRascunho;
   try {

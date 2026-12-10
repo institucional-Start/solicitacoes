@@ -928,7 +928,7 @@ function abrirHistTec(tid) {
 let histTid = '';
 async function telaHistorico() {
   paginaInterna('Acompanhamento', 'Histórico dos técnicos', 'Tudo o que cada técnico pediu, comparado com a média dos outros. Pedido repetido e brinde acima do público aparecem em destaque.', '',
-    `<div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1.25rem"><select id="ht-tec" style="max-width:26rem;border-radius:9999px"><option value="">Escolha o técnico…</option></select></div>
+    `<div style="max-width:26rem;margin-bottom:1.25rem"><select id="ht-tec"><option value="">Escolha o técnico…</option></select></div>
     <div id="ht-box"><p class="sub">Escolha um técnico para ver o histórico.</p></div>`);
   let lista = [];
   try { lista = await chamar('tecnicos-login'); } catch (e) { /* segue com quem já pediu */ }
@@ -939,6 +939,7 @@ async function telaHistorico() {
   const abrir = () => { histTid = sel.value; if (!histTid) return; montarHistTec($('#ht-box'), (dias) => chamar(`historico-tecnico?tecnico=${histTid}&dias=${dias}`), (id) => abrirDetalhe(id)); };
   sel.onchange = abrir;
   if (histTid && mapa.has(+histTid)) { sel.value = histTid; abrir(); }
+  escolhaComBusca(sel, { busca: 'Digite o nome do técnico…' });
 }
 // regras dos avisos (só administrador)
 async function desenharCfgRegras() {
