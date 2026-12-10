@@ -15,7 +15,45 @@ const FLUXO_ROT = ['Pedido', 'Lançado/Separado', 'Aprovado', 'Confirmado no sis
 const ROT_ETAPA = Object.fromEntries(ETAPAS.map((e, i) => [e, FLUXO_ROT[i]]));
 const ROT_PARTE = { cif: 'CX', folder: 'Folder' };
 const partesDe = (s) => ['cif', 'folder'].filter((k) => s && s['st_' + k]);
-const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste', brinde: 'Brinde' };
+const FINALIDADE = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste', manutencao: 'Manutenção', brinde: 'Brinde' };
+const FINALIDADE_PECA = { pecas: 'Instalação/troca', manutencao: 'Manutenção' }; // "Para quê?" das peças
+// brinde: a ocasião, quantas pessoas recebem e o tamanho da empresa são obrigatórios
+const BRINDE_OCASIAO = { visita: 'Visita ao cliente', treinamento: 'Treinamento', evento: 'Evento Start', workshop: 'Workshop', feira: 'Feira' };
+const BRINDE_PORTE = { ate20: 'Até 20 funcionários', '20a100': '20 a 100 funcionários', mais100: 'Mais de 100 funcionários' };
+const REGRAS_PADRAO = { ferramenta: 180, camiseta: 180, epi: 60, amostra: 30, peca: 30, brinde_por_pessoa: 1 };
+// unidades de um item (caixa 4X5L conta 4)
+function unidadesItem(it) {
+  const q = Number(it.qtd) || 0;
+  if (it.unidade !== 'CX') return q;
+  const m = String(it.descricao || '').toUpperCase().match(/\b(\d+)\s*X\s*\d/);
+  return q * (m ? parseInt(m[1], 10) : 1);
+}
+// mesmo item para o aviso de "pedido repetido" (igual à regra do servidor)
+const nnRep = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+// ferramenta: vale o tipo da ferramenta, não a marca ("Parafusadeira" = "Parafusadeira Bosch" = "Parafusadeira a bateria").
+// Nomes genéricos (chave, alicate, jogo…) usam também a palavra seguinte: "chave de fenda" é diferente de "chave philips".
+const FERR_GENERICAS = new Set(['CHAVE', 'ALICATE', 'JOGO', 'KIT', 'CONJUNTO', 'BROCA', 'SERRA', 'MANGUEIRA', 'ESCOVA', 'FITA', 'CABO', 'BOLSA', 'CAIXA', 'DISCO', 'LIXA', 'ROLO', 'PINCEL']);
+const FERR_LIGACAO = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'A', 'O', 'AS', 'OS', 'E', 'COM', 'PARA', 'P', 'EM', 'NO', 'NA', 'UM', 'UMA', 'SEM', 'PRA']);
+function tipoFerramenta(desc) {
+  const p = nnRep(desc).replace(/[^A-Z0-9 ]/g, ' ').split(' ').filter((w) => w && !FERR_LIGACAO.has(w)).map((w) => (w.length > 4 && w.endsWith('S') ? w.slice(0, -1) : w));
+  if (!p.length) return nnRep(desc);
+  return FERR_GENERICAS.has(p[0]) && p[1] ? p[0] + ' ' + p[1] : p[0];
+}
+function chaveRep(it, c) {
+  const cat = it.categoria || 'amostra';
+  let k = cat + '|' + (parseInt(it.cod_produto, 10) ? 'c' + parseInt(it.cod_produto, 10) : cat === 'ferramenta' ? 'f' + tipoFerramenta(it.descricao) : 'd' + nnRep(it.descricao));
+  if (cat === 'camiseta') k += '|' + (it.modelo || 'polo_start') + '|' + (it.tamanho || '');
+  if (cat === 'amostra' || cat === 'peca') k += '|' + (String(c.cod_cliente || '').trim() ? 'k' + String(c.cod_cliente).trim() : 'n' + nnRep(c.nome_cliente));
+  return k;
+}
+const fmtNum = (n) => String(Math.round(Number(n) * 10) / 10).replace('.', ',');
+// aviso de brinde acima do público: { un, pessoas, acima, texto }
+function contaBrinde(un, pessoas, porPessoa) {
+  pessoas = parseInt(pessoas, 10) || 0;
+  return { un, pessoas, acima: porPessoa > 0 && pessoas > 0 && un > pessoas * porPessoa };
+}
+// "pedido repetido": as vezes anteriores, guardadas no item quando o pedido foi feito
+const repetidoHTML = (i) => Array.isArray(i.repetido) && i.repetido.length ? `<div class="rep-it">⚠ Pedido repetido: já pediu em ${i.repetido.map((r) => `${fmtData(r.em)} (#${r.id})`).join(', ')}</div>${i.motivo_rep ? `<div class="rep-mot"><b>Por que pediu de novo:</b> ${esc(i.motivo_rep)}</div>` : ''}` : '';
 // rótulos internos dos outros tipos de pedido (não aparecem como escolha para o técnico)
 const FINALIDADE_TIPO = { pecas: 'Instalação/troca', divulgacao: 'Divulgação', uso_proprio: 'Uso próprio' };
 const ROT_FIN = (f) => FINALIDADE[f] || FINALIDADE_TIPO[f] || f || '';
@@ -448,6 +486,8 @@ function nomeLimpo(desc, cat) {
     .replace(/\b(CX|CAIXA)\b/g, ' ')
     .replace(/\(\s*\)/g, ' ').replace(/\s+-\s*$/, '').replace(/^\s*-\s+/, '').replace(/\s{2,}/g, ' ').trim();
 }
+// produto vendido em KG vai por sistema (CIF); a linha Aquapool em unidade sai da sala
+const kgCif = (desc) => /\d\s*KG\b/i.test(String(desc || '')) && !/\bAQUAPOOL\b/i.test(String(desc || ''));
 const soCaixa = (desc) => /\b(CX|CAIXA)\b/i.test(String(desc || '')); // produto vendido só em caixa
 // item de 10L ou mais não tem caixa (não existe 4x10L, 2x20L...)
 const semCaixa = (desc) => { const e = embDe(desc); return e.tipo === 'single' && litrosDe(e.vol) >= 10; };
@@ -499,6 +539,7 @@ function textoWhatsApp(s) {
     else {
       l.push(`*${c.nome_cliente}*${c.cod_cliente ? ' - Cód. ' + c.cod_cliente : ' (sem cadastro' + (c.cidade ? ', ' + c.cidade : '') + ')'}`);
       l.push(`${ROT_FIN(c.finalidade)}${c.data_teste ? ' em ' + fmtData(c.data_teste) : ''}${c.motivo ? ' — ' + c.motivo : ''}`);
+      if (c.finalidade === 'brinde' && c.brinde_ocasiao) l.push(`Brinde: ${BRINDE_OCASIAO[c.brinde_ocasiao] || c.brinde_ocasiao} · ${c.brinde_pessoas} pessoas · ${BRINDE_PORTE[c.brinde_porte] || ''}`);
     }
     for (const i of c.itens) l.push(`• ${fmtQtd(i.qtd)} ${rotUnidade(i)} - ${i.cod_produto ? i.cod_produto + ' ' : ''}${nomeLimpo(i.descricao, i.categoria)}${i.categoria && i.categoria !== 'amostra' ? ' (' + CAT_ITEM[i.categoria] + (i.fornecedor ? ' ' + i.fornecedor : '') + ')' : ''}`);
   }
@@ -506,17 +547,70 @@ function textoWhatsApp(s) {
   l.push(''); l.push(`Status: ${STATUS[s.status]}`);
   return l.join('\n');
 }
+// resumo do brinde no pedido (ocasião, pessoas, empresa, itens e quanto dá por pessoa)
+function brindeHTML(c, porPessoa = REGRAS_PADRAO.brinde_por_pessoa) {
+  if (c.finalidade !== 'brinde' || !c.brinde_ocasiao) return '';
+  const un = c.brinde_un != null ? Number(c.brinde_un) : c.itens.reduce((a, i) => a + unidadesItem(i), 0);
+  const b = contaBrinde(un, c.brinde_pessoas, porPessoa);
+  return `<div class="brinde-res">
+    <div>Ocasião<b>${esc(BRINDE_OCASIAO[c.brinde_ocasiao] || c.brinde_ocasiao)}</b></div><div>Pessoas<b>${b.pessoas}</b></div><div>Empresa<b>${esc(BRINDE_PORTE[c.brinde_porte] || '—')}</b></div>
+    <div class="${b.acima ? 'alerta' : ''}">Itens pedidos<b>${b.un} un.</b></div><div class="${b.acima ? 'alerta' : ''}">Por pessoa<b>${b.pessoas ? fmtNum(b.un / b.pessoas) : '—'}</b></div></div>
+    ${b.acima ? `<div class="rep-it" style="margin:.4rem 1rem 0">⚠ Brinde acima do público: mais de ${fmtNum(porPessoa)} ${porPessoa == 1 ? 'item' : 'itens'} por pessoa.</div>` : ''}`;
+}
 function blocoCliente(c) {
   if (c.finalidade === 'uso_proprio') return `<div class="bloco-cli"><div class="cab-cli"><b>Para uso do próprio técnico</b><span>${c.itens.some((i) => i.categoria === 'ferramenta') ? 'Ferramentas' : "EPI's e camisetas"}</span></div>
-    <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
+    <table><tbody>${c.itens.map((i) => linhaItem(i, repetidoHTML(i))).join('')}</tbody></table></div>`;
   return `<div class="bloco-cli"><div class="cab-cli"><b>${esc(c.nome_cliente)}</b>
     <span>${c.cod_cliente ? 'Cód. ' + esc(c.cod_cliente) : 'Sem cadastro'}${c.cidade ? ' · ' + esc(c.cidade) : ''}${c.cnpj ? ' · CNPJ ' + esc(c.cnpj) : ''}${c.contato ? ' · ' + esc(c.contato) : ''}${c.telefone ? ' · ' + esc(c.telefone) : ''}</span>
     <span>${ROT_FIN(c.finalidade)}${c.data_teste ? ` em <b style="font-size:.8rem">${fmtData(c.data_teste)}</b>` : ''}</span></div>
     ${c.motivo ? `<div style="padding:.6rem 1rem 0" class="sub ${c.finalidade === 'brinde' ? 'mot-brinde' : ''}">${c.finalidade === 'brinde' ? '<b>Para que é o brinde:</b>' : 'Motivo:'} ${esc(c.motivo)}</div>` : ''}
-    <table><tbody>${c.itens.map((i) => linhaItem(i)).join('')}</tbody></table></div>`;
+    ${brindeHTML(c, typeof REGRAS !== 'undefined' && REGRAS ? REGRAS.brinde_por_pessoa : REGRAS_PADRAO.brinde_por_pessoa)}
+    <table><tbody>${c.itens.map((i) => linhaItem(i, repetidoHTML(i))).join('')}</tbody></table></div>`;
 }
 function linhaItem(i, extra = '') {
   return `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
+}
+// ---------- histórico do técnico (painel, diretoria e o próprio técnico) ----------
+let REGRAS = null; // regras dos avisos, carregadas do servidor
+const GRUPOS_HIST = [['ferramenta', 'Ferramentas'], ['epi', "EPI's"], ['camiseta', 'Camisetas'], ['brinde', 'Brindes'], ['amostra', 'Amostras'], ['peca', 'Peças'], ['divulgacao', 'Banners e adesivos']];
+const PERIODOS_HIST = [[30, 'Últimos 30 dias'], [90, 'Últimos 3 meses'], [365, 'Últimos 12 meses'], [0, 'Tudo']];
+function nomeItemHist(x) { return x.categoria === 'camiseta' ? `${nomeCamiseta(x)} · ${x.tamanho || ''}` : nomeLimpo(x.descricao, x.categoria); }
+function paraQueHist(x) {
+  if (x.finalidade === 'uso_proprio') return 'Uso próprio';
+  const b = x.finalidade === 'brinde' && x.brinde_ocasiao ? ` · ${BRINDE_OCASIAO[x.brinde_ocasiao] || ''} · ${x.brinde_pessoas} pessoas` : '';
+  return `${ROT_FIN(x.finalidade)}${b}${x.nome_cliente ? ' · ' + x.nome_cliente : ''}`;
+}
+// monta o histórico em "box": carregar(dias) busca os dados; abrirPedido(id) abre um pedido da lista
+function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
+  const f = { dias: 365, grupo: '' };
+  let d = null;
+  const desenhar = () => {
+    const t = d.tecnico, fora = (x) => ['recusado', 'cancelado'].includes(x.status);
+    const lista = d.itens.filter((x) => !f.grupo || x.grupo === f.grupo);
+    const nRep = d.itens.filter((x) => x.repetido && !fora(x)).length;
+    box.innerHTML = `
+      ${proprio ? '' : `<div class="ht-cab"><h3>${esc(t.nome)}</h3><span class="sub">${[t.papel === 'GM' ? 'GM' : 'Técnico', t.cod, t.cidade, t.regiao ? 'Região ' + t.regiao : ''].filter(Boolean).map(esc).join(' · ')}</span></div>`}
+      <div class="chips ht-f">${PERIODOS_HIST.map(([v, r]) => `<button type="button" class="chip ${f.dias === v ? 'ativo' : ''}" data-hd="${v}">${r}</button>`).join('')}</div>
+      <div class="ht-kpis">${GRUPOS_HIST.map(([g, r]) => {
+        const v = d.totais[g] || 0, md = d.medias[g] || 0, alto = md > 0 && v >= 2 && v > md * 2;
+        return `<button type="button" class="ht-kpi ${alto ? 'alto' : ''} ${f.grupo === g ? 'ativo' : ''}" data-hg="${g}"><span class="c">${r}</span><span class="v">${fmtNum(v)}</span><span class="m">${alto ? fmtNum(v / md) + '× a média' : 'média'} (${fmtNum(md)})</span></button>`;
+      }).join('')}</div>
+      <p class="sub ht-nota">Quantidades somadas no período. A média é entre os ${d.n_tecnicos} técnicos que fizeram pedidos no período. Recusados e cancelados não entram nas contas.${nRep ? ` <b class="urgente">${nRep} ${nRep === 1 ? 'item repetido' : 'itens repetidos'}.</b>` : ''}${f.grupo ? ` <button type="button" class="link-sub" data-hg="">Ver tudo</button>` : ''}</p>
+      <div class="ht-lista">${lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
+        <div class="ht-l ${x.repetido && !fora(x) ? 'rep' : ''} ${fora(x) ? 'fora' : ''}" data-hp="${x.sid}" role="button" tabindex="0">
+          <span class="d">${fmtData(x.criado_em)}</span><span class="p tab">#${x.sid}</span>
+          <span class="i">${tagCat(x.grupo === 'brinde' ? '' : x.categoria)}${esc(nomeItemHist(x))}${x.repetido && !fora(x) ? ' <b class="urgente">⚠ repetido</b>' : ''}${x.motivo_rep && !fora(x) ? `<small class="rep-mot">Motivo: ${esc(x.motivo_rep)}</small>` : ''}</span>
+          <span class="q">${fmtQtd(x.qtd)} ${esc(rotUnidade(x))}</span><span class="f">${esc(paraQueHist(x))}</span><span class="s">${esc(STATUS[x.status] || x.status)}</span></div>`).join('')
+        : '<p class="sub">Nenhum pedido neste período.</p>'}</div>`;
+    $$('[data-hd]', box).forEach((b) => (b.onclick = () => { f.dias = +b.dataset.hd; buscar(); }));
+    $$('[data-hg]', box).forEach((b) => (b.onclick = () => { f.grupo = f.grupo === b.dataset.hg ? '' : b.dataset.hg; desenhar(); }));
+    $$('[data-hp]', box).forEach((el) => (el.onclick = () => abrirPedido(+el.dataset.hp)));
+  };
+  const buscar = async () => {
+    if (!d) box.innerHTML = '<p class="sub">Carregando o histórico…</p>';
+    try { d = await carregar(f.dias); desenhar(); } catch (e) { box.innerHTML = `<p class="sub">Não consegui carregar o histórico: ${esc(e.message)}</p>`; }
+  };
+  buscar();
 }
 function historicoHTML(h) {
   return `<ul class="hist">${h.map((x) => `<li><b style="font-weight:500">${esc(x.acao)}</b>${x.detalhe ? ' — ' + esc(x.detalhe) : ''}<br><span class="q">${esc(x.quem)} · ${fmtDataHora(x.quando)}</span></li>`).join('')}</ul>`;

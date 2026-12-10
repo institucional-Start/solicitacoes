@@ -889,7 +889,7 @@ button,a,.chip,.res,.sug,.it,[data-q],[data-abrir],input,select,textarea,label{t
 
 /* técnico: brinde, ferramentas e feedback */
 .dest-brinde{border:2px solid var(--azul);border-radius:1rem;background:#f5f8ff;padding:.8rem .9rem;margin:.75rem 0 .25rem}
-.dest-brinde label{margin-top:0}
+.dest-brinde>label:first-child{margin-top:0}
 .mot-brinde{color:#1d3d7a}
 .nota-fb{background:#e8eefb;color:var(--azul);border-radius:1rem;padding:.7rem .9rem;font-size:.85rem;margin-bottom:.75rem}
 .fb-box{border:1px solid var(--line);border-radius:1.25rem;padding:1rem;margin-bottom:.75rem;background:#fff}
@@ -1070,3 +1070,77 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .kit-faixa b{font-weight:600;font-size:.92rem}
 .kit-faixa span{font-size:.74rem;color:rgba(255,255,255,.7)}
 .kit-faixa .pilula.vermelha{border-color:transparent}
+/* entrada em lote e ajuste com duas opções */
+.tabs-mini{display:inline-flex;gap:.2rem;padding:.2rem;border-radius:9999px;background:var(--surface)}
+.tabs-mini button{border:0;background:transparent;font:inherit;font-size:.78rem;font-weight:500;padding:.4rem .8rem;border-radius:9999px;cursor:pointer;color:rgba(17,17,17,.6)}
+.tabs-mini button.ativo{background:var(--ink);color:#fff}
+.tabs-mini.grande{display:flex}
+.tabs-mini.grande button{flex:1;font-size:.86rem;padding:.6rem .9rem}
+.ent-linhas{display:flex;flex-direction:column;gap:.6rem;margin-top:1rem}
+.ent-linha{border:1px solid var(--line);border-radius:1rem;padding:.75rem .85rem;background:#fff}
+.ent-linha .l-topo{display:flex;gap:.5rem;align-items:center}
+.ent-linha .l-topo .escolha{flex:1;min-width:0}
+.ent-linha .l-rem{flex:0 0 auto;width:2.2rem;height:2.2rem;border-radius:9999px;border:1px solid var(--line);background:#fff;cursor:pointer;color:rgba(17,17,17,.5);font-size:.8rem}
+.ent-linha .l-rem:hover{color:#b42318;border-color:#f2b8b5}
+.ent-linha .l-info{margin:.35rem 0 .55rem;font-size:.76rem}
+.ent-linha .l-info:empty{display:none}
+.ent-linha .l-baixo{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.ent-linha .l-cx-w,.ent-linha .l-un-w{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.ent-linha .l-cx-w.oculto,.ent-linha .l-un-w.oculto{display:none}
+.ent-linha input{width:6.2rem;margin:0}
+.ent-linha .x{color:rgba(17,17,17,.45)}
+.ent-linha .l-res{font-size:.86rem;color:#17693a;white-space:nowrap}
+.ent-total{margin-top:1rem;padding:.65rem .9rem;border-radius:.9rem;background:#e9f6ee;color:#17693a;font-size:.86rem}
+.ent-total:empty{display:none}
+
+/* ---------- avisos: pedido repetido, brinde e histórico do técnico ---------- */
+.dest-brinde .chip:not(.ativo){background:#fff}
+.chips.erro{outline:2px solid var(--vermelho);outline-offset:4px;border-radius:1rem}
+.av-rep{grid-column:1/-1;background:#fff7d6;border:1px solid #f0d36b;border-radius:.9rem;padding:.6rem .8rem;font-size:.8rem;color:#5c4500;line-height:1.4;margin-top:.2rem}
+.av-rep b{color:#3d2e00}
+.hist-mini{display:flex;gap:.4rem;margin-top:.4rem;flex-wrap:wrap}
+.hist-mini span{background:#fff;border-radius:9999px;padding:.1rem .55rem;font-size:.72rem;border:1px solid #f0d36b}
+.prop-brinde{margin-top:.75rem;background:#fde9e7;border:1px solid #e9a69e;color:#7a1f15;border-radius:.9rem;padding:.6rem .8rem;font-size:.82rem}
+.prop-brinde.ok{background:#e6f4ec;border-color:#9fd3b4;color:#145c35}
+.rep-it{margin-top:.3rem;font-size:.76rem;font-weight:600;color:var(--vermelho)}
+.brinde-res{display:flex;gap:.5rem;flex-wrap:wrap;padding:.6rem 1rem 0}
+.brinde-res div{background:var(--surface);border-radius:.75rem;padding:.4rem .7rem;font-size:.72rem;color:rgba(17,17,17,.6)}
+.brinde-res b{display:block;font-size:.95rem;color:#111}
+.brinde-res .alerta{background:#fde9e7;color:#7a1f15}.brinde-res .alerta b{color:var(--vermelho)}
+.tag-envio.rep{background:var(--vermelho);color:#fff}
+.tag-envio.brinde{background:#efe9fb;color:#5b3aa8}
+.tag-envio.brinde.acima{background:var(--amarelo);color:var(--ink)}
+.vg-card .tag-envio{margin:.1rem .3rem .1rem 0;width:max-content}
+.ht-cab h3{font-size:1.35rem;font-weight:600;letter-spacing:-.02em;margin:0}
+.ht-cab{margin-bottom:.6rem}
+.ht-f{margin:.4rem 0 .9rem}
+.ht-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(8rem,1fr));gap:.55rem}
+@media (max-width:760px){.ht-kpis{grid-template-columns:repeat(2,1fr)}.ht-kpi{padding:.55rem .7rem}.ht-kpi .v{font-size:1.25rem}}
+.ht-kpi{text-align:left;background:var(--surface);border-radius:1rem;padding:.65rem .85rem;display:flex;flex-direction:column;gap:.1rem;border:2px solid transparent;cursor:pointer}
+.ht-kpi .c{font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;color:rgba(17,17,17,.5);font-weight:600}
+.ht-kpi .v{font-size:1.45rem;font-weight:600;line-height:1.1}
+.ht-kpi .m{font-size:.7rem;color:rgba(17,17,17,.5)}
+.ht-kpi.alto{background:#fde9e7}.ht-kpi.alto .m{color:var(--vermelho);font-weight:600}
+.ht-kpi.ativo{border-color:var(--ink)}
+.ht-nota{margin:.7rem 0 .9rem}
+.ht-l{display:grid;grid-template-columns:5.5rem 4rem 1fr 5rem 1.2fr 9rem;gap:.6rem;padding:.6rem .5rem;border-bottom:1px solid var(--line);font-size:.84rem;align-items:center;cursor:pointer}
+.ht-l:hover{background:var(--surface)}
+.ht-th{font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;color:rgba(17,17,17,.5);font-weight:600;cursor:default}
+.ht-th:hover{background:none}
+.ht-l.rep{background:#fff5f4}
+.ht-l.fora{opacity:.5}
+.ht-l .f,.ht-l .s{color:rgba(17,17,17,.6)}
+@media (max-width:760px){
+  .ht-th{display:none}
+  .ht-l{grid-template-columns:auto auto 1fr;grid-template-areas:"d p q" "i i i" "f f f" "s s s";gap:.15rem .6rem;padding:.7rem .4rem}
+  .ht-l .d{grid-area:d;font-weight:600}.ht-l .p{grid-area:p;color:rgba(17,17,17,.5)}.ht-l .q{grid-area:q;text-align:right;font-weight:600}
+  .ht-l .i{grid-area:i}.ht-l .f{grid-area:f;font-size:.78rem}.ht-l .s{grid-area:s;font-size:.75rem}
+}
+.kit-prev{border:1px solid var(--line);border-radius:1rem;overflow:hidden}
+.kit-prev>div{display:flex;justify-content:space-between;gap:.75rem;padding:.45rem .8rem;font-size:.82rem;border-bottom:1px solid var(--line)}
+.kit-prev>div:last-child{border-bottom:0}
+.kit-prev>div.falta{background:#fde9e7;color:#7a1f15}
+.av-rep .rot-rep{margin:.6rem 0 .3rem;color:#5c4500}
+.av-rep textarea{min-height:3.6rem;background:#fff;font-size:.9rem}
+.av-rep textarea.erro{border-color:var(--vermelho);background:#fff5f4}
+.rep-mot{display:block;font-size:.76rem;color:#7a1f15;margin-top:.15rem}

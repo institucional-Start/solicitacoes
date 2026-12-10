@@ -23,7 +23,7 @@ function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirad
 function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (ehDiretor()) return [
-    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' },
+    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'historico', rot: 'Histórico dos técnicos' },
     { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
     { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
@@ -31,6 +31,7 @@ function ITENS() {
   return [
     { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' },
     ...(ehEquipe() ? [{ id: '__lancar', rot: 'Lançar para técnico' }, { id: 'estoque', rot: 'Estoque da Sala' }, { id: 'tecnicos', rot: 'Técnicos' }] : []),
+    { id: 'historico', rot: 'Histórico' },
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
     { id: '__senha', rot: 'Minha senha', soMenu: true },
@@ -62,6 +63,7 @@ function irPara(aba) {
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
   if (aba === 'estoque') telaEstoque();
+  if (aba === 'historico') telaHistorico();
 }
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
 function acoesUsuario() {
@@ -208,6 +210,7 @@ async function telaSolicitacoes() {
   if (ehDiretor()) return telaVisao();
   if (!filtroSt) filtroSt = 'ativos';
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
+  carregarRegras();
   const primeiro = (eu.nome || '').split(' ')[0];
   const semDono = todas.filter((s) => s.status === 'aguardando_lancamento').length;
   const andamento = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length;
@@ -355,6 +358,7 @@ function irParaGrade() { const g = $('#vg-sec'); if (g) rolarPara(g); }
 async function telaVisao() {
   if (!eu.quem) return telaQuem();
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
+  carregarRegras();
   const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, apr = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (!filtroVG) filtroVG = apr ? 'aprovar' : 'andamento';
   const nome = (quemAgora() || '').split(' ')[0];
@@ -420,6 +424,7 @@ function cardVG(s) {
     <div class="cli">${s.tipo === 'material' || s.tipo === 'ferramenta' ? 'Para o próprio técnico' : `<b>${esc(s.clientes || '')}</b>${fins ? ' · ' + esc(fins) : ''}`}</div>
     <div class="its">${its.join('<br>')}${s.n_itens > its.length ? `<small>+ ${s.n_itens - its.length} ${s.n_itens - its.length === 1 ? 'item' : 'itens'}</small>` : ''}</div>
     ${s.contestacao ? '<div class="faixa-cont">⚠ O técnico contestou o espelho</div>' : ''}
+    ${alertasHTML(s)}
     ${ult ? `<div class="coment"><b>💬 ${esc(ult[1])}:</b> ${esc(ult[0])}${s.n_coment > 1 ? ` <small>(+${s.n_coment - 1})</small>` : ''}</div>` : ''}
     ${['recusado', 'cancelado'].includes(s.status) ? '' : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>`}
     <div class="etp"><span>${esc(etapaVG(s))}${s.status === 'concluido' && s.tipo === 'amostra' ? (fb.length ? ` · <b class="fb-${fb[0].r}">${fb[0].r === 'aprovado' ? '✓ Teste aprovado' : '✕ Não aprovado'} ${'★'.repeat(fb[0].n)}</b>` : s.fb_faltam ? ' · aguardando feedback' : '') : ''}</span><span>${['recusado', 'cancelado'].includes(s.status) ? '' : n + '/5'}</span></div>
@@ -507,7 +512,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${alertasHTML(s)}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -713,7 +718,7 @@ function ligarAndamento(s, c) {
 }
 // diretoria: aprovar/recusar sempre à vista, numa barra fixa no rodapé da janela do pedido
 function barraAprovacaoHTML(s) {
-  if (!ehDiretor() || s.status !== 'aguardando_aprovacao') return '';
+  if (!(ehDiretor() || papel() === 'admin') || s.status !== 'aguardando_aprovacao') return ''; // diretoria e administradores aprovam
   if (s.arte === 'aprov_modelo') return `<div class="barra-aprova"><div class="tx"><b>Modelo do adesivo para a sua aprovação</b><small>Confira o PDF do modelo. Se pedir ajuste, a equipe corrige e manda de novo.</small></div>
     <div class="bts"><button class="no" data-a="recusar_modelo">Pedir ajuste</button><button class="ok" data-a="aprovar">✓ Aprovar modelo</button></div></div>`;
   const esp = (s.anexos || []).find((x) => x.tipo === 'espelho'), l = esp && esp.leitura && esp.leitura.ok ? esp.leitura : null;
@@ -722,7 +727,7 @@ function barraAprovacaoHTML(s) {
     : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
     : 'Confira os valores no espelho do orçamento.';
   const fr = l && FRETE_TXT[l.frete] ? `<span class="chip-frete ${l.frete.toLowerCase()}">FRETE ${l.frete}</span> ` : '';
-  return `<div class="barra-aprova"><div class="tx"><b>Aguardando a sua aprovação</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
+  return `<div class="barra-aprova"><div class="tx"><b>${ehDiretor() ? 'Aguardando a sua aprovação' : 'Aguardando aprovação · você pode aprovar como administrador'}</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
     <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
 }
 // uma linha do registro de avisos do pedido (com quem tratou, quando a equipe marcou)
@@ -832,7 +837,7 @@ function desenharDetalhe(s) {
         ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${avisosPedidoHTML(s)}
       <div class="grade">
-        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
+        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}<br><button type="button" class="link-sub" data-hist style="padding:0">Ver histórico do técnico →</button></div></div>
         ${t.gm ? `<div class="campo"><div class="rot">GM</div><div class="val">${esc(t.gm)}</div></div>` : ''}
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
         <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando a diretoria'}</div></div>
@@ -853,6 +858,7 @@ function desenharDetalhe(s) {
       ${historicoHTML(s.historico)}
       ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
   $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+  ligarHist(s, c);
   ligarAndamento(s, c);
   ligarSeparacao(s, c);
   ligarEstoqueSala(s, c);
@@ -873,7 +879,7 @@ function desenharDetalheVisao(s) {
   const c = colocarNoModal(s.id, esc(s.tecnico_nome), `
     <div class="vg-det">
       <div class="vg-esq">
-        <div class="sub" style="margin-bottom:.75rem">#${s.id} · ${ROT_TIPO(s.tipo)} · feito ${fmtDataHora(s.criado_em)}${t.gm ? ' · GM ' + esc(t.gm) : ''}</div>
+        <div class="sub" style="margin-bottom:.75rem">#${s.id} · ${ROT_TIPO(s.tipo)} · feito ${fmtDataHora(s.criado_em)}${t.gm ? ' · GM ' + esc(t.gm) : ''} · <button type="button" class="link-sub" data-hist style="padding:0">Ver histórico do técnico →</button></div>
         <div class="bloco-vg"><h4>Andamento</h4>${['recusado', 'cancelado'].includes(s.status) ? `<p><b>${STATUS[s.status]}</b>${s.motivo_recusa ? ' — ' + esc(s.motivo_recusa) : ''}</p>` : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>
           <div class="etp"><span>${esc(etapaVG(s))}</span><span>${n}/5</span></div>`}
           ${s.aprovado_por ? `<p class="sub" style="margin-top:.4rem">Aprovado por ${esc(s.aprovado_por)} · ${fmtDataHora(s.aprovado_em)}</p>` : ''}
@@ -897,6 +903,7 @@ function desenharDetalheVisao(s) {
     ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
   $('.modal', $('#modal')).classList.add('largo');
   $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+  ligarHist(s, c);
   ligarAndamento(s, c);
   $('#vg-com', c).onclick = async (e) => {
     const texto = $('#vg-txt', c).value.trim();
@@ -905,6 +912,52 @@ function desenharDetalheVisao(s) {
     try { await chamar(`solicitacoes/${s.id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto } }); cacheDet.delete(s.id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao(); abrirDetalhe(s.id); }
     catch (er) { tratarErro(er); b.disabled = false; }
   };
+}
+// ---------- avisos: pedido repetido e brinde acima do público ----------
+function carregarRegras() { chamar('config/regras').then((r) => { REGRAS = r; }).catch(() => {}); }
+function alertasHTML(s) {
+  const b = s.b_pessoas ? `${s.n_brinde_acima ? '⚠ Brinde acima do público' : 'Brinde'} · ${s.b_un} un. p/ ${s.b_pessoas} pessoas` : '';
+  return `${s.n_rep ? `<span class="tag-envio rep">⚠ Pedido repetido${s.n_rep > 1 ? ' · ' + s.n_rep + ' itens' : ''}</span>` : ''}${b ? `<span class="tag-envio brinde ${s.n_brinde_acima ? 'acima' : ''}">${b}</span>` : ''}`;
+}
+function ligarHist(s, c) { const b = $('[data-hist]', c); if (b) b.onclick = () => abrirHistTec(s.tecnico_id); }
+function abrirHistTec(tid) {
+  const corpo = abrirModal('Histórico do técnico', '<div id="hist-tec"></div>', { sobr: 'Histórico' });
+  $('.modal', $('#modal')).classList.add('largo');
+  montarHistTec($('#hist-tec', corpo), (dias) => chamar(`historico-tecnico?tecnico=${tid}&dias=${dias}`), (id) => abrirDetalhe(id));
+}
+let histTid = '';
+async function telaHistorico() {
+  paginaInterna('Acompanhamento', 'Histórico dos técnicos', 'Tudo o que cada técnico pediu, comparado com a média dos outros. Pedido repetido e brinde acima do público aparecem em destaque.', '',
+    `<div style="max-width:26rem;margin-bottom:1.25rem"><select id="ht-tec"><option value="">Escolha o técnico…</option></select></div>
+    <div id="ht-box"><p class="sub">Escolha um técnico para ver o histórico.</p></div>`);
+  let lista = [];
+  try { lista = await chamar('tecnicos-login'); } catch (e) { /* segue com quem já pediu */ }
+  const mapa = new Map(lista.map((t) => [t.id, t.nome]));
+  (todas || []).forEach((x) => { if (x.tecnico_id && !mapa.has(x.tecnico_id)) mapa.set(x.tecnico_id, x.tecnico_nome); });
+  const sel = $('#ht-tec');
+  sel.innerHTML += [...mapa].sort((a, b) => String(a[1]).localeCompare(String(b[1]))).map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
+  const abrir = () => { histTid = sel.value; if (!histTid) return; montarHistTec($('#ht-box'), (dias) => chamar(`historico-tecnico?tecnico=${histTid}&dias=${dias}`), (id) => abrirDetalhe(id)); };
+  sel.onchange = abrir;
+  if (histTid && mapa.has(+histTid)) { sel.value = histTid; abrir(); }
+  escolhaComBusca(sel, { busca: 'Digite o nome do técnico…' });
+}
+// regras dos avisos (só administrador)
+async function desenharCfgRegras() {
+  const box = $('#cfg-regras'); if (!box) return;
+  try {
+    const r = await chamar('config/regras');
+    const campo = (k, rot, suf) => `<div style="flex:0 0 11rem"><label>${rot}</label><div class="linha" style="gap:.4rem;align-items:center;flex-wrap:nowrap"><input type="number" min="0" step="${k === 'brinde_por_pessoa' ? '0.5' : '1'}" id="rg-${k}" value="${r[k]}" style="max-width:6rem"><span class="sub">${suf}</span></div></div>`;
+    box.innerHTML = `<div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div>
+      <p class="sub">Quando o técnico pede de novo o mesmo item dentro do prazo, ele vê um aviso e o pedido chega com o selo <b>Pedido repetido</b>. Nada é bloqueado. Coloque <b>0</b> para desligar uma categoria. Amostra e peça contam no mesmo cliente.</p>
+      <form id="f-rg"><div class="linha">${campo('ferramenta', 'Ferramenta', 'dias')}${campo('camiseta', 'Camiseta', 'dias')}${campo('epi', "EPI", 'dias')}${campo('amostra', 'Amostra', 'dias')}${campo('peca', 'Peça', 'dias')}</div>
+      <div class="linha">${campo('brinde_por_pessoa', 'Brinde: aviso acima de', 'por pessoa')}</div>
+      <div class="acoes">${pilula('Salvar regras', { tipo: 'submit', cls: 'escura peq' })}</div></form>`;
+    $('#f-rg', box).onsubmit = async (e) => {
+      e.preventDefault();
+      const corpo = Object.fromEntries(Object.keys(r).map((k) => [k, $('#rg-' + k, box).value]));
+      try { const x = await chamar('config/regras', { metodo: 'POST', corpo }); REGRAS = x.regras; toast('Regras dos avisos salvas.', 'ok'); desenharCfgRegras(); } catch (er) { tratarErro(er); }
+    };
+  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar as regras dos avisos.</p>'; }
 }
 async function exportar() {
   try {
@@ -1215,6 +1268,7 @@ async function telaUsuarios() {
   paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da diretoria (o Spini e o Neidson entram com a mesma senha para aprovar e acompanhar).', '',
     `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da diretoria</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
+    <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
@@ -1223,7 +1277,7 @@ async function telaUsuarios() {
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
-  desenharCfgEmail(); desenharCfgVisao();
+  desenharCfgEmail(); desenharCfgVisao(); desenharCfgRegras();
   ligarMostrarSenha($('#f-u'));
   $('#f-u').onsubmit = async (e) => {
     e.preventDefault();
@@ -1476,13 +1530,14 @@ function qtdMov(m) {
 let estoque = [], filtroEst = '', buscaEst = '';
 async function telaEstoque() {
   paginaInterna('Sala', 'Estoque da Sala', 'Amostras, peças, banners, adesivos e camisetas que saem no Folder. Pedido aprovado reserva, "Liberar para carregamento" dá baixa e recusado ou cancelado devolve. <b>Disponível = na sala − reservado.</b>',
-    `${pilula('Registrar entrada', { id: 'est-entrada', cls: 'escura' })}<button class="pilula contorno" id="est-ajuste">Ajuste de inventário</button><button class="pilula contorno" id="est-importar">Importar planilha</button><button class="pilula contorno" id="est-novo">${ICONES.mais} Novo item</button>`,
+    `${pilula('Registrar entrada', { id: 'est-entrada', cls: 'escura' })}<button class="pilula contorno" id="est-ajuste">Ajuste de inventário</button><button class="pilula contorno" id="est-kit">Retirar kit</button><button class="pilula contorno" id="est-importar">Importar planilha</button><button class="pilula contorno" id="est-novo">${ICONES.mais} Novo item</button>`,
     `<div class="est-resumo" id="est-resumo"></div>
     <div class="chips" id="est-filtros" style="margin:1.5rem 0 1rem"></div>
     <input type="search" id="est-busca" placeholder="Buscar por nome, código ou tamanho…" style="border-radius:9999px;max-width:28rem;margin-bottom:1rem" value="${esc(buscaEst)}">
     <div class="cartao-tab est-tab"><table><thead><tr><th>Item</th><th>Tipo</th><th class="num">Na sala</th><th class="num">Reservado</th><th class="num">Disponível</th><th>Última movimentação</th></tr></thead><tbody id="est-tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>`);
   $('#est-entrada').onclick = () => formMovEstoque('entrada');
   $('#est-ajuste').onclick = () => formMovEstoque('ajuste');
+  $('#est-kit').onclick = formRetirarKit;
   $('#est-importar').onclick = importarEstoque;
   $('#est-novo').onclick = () => editarItemEstoque(null);
   $('#est-busca').oninput = (e) => { buscaEst = e.target.value; desenharEstoque(); };
@@ -1541,32 +1596,168 @@ async function abrirItemEstoque(id) {
   } catch (er) { tratarErro(er); }
 }
 // entrada (FOB, sobra de CX, outro) e ajuste de inventário
+// catálogo do site (amostras e peças), para dar entrada num produto que ainda não está no estoque
+let CATALOGO_EST = null;
+async function catalogoEstoque() {
+  if (CATALOGO_EST) return CATALOGO_EST;
+  try {
+    const [pr, pc] = await Promise.all([fetch('/data/produtos.json').then((r) => r.json()), fetch('/data/pecas.json').then((r) => r.json())]);
+    CATALOGO_EST = [...pr.map((p) => ({ categoria: 'amostra', c: p.c, d: p.d })), ...pc.filter((p) => !p.sc).map((p) => ({ categoria: 'peca', c: p.c, d: p.d }))];
+  } catch { CATALOGO_EST = []; }
+  return CATALOGO_EST;
+}
+const nomeOpcaoEst = (e) => `${e.nome}${e.embalagem && !e.nome.includes(String(e.embalagem).toUpperCase()) ? ' · ' + e.embalagem : ''}${e.cod_produto ? ' · ' + e.cod_produto : ''}`;
+// unidades por caixa: o padrão do item ou o número da embalagem no nome (6X500ML = 6)
+const unCaixaDe = (nome, padrao) => padrao || (Number((String(nome).toUpperCase().match(/(\d+)\s*X\s*\d/) || [])[1]) || '');
 async function formMovEstoque(tipo, itemId = null) {
   if (!estoque.length) { try { estoque = await chamar('estoque'); } catch (e) { return tratarErro(e); } }
-  const ent = tipo === 'entrada';
-  const opts = estoque.filter((e) => e.ativo).map((e) => `<option value="${e.id}" ${e.id === itemId ? 'selected' : ''}>${esc(e.nome)}${e.embalagem && !e.nome.includes(String(e.embalagem).toUpperCase()) ? ' · ' + esc(e.embalagem) : ''} (${CAT_ITEM[e.categoria]})</option>`).join('');
-  const c = abrirModal(ent ? 'Registrar entrada' : 'Ajuste de inventário', `<form id="f-mov">
-    <p class="sub" style="margin-top:0">${ent ? 'O que chegou na sala. Soma no "Na sala" e fica disponível para os próximos pedidos.' : 'Use quando a contagem da sala não bate com o site. Informe quanto tem de verdade: o site registra a diferença no histórico.'}</p>
+  return tipo === 'entrada' ? formEntrada(itemId) : formAjuste(itemId);
+}
+// entrada de um ou vários itens, em caixas fechadas ou unidades soltas
+async function formEntrada(itemId) {
+  const cat = await catalogoEstoque();
+  const noEstoque = new Set(estoque.filter((e) => e.ativo).map((e) => e.chave)); // item inativo volta a aparecer pelo catálogo e é reativado na entrada
+  const opts = [...estoque.filter((e) => e.ativo).map((e) => `<option value="i:${e.id}">${esc(nomeOpcaoEst(e))} (${CAT_ITEM[e.categoria]})</option>`),
+    ...cat.filter((p) => !noEstoque.has('p:' + p.c)).map((p) => `<option value="p:${p.categoria}:${p.c}">${esc(p.d)} · ${p.c} (${CAT_ITEM[p.categoria]} · novo no estoque)</option>`)].join('');
+  const c = abrirModal('Registrar entrada', `<form id="f-ent">
+    <p class="sub" style="margin-top:0">O que chegou na sala. Pode registrar vários itens de uma vez, em caixas fechadas ou em unidades. Produtos que ainda não estão no estoque aparecem como "novo no estoque" e são cadastrados na hora.</p>
+    <span class="rot-campo" style="margin-top:.5rem">Origem</span><div class="chips" id="m-origem">${['FOB', 'Reprocesso', 'Sobra de CX', 'Outro'].map((o, i) => `<button type="button" class="chip ${i ? '' : 'ativo'}" data-o="${o}">${o}</button>`).join('')}</div>
+    <div id="ent-linhas" class="ent-linhas"></div>
+    <button type="button" class="pilula contorno peq" id="ent-mais" style="margin-top:.75rem">${ICONES.mais} Adicionar item</button>
+    <label>Observação (opcional)</label><input type="text" id="m-obs" maxlength="300" placeholder="Ex.: caixas FOB que chegaram hoje">
+    <div class="ent-total" id="ent-total"></div>
+    <div class="acoes">${pilula('Registrar entrada', { tipo: 'submit', cls: 'escura' })}</div></form>`, { sobr: 'Estoque da Sala' });
+  let origem = 'FOB', n = 0;
+  $$('#m-origem .chip', c).forEach((b) => (b.onclick = () => { origem = b.dataset.o; $$('#m-origem .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); }));
+  const achar = (v) => {
+    if (!v) return null;
+    if (v.startsWith('i:')) { const e = estoque.find((x) => x.id == v.slice(2)); return e && { nome: e.nome, un: e.un_caixa, e }; }
+    const [, categoria, cod] = v.split(':'); const p = cat.find((x) => x.c == cod && x.categoria === categoria);
+    return p && { nome: p.d, un: null, novo: { categoria, cod_produto: p.c, nome: p.d } };
+  };
+  const total = () => {
+    let it = 0, un = 0;
+    $$('.ent-linha', c).forEach((l) => { const q = qtdLinha(l); if (q) { it++; un += q; } });
+    $('#ent-total', c).innerHTML = it ? `Total: <b>${it} ite${it === 1 ? 'm' : 'ns'}</b> · <b>${un} unidades</b> entrando na sala` : '';
+  };
+  const qtdLinha = (l) => (l.dataset.modo === 'cx' ? (parseInt($('.l-cx', l).value, 10) || 0) * (parseInt($('.l-unc', l).value, 10) || 0) : parseInt($('.l-un', l).value, 10) || 0);
+  const linha = (pre) => {
+    const id = ++n, l = document.createElement('div');
+    l.className = 'ent-linha'; l.dataset.modo = 'cx';
+    l.innerHTML = `<div class="l-topo"><select class="l-item"><option value="">Escolha o item</option>${opts}</select><button type="button" class="l-rem" title="Tirar esta linha">✕</button></div>
+      <div class="l-info sub"></div>
+      <div class="l-baixo"><div class="tabs-mini"><button type="button" class="ativo" data-m="cx">Caixas</button><button type="button" data-m="un">Unidades</button></div>
+        <div class="l-cx-w"><input type="number" class="l-cx" min="1" max="999" inputmode="numeric" data-num="int" placeholder="Caixas"><span class="x">×</span><input type="number" class="l-unc" min="1" max="999" inputmode="numeric" data-num="int" placeholder="un./cx"><span class="l-res"></span></div>
+        <div class="l-un-w oculto"><input type="number" class="l-un" min="1" max="99999" inputmode="numeric" data-num="int" placeholder="Unidades"></div></div>`;
+    $('#ent-linhas', c).appendChild(l);
+    const sel = $('.l-item', l);
+    if (pre) sel.value = pre;
+    const atualizar = () => {
+      const a = achar(sel.value), e = a && a.e;
+      $('.l-info', l).innerHTML = a ? (e ? `Hoje: <b>${e.qtd_sala}</b> na sala · ${e.reservado} reservado` : 'Novo no estoque: será cadastrado com esta entrada') : '';
+      if (a && !$('.l-unc', l).value) $('.l-unc', l).value = unCaixaDe(a.nome, a.un);
+      const q = qtdLinha(l);
+      $('.l-res', l).innerHTML = l.dataset.modo === 'cx' && q ? `= <b>${q} un.</b>` : '';
+      total();
+    };
+    sel.onchange = () => { $('.l-unc', l).value = ''; atualizar(); if (sel.value) (l.dataset.modo === 'cx' ? $('.l-cx', l) : $('.l-un', l)).focus(); };
+    $$('input', l).forEach((x) => (x.oninput = atualizar));
+    $$('.tabs-mini button', l).forEach((b) => (b.onclick = () => {
+      l.dataset.modo = b.dataset.m; $$('.tabs-mini button', l).forEach((x) => x.classList.toggle('ativo', x === b));
+      $('.l-cx-w', l).classList.toggle('oculto', b.dataset.m !== 'cx'); $('.l-un-w', l).classList.toggle('oculto', b.dataset.m === 'cx'); atualizar();
+    }));
+    $('.l-rem', l).onclick = () => { if ($$('.ent-linha', c).length > 1) { l.remove(); total(); } else toast('Precisa de pelo menos um item.', 'erro'); };
+    escolhaComBusca(sel, { busca: 'Digite o nome ou o código…' });
+    atualizar();
+    return l;
+  };
+  linha(itemId ? 'i:' + itemId : '');
+  $('#ent-mais', c).onclick = () => { const l = linha(''); $('.escolha-btn', l).click(); };
+  $('#f-ent', c).onsubmit = async (ev) => {
+    ev.preventDefault();
+    const linhas = [];
+    for (const l of $$('.ent-linha', c)) {
+      const a = achar($('.l-item', l).value);
+      if (!a) return toast('Escolha o item de todas as linhas (ou tire a linha vazia).', 'erro');
+      const base = a.e ? { item_id: a.e.id } : a.novo;
+      if (l.dataset.modo === 'cx') linhas.push({ ...base, caixas: $('.l-cx', l).value, un_caixa: $('.l-unc', l).value, salvar_un_caixa: !a.un });
+      else linhas.push({ ...base, qtd: $('.l-un', l).value });
+    }
+    const b = $('#f-ent button[type=submit]', c); if (b.disabled) return; b.disabled = true;
+    try {
+      const r = await chamar('estoque/entrada-lote', { metodo: 'POST', corpo: { origem, obs: $('#m-obs', c).value, linhas } });
+      toast(`Entrada registrada: ${r.itens} ite${r.itens === 1 ? 'm' : 'ns'}, ${r.unidades} unidades.`, 'ok'); fecharModal(); await recarregarEstoque();
+    } catch (e) { tratarErro(e); b.disabled = false; }
+  };
+}
+// ajuste: "Retirei unidades" (informa quantas saíram) ou "Contei a sala" (informa o total contado)
+function formAjuste(itemId) {
+  const opts = estoque.filter((e) => e.ativo).map((e) => `<option value="${e.id}" ${e.id === itemId ? 'selected' : ''}>${esc(nomeOpcaoEst(e))} (${CAT_ITEM[e.categoria]})</option>`).join('');
+  const c = abrirModal('Ajuste de inventário', `<form id="f-mov">
+    <div class="tabs-mini grande" id="aj-modo"><button type="button" class="ativo" data-m="retirada">Retirei unidades</button><button type="button" data-m="contagem">Contei a sala</button></div>
+    <p class="sub" id="aj-exp" style="margin-top:.75rem"></p>
     <label>Item</label><select id="m-item" required><option value="">Escolha o item</option>${opts}</select>
     <div id="m-info" class="sub" style="margin-top:.4rem"></div>
-    ${ent ? `<label>Quantidade que entrou</label><input type="number" id="m-qtd" min="1" max="99999" inputmode="numeric" data-num="int" required>
-      <span class="rot-campo" style="margin-top:1rem">Origem</span><div class="chips" id="m-origem">${['FOB', 'Reprocesso', 'Sobra de CX', 'Outro'].map((o, i) => `<button type="button" class="chip ${i ? '' : 'ativo'}" data-o="${o}">${o}</button>`).join('')}</div>
-      <label>Observação (opcional)</label><input type="text" id="m-obs" maxlength="300" placeholder="Ex.: sobra da caixa do pedido #120">`
-    : `<label>Quantidade contada na sala</label><input type="number" id="m-qtd" min="0" max="99999" inputmode="numeric" data-num="int" required>
-      <label>Motivo do ajuste <span class="obrig">*</span></label><input type="text" id="m-obs" maxlength="300" required placeholder="Ex.: contagem mensal, uma bombona furou">`}
-    <div class="acoes">${pilula(ent ? 'Registrar entrada' : 'Salvar ajuste', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
-  const sel = $('#m-item', c);
-  const info = () => { const e = estoque.find((x) => x.id == sel.value); $('#m-info', c).innerHTML = e ? `Hoje no site: <b>${e.qtd_sala}</b> na sala · ${e.reservado} reservado · <b>${dispDe(e)}</b> disponível` : ''; };
-  sel.onchange = info; info();
+    <label id="aj-rot">Quantas unidades saíram</label><input type="number" id="m-qtd" min="1" max="99999" inputmode="numeric" data-num="int" required>
+    <div id="aj-prev" class="sub" style="margin-top:.4rem"></div>
+    <label><span id="aj-mot">Motivo da retirada</span> <span class="obrig">*</span></label><input type="text" id="m-obs" maxlength="300" required>
+    <div class="acoes">${pilula('Salvar', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+  let modo = 'retirada';
+  const sel = $('#m-item', c), q = $('#m-qtd', c);
+  const TXT = {
+    retirada: ['Use quando saiu algo da sala fora de um pedido do site (uso da equipe, demonstração, produto danificado). Informe só quantas unidades saíram: o site desconta.', 'Quantas unidades saíram', 'Motivo da retirada', 'Ex.: 2 un. para demonstração na reunião', 1],
+    contagem: ['Use quando a contagem da sala não bate com o site. Informe o total que tem de verdade: o site registra a diferença no histórico.', 'Quantidade contada na sala', 'Motivo do ajuste', 'Ex.: contagem mensal, uma bombona furou', 0],
+  };
+  const prev = () => {
+    const e = estoque.find((x) => x.id == sel.value), v = parseInt(q.value, 10);
+    $('#m-info', c).innerHTML = e ? `Hoje no site: <b>${e.qtd_sala}</b> na sala · ${e.reservado} reservado · <b>${dispDe(e)}</b> disponível` : '';
+    $('#aj-prev', c).innerHTML = e && v >= 0 && q.value !== '' ? (modo === 'retirada' ? `Fica com <b>${Math.max(0, e.qtd_sala - v)}</b> na sala.` : `Diferença: <b>${v - e.qtd_sala > 0 ? '+' : ''}${v - e.qtd_sala}</b> un.`) : '';
+  };
+  const trocar = (m) => {
+    modo = m; const [exp, rot, mot, ph, min] = TXT[m];
+    $$('#aj-modo button', c).forEach((x) => x.classList.toggle('ativo', x.dataset.m === m));
+    $('#aj-exp', c).textContent = exp; $('#aj-rot', c).textContent = rot; $('#aj-mot', c).textContent = mot; $('#m-obs', c).placeholder = ph; q.min = min; prev();
+  };
+  $$('#aj-modo button', c).forEach((b) => (b.onclick = () => trocar(b.dataset.m)));
+  sel.onchange = prev; q.oninput = prev; trocar('retirada');
   escolhaComBusca(sel, { busca: 'Digite o nome, código ou tamanho…' });
-  let origem = 'FOB';
-  $$('#m-origem .chip', c).forEach((b) => (b.onclick = () => { origem = b.dataset.o; $$('#m-origem .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); }));
-  (itemId ? $('#m-qtd', c) : sel).focus();
+  (itemId ? q : sel).focus();
   $('#f-mov', c).onsubmit = async (ev) => {
     ev.preventDefault();
     try {
-      await chamar('estoque/' + tipo, { metodo: 'POST', corpo: { item_id: +sel.value, qtd: $('#m-qtd', c).value, origem, obs: $('#m-obs', c).value } });
-      toast(ent ? 'Entrada registrada.' : 'Ajuste salvo.', 'ok'); fecharModal(); await recarregarEstoque();
+      await chamar('estoque/ajuste', { metodo: 'POST', corpo: { item_id: +sel.value, qtd: q.value, modo, obs: $('#m-obs', c).value } });
+      toast(modo === 'retirada' ? 'Retirada registrada.' : 'Ajuste salvo.', 'ok'); fecharModal(); await recarregarEstoque();
+    } catch (e) { tratarErro(e); }
+  };
+}
+// retirada do kit inteiro: 1 unidade de cada item por kit, de uma vez
+function formRetirarKit() {
+  const kit = KITS.find((k) => k.id === 'indy');
+  const c = abrirModal('Retirar kit', `<form id="f-kit">
+    <p class="sub">Use quando saiu o kit inteiro da sala fora de um pedido do site. O site desconta <b>1 unidade de cada item</b> por kit.</p>
+    <label>Kit</label><div class="chips"><button type="button" class="chip ativo">${esc(kit.nome)} · ${kit.itens.length} itens</button></div>
+    <label>Quantos kits saíram</label><input type="number" id="k-n" min="1" max="999" value="1" inputmode="numeric" data-num="int" required style="max-width:9rem">
+    <div id="k-prev" style="margin-top:.75rem"></div>
+    <label>Motivo da retirada <span class="obrig">*</span></label><input type="text" id="k-obs" maxlength="250" required placeholder="Ex.: 2 kits para o evento da Indy Studio">
+    <div class="acoes">${pilula('Retirar', { tipo: 'submit', cls: 'escura', id: 'k-ok' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+  const inp = $('#k-n', c);
+  const prev = () => {
+    const n = Math.max(0, parseInt(inp.value, 10) || 0);
+    let falta = 0;
+    $('#k-prev', c).innerHTML = `<div class="kit-prev">${kit.itens.map((cod) => {
+      const e = estoque.find((x) => x.chave === 'p:' + cod && x.ativo), d = e ? dispDe(e) : 0, ok = e && d >= n;
+      if (!ok) falta++;
+      return `<div class="${ok ? '' : 'falta'}"><span>${esc(KIT_INDY_NOMES[cod] || cod)} <small class="sub">${cod}</small></span><span>${!e ? 'não está no estoque' : `${d} disp. → <b>${Math.max(0, e.qtd_sala - n)}</b> na sala`}</span></div>`;
+    }).join('')}</div>${falta ? `<p class="urgente" style="font-size:.82rem;margin-top:.4rem">${falta} ${falta === 1 ? 'item não tem' : 'itens não têm'} estoque suficiente para ${n} ${n === 1 ? 'kit' : 'kits'}.</p>` : ''}`;
+    $('#k-ok span', c).textContent = n ? `Retirar ${n} ${n === 1 ? 'kit' : 'kits'}` : 'Retirar';
+  };
+  inp.oninput = prev; prev(); inp.focus();
+  $('#f-kit', c).onsubmit = async (ev) => {
+    ev.preventDefault();
+    const n = parseInt(inp.value, 10);
+    try {
+      await chamar('estoque/retirar-kit', { metodo: 'POST', corpo: { kit: 'indy', kits: n, obs: $('#k-obs', c).value } });
+      toast(`${n} ${n === 1 ? 'kit retirado' : 'kits retirados'} da sala.`, 'ok'); fecharModal(); await recarregarEstoque();
     } catch (e) { tratarErro(e); }
   };
 }
