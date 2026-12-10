@@ -387,7 +387,8 @@ async function telaVisao() {
     ${cab(false)}
     <div class="shell conteudo-eq">
       <span class="sobr" data-r style="--d:200ms">${ehSup() ? 'Supervisor · acompanhamento dos pedidos' : 'Diretoria · aprovação e acompanhamento'}</span>
-      <h1 class="titulo-hero eq rev">${linhas(ehSup() ? [`${saudacao()}, ${esc(nome)}.`, `<em>${and} ${and === 1 ? 'pedido' : 'pedidos'} em andamento.</em>`] : [`${saudacao()}, ${esc(nome)}.`, apr ? `<em>${apr} ${apr === 1 ? 'pedido esperando' : 'pedidos esperando'} sua aprovação.</em>` : `Nada para aprovar agora. <em>${and} em andamento.</em>`], 250)}</h1>
+      <h1 class="titulo-hero eq rev">${linhas(ehSup() ? [`${saudacao()}, ${esc(nome)}.`, `<em>${and} ${and === 1 ? 'pedido' : 'pedidos'} em andamento.</em>`] : [`${saudacao()}, ${esc(nome)}.`, tituloDiretoria(apr)], 250)}</h1>
+      ${ehDiretor() ? portasDiretoriaHTML(apr, and) : ''}
       <div class="vg-nums" id="vg-nums" data-r style="--y:12px;--d:400ms"></div>
     </div>
   </section>
@@ -399,10 +400,31 @@ async function telaVisao() {
     <div class="vg-grade" id="vg-grade"></div>
   </section>`;
   ligar();
+  if ($('#porta-am')) $('#porta-am').onclick = () => { filtroVG = apr ? 'aprovar' : 'andamento'; desenharGradeVG(); irParaGrade(); };
+  if ($('#porta-ad')) $('#porta-ad').onclick = () => irPara('adiant');
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
   desenharNumsVG(); desenharGradeVG();
   timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && ehVisao()) atualizarVisao(); }, 60000);
 }
+// diretoria: o que espera o diretor, separado entre amostras e adiantamentos
+function tituloDiretoria(apr) {
+  const ad = ehNeidson() ? contAdiant.aprovar || 0 : 0;
+  const p = [apr ? `${apr} ${apr === 1 ? 'pedido' : 'pedidos'}` : '', ad ? `${ad} ${ad === 1 ? 'adiantamento' : 'adiantamentos'}` : ''].filter(Boolean);
+  return p.length ? `<em>${p.join(' e ')} ${apr + ad === 1 ? 'espera' : 'esperam'} você.</em>` : 'Nada para aprovar agora.';
+}
+function portasDiretoriaHTML(apr, and) {
+  const c = contAdiant, ad = c.aprovar || 0;
+  return `<div class="portas-dir" data-r style="--y:12px;--d:350ms">
+    <button class="pdir am ${apr ? 'quente' : ''}" id="porta-am"><span class="topo"><span class="ic">${ICONE_AMOSTRA}</span><span class="rot">Solicitações de amostras e materiais</span></span>
+      <span class="num"><b class="tab">${apr}</b><span>${apr === 1 ? 'pedido esperando' : 'pedidos esperando'} ${ehNeidson() || eu.quem ? 'sua aprovação' : 'aprovação'}</span></span>
+      <span class="rod">${and} em andamento<span class="seta">${ICONES.seta}</span></span></button>
+    <button class="pdir ad ${ehNeidson() && ad ? 'quente' : ''}" id="porta-ad"><span class="topo"><span class="ic">${ICONE_DINHEIRO}</span><span class="rot">Adiantamentos Onfly</span></span>
+      <span class="num"><b class="tab">${ad}</b><span>${ehNeidson() ? (ad === 1 ? 'adiantamento esperando sua aprovação' : 'adiantamentos esperando sua aprovação') : (ad === 1 ? 'adiantamento esperando o Neidson' : 'adiantamentos esperando o Neidson')}</span></span>
+      <span class="rod">${ad ? `${reais(c.valor_aprovar)} para aprovar · ` : ''}semana de ${diaMes(c.semana || '')}: ${c.aprovados || 0} aprovados${c.faltam ? ` · ${c.faltam} sem resposta` : ''}<span class="seta">${ICONES.seta}</span></span></button>
+  </div>`;
+}
+const ICONE_AMOSTRA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3h6M10 3v4.5L5.5 17a2.5 2.5 0 0 0 2.2 3.7h8.6a2.5 2.5 0 0 0 2.2-3.7L14 7.5V3"/><path d="M7.5 14h9"/></svg>';
+const ICONE_DINHEIRO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>';
 async function atualizarVisao() { try { todas = await chamar('solicitacoes'); desenharNumsVG(); desenharGradeVG(); } catch (e) { /* tenta de novo depois */ } }
 function desenharNumsVG() {
   const box = $('#vg-nums'); if (!box) return;

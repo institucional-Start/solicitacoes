@@ -789,8 +789,12 @@ async function rota(req, env, partes) {
   // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
   if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
     exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
-    const r = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar FROM adiant").first();
-    return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, semana: semanaAlvo() });
+    const r = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar, SUM(CASE WHEN status='conferido' THEN COALESCE(sup_valor, total) ELSE 0 END) valor_aprovar FROM adiant").first();
+    const sem = semanaAlvo();
+    const w = await db.prepare("SELECT SUM(status='aprovado') aprovados, SUM(CASE WHEN status='aprovado' THEN COALESCE(dir_valor, sup_valor, total) ELSE 0 END) valor_aprovado, COUNT(*) respostas FROM adiant WHERE semana=?").bind(sem).first();
+    const nt = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM'").first();
+    return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem,
+      aprovados: w.aprovados || 0, valor_aprovado: w.valor_aprovado || 0, faltam: Math.max(0, (nt.n || 0) - (w.respostas || 0)) });
   }
   // equipe marca férias/atestado/folga para quem avisou por fora
   if (r0 === 'adiant' && r1 === 'nao-precisa' && m === 'POST') {

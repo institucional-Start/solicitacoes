@@ -1253,3 +1253,26 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 }
 @media (max-width:640px){.ad-kp{grid-template-columns:repeat(2,1fr)}.ad-cmp{grid-template-columns:1fr}.ad-lin{grid-template-columns:1fr 8rem}}
 .porta.sup .ic{background:rgba(91,58,168,.1);color:#5b3aa8}
+/* diretoria: amostras e adiantamentos lado a lado, com destaque */
+.portas-dir{display:grid;grid-template-columns:1fr 1fr;gap:.8rem;max-width:56rem;margin-top:.4rem}
+.pdir{text-align:left;border-radius:1.5rem;padding:1.1rem 1.2rem;display:flex;flex-direction:column;gap:.7rem;background:#fff;box-shadow:0 0 0 1px var(--line),0 12px 28px rgba(11,22,51,.08);transition:transform .25s var(--mola),box-shadow .25s}
+.pdir:hover{transform:translateY(-2px);box-shadow:0 0 0 2px #1d4fae,0 16px 32px rgba(11,22,51,.12)}
+.pdir .topo{display:flex;align-items:center;gap:.65rem}
+.pdir .ic{width:2.6rem;height:2.6rem;border-radius:.9rem;display:grid;place-items:center;background:rgba(29,79,174,.08);color:#1d4fae;flex:none}
+.pdir .ic svg{width:1.35rem;height:1.35rem}
+.pdir .rot{font-weight:600;font-size:1rem;color:var(--ink)}
+.pdir .num{display:flex;align-items:baseline;gap:.6rem}
+.pdir .num b{font-size:3rem;font-weight:600;line-height:1;letter-spacing:-.03em;color:var(--ink)}
+.pdir .num span{font-size:.92rem;color:rgba(17,17,17,.6);max-width:14rem;line-height:1.25}
+.pdir .rod{display:flex;align-items:center;gap:.6rem;font-size:.8rem;color:rgba(17,17,17,.55);border-top:1px solid var(--line);padding-top:.6rem}
+.pdir .seta{margin-left:auto;width:2rem;height:2rem;border-radius:9999px;background:var(--ink);color:#fff;display:grid;place-items:center;flex:none}
+.pdir .seta svg{width:.85rem;height:.85rem}
+.pdir.am.quente{box-shadow:0 0 0 2px var(--amarelo),0 14px 30px rgba(217,173,0,.2)}
+.pdir.ad{background:var(--ink);box-shadow:0 16px 34px rgba(11,22,51,.28)}
+.pdir.ad .ic{background:rgba(245,197,24,.15);color:var(--amarelo)}
+.pdir.ad .rot,.pdir.ad .num b{color:#fff}.pdir.ad .num span{color:rgba(255,255,255,.7)}
+.pdir.ad .rod{color:rgba(255,255,255,.6);border-top-color:rgba(255,255,255,.15)}
+.pdir.ad .seta{background:var(--amarelo);color:var(--ink)}
+.pdir.ad.quente .num b{color:var(--amarelo)}
+.pdir.ad.quente{box-shadow:0 0 0 2px var(--amarelo),0 16px 34px rgba(11,22,51,.3)}
+@media (max-width:767px){.portas-dir{grid-template-columns:1fr}.pdir .num b{font-size:2.4rem}}
