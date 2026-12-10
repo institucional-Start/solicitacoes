@@ -45,7 +45,36 @@ function statusPedido(stCif, stFolder, aprovado, arte) {
   if (arte && arte !== 'sala' && !aprovado) return arte === 'aprov_modelo' ? 'aguardando_aprovacao' : 'aguardando_lancamento';
   return statusGeral(stCif, stFolder, aprovado);
 }
-const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao', 'brinde'];
+const FINALIDADES = ['teste', 'prospeccao', 'demonstracao', 'reposicao', 'manutencao', 'brinde'];
+const FIN_PECA = ['pecas', 'manutencao']; // peças: instalação/troca ou manutenção
+const BRINDE_OCASIAO = { visita: 'Visita ao cliente', treinamento: 'Treinamento', evento: 'Evento Start', workshop: 'Workshop', feira: 'Feira' };
+const BRINDE_PORTE = { ate20: 'Até 20 funcionários', '20a100': '20 a 100 funcionários', mais100: 'Mais de 100 funcionários' };
+// avisos de pedido repetido (dias por categoria; 0 = desligado) e brinde acima do público (itens por pessoa)
+const REGRAS_PADRAO = { ferramenta: 180, camiseta: 180, epi: 60, amostra: 30, peca: 30, brinde_por_pessoa: 1 };
+async function regrasAviso(db) {
+  const r = await db.prepare("SELECT valor FROM config WHERE chave='regras_aviso'").first();
+  let v = {}; try { v = r ? JSON.parse(r.valor) : {}; } catch {}
+  const out = { ...REGRAS_PADRAO };
+  for (const k of Object.keys(REGRAS_PADRAO)) if (Number.isFinite(Number(v[k])) && Number(v[k]) >= 0) out[k] = Number(v[k]);
+  return out;
+}
+const nnRep = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+// mesmo item para o aviso de repetido: mesma categoria e produto (código ou nome); camiseta no mesmo modelo e tamanho; amostra e peça no mesmo cliente
+function chaveRep(it, c) {
+  const cat = it.categoria || 'amostra';
+  let k = cat + '|' + (parseInt(it.cod_produto, 10) ? 'c' + parseInt(it.cod_produto, 10) : 'd' + nnRep(it.descricao));
+  if (cat === 'camiseta') k += '|' + (it.modelo || 'polo_start') + '|' + (it.tamanho || '');
+  if (cat === 'amostra' || cat === 'peca') k += '|' + (txt(c.cod_cliente) ? 'k' + txt(c.cod_cliente) : 'n' + nnRep(c.nome_cliente));
+  return k;
+}
+// unidades de um item de brinde: caixa conta as unidades de dentro (4X5L = 4)
+function unidadesItem(it) {
+  const q = Number(it.qtd) || 0;
+  if (it.unidade !== 'CX') return q;
+  const m = String(it.descricao || '').toUpperCase().match(/\b(\d+)\s*X\s*\d/);
+  return q * (m ? parseInt(m[1], 10) : 1);
+}
+const dataUTC = (s) => Date.parse(String(s || '').replace(' ', 'T') + (String(s || '').includes('Z') ? '' : 'Z'));
 // tipos de pedido (um tipo por pedido) e as categorias de item que cada um aceita
 const TIPOS_PED = { amostra: ['amostra'], peca: ['peca'], divulgacao: ['banner', 'adesivo'], material: ['camiseta', 'epi'], ferramenta: ['ferramenta'] };
 const FIN_TIPO = { peca: 'pecas', divulgacao: 'divulgacao', material: 'uso_proprio', ferramenta: 'uso_proprio' };
@@ -152,10 +181,11 @@ async function garantirEsquema(db) {
   for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev', 'imprimir', 'trava']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
   if (!sc.includes('estoque_baixado')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN estoque_baixado INTEGER DEFAULT 0'));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
-  for (const c of ['cnpj', 'contato', 'telefone', 'feedback']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
+  for (const c of ['cnpj', 'contato', 'telefone', 'feedback', 'brinde_ocasiao', 'brinde_porte']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
+  for (const c of ['brinde_pessoas', 'brinde_un']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} INTEGER`));
   if (alt.length) await db.batch(alt);
   const ic = (await db.prepare('PRAGMA table_info(sol_itens)').all()).results.map((c) => c.name);
-  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT', estoque_chave: 'TEXT', estoque: 'TEXT' };
+  const novasIt = { categoria: "TEXT NOT NULL DEFAULT 'amostra'", fornecedor: 'TEXT', tamanho: 'TEXT', detalhe: 'TEXT', modelo: 'TEXT', estoque_chave: 'TEXT', estoque: 'TEXT', repetido: 'TEXT' };
   const altIt = Object.entries(novasIt).filter(([c]) => !ic.includes(c)).map(([c, t]) => db.prepare(`ALTER TABLE sol_itens ADD COLUMN ${c} ${t}`));
   if (altIt.length) await db.batch(altIt);
   if (!ic.includes('envio')) {
@@ -615,6 +645,43 @@ async function rota(req, env, partes) {
     if (!r.ok) falha('O Resend não aceitou o envio: ' + String(r.erro || '').slice(0, 200));
     return json({ ok: true });
   }
+  // regras dos avisos (pedido repetido e brinde): todos leem, só o administrador muda
+  if (r0 === 'config' && r1 === 'regras' && !r2 && m === 'GET') { exigir(user); return json(await regrasAviso(db)); }
+  if (r0 === 'config' && r1 === 'regras' && !r2 && m === 'POST') {
+    exigir(user, 'admin');
+    const v = {};
+    for (const k of Object.keys(REGRAS_PADRAO)) {
+      const n = Number(String(corpo[k] ?? '').replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0 || n > (k === 'brinde_por_pessoa' ? 100 : 3650)) falha('Valor inválido em ' + k + '.');
+      v[k] = k === 'brinde_por_pessoa' ? Math.round(n * 10) / 10 : Math.round(n);
+    }
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('regras_aviso', ?)").bind(JSON.stringify(v)).run();
+    return json({ ok: true, regras: v });
+  }
+  // histórico do técnico: tudo o que ele pediu, totais por grupo e a média dos outros técnicos (o técnico só vê o dele)
+  if (r0 === 'historico-tecnico' && m === 'GET') {
+    const papel = exigir(user);
+    const tid = papel === 'tecnico' ? user.id : parseInt(url.searchParams.get('tecnico'), 10) || 0;
+    const tec = await db.prepare('SELECT id, cod, nome, cidade, regiao, papel FROM tecnicos WHERE id=?').bind(tid).first();
+    if (!tec) falha('Técnico não encontrado.', 404);
+    const dias = Math.max(0, Math.min(3650, parseInt(url.searchParams.get('dias'), 10) || 0));
+    const per = dias ? `AND s.criado_em >= datetime('now', '-${dias} days')` : '';
+    const grupoSQL = `CASE WHEN COALESCE(i.categoria,'amostra')='amostra' AND c.finalidade='brinde' THEN 'brinde' WHEN COALESCE(i.categoria,'amostra') IN ('banner','adesivo') THEN 'divulgacao' ELSE COALESCE(i.categoria,'amostra') END`;
+    const [its, tot, nt] = await db.batch([
+      db.prepare(`SELECT s.id sid, s.criado_em, s.status, s.tipo, ${grupoSQL} grupo, COALESCE(i.categoria,'amostra') categoria, i.cod_produto, i.descricao, i.qtd, i.unidade, i.tamanho, i.modelo, i.repetido,
+          c.finalidade, c.cod_cliente, c.nome_cliente, c.brinde_ocasiao, c.brinde_pessoas
+        FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id JOIN sol_clientes c ON c.id=i.cliente_id
+        WHERE s.tecnico_id=? ${per} ORDER BY s.id DESC, i.id LIMIT 1500`).bind(tid),
+      db.prepare(`SELECT s.tecnico_id t, ${grupoSQL} grupo, SUM(i.qtd) q FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id JOIN sol_clientes c ON c.id=i.cliente_id
+        WHERE s.status NOT IN ('recusado','cancelado') ${per} GROUP BY s.tecnico_id, grupo`),
+      db.prepare(`SELECT COUNT(DISTINCT s.tecnico_id) n FROM solicitacoes s WHERE s.status NOT IN ('recusado','cancelado') ${per}`),
+    ]);
+    const n = (nt.results[0] && nt.results[0].n) || 0, medias = {}, meus = {};
+    for (const r of tot.results) { medias[r.grupo] = (medias[r.grupo] || 0) + Number(r.q); if (r.t === tid) meus[r.grupo] = Number(r.q); }
+    for (const g of Object.keys(medias)) medias[g] = n ? Math.round((medias[g] / n) * 10) / 10 : 0;
+    its.results.forEach((x) => { x.repetido = lerJson(x.repetido); });
+    return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO });
+  }
   // produtos/peças que o técnico mais pede (sugestões na busca)
   if (r0 === 'mais-pedidos' && m === 'GET') {
     const papel = exigir(user);
@@ -643,7 +710,8 @@ async function rota(req, env, partes) {
     if (SEM_CLIENTE.includes(tipo)) { // EPI's, camisetas e ferramentas são do próprio técnico: sem cliente
       const itens = clientes.flatMap((c) => (Array.isArray(c.itens) ? c.itens : []));
       clientes = [{ cod_cliente: '', nome_cliente: 'USO PRÓPRIO DO TÉCNICO', cidade: '', finalidade: 'uso_proprio', data_teste: new Date().toISOString().slice(0, 10), motivo: txt(corpo.motivo, 500), itens, sem_cadastro: true, proprio: true }];
-    } else if (FIN_TIPO[tipo]) clientes.forEach((c) => (c.finalidade = FIN_TIPO[tipo]));
+    } else if (tipo === 'peca') clientes.forEach((c) => (c.finalidade = FIN_PECA.includes(c.finalidade) ? c.finalidade : 'pecas'));
+    else if (FIN_TIPO[tipo]) clientes.forEach((c) => (c.finalidade = FIN_TIPO[tipo]));
     if (!clientes.length) falha('Adicione pelo menos um cliente.');
     clientes.forEach((c, i) => {
       const n = c.proprio ? '' : `Cliente ${i + 1}: `;
@@ -653,6 +721,12 @@ async function rota(req, env, partes) {
       if (!txt(c.nome_cliente)) falha(n + 'informe o nome do cliente.');
       if (!c.sem_cadastro && !/^\d+$/.test(txt(c.cod_cliente))) falha(n + 'informe o código do cliente (ou marque "cliente sem cadastro").');
       if (![...FINALIDADES, 'pecas', 'divulgacao'].includes(c.finalidade)) falha(n + 'escolha a finalidade.');
+      if (c.finalidade === 'brinde') {
+        if (!BRINDE_OCASIAO[c.brinde_ocasiao]) falha(n + 'escolha a ocasião do brinde.');
+        c.brinde_pessoas = parseInt(c.brinde_pessoas, 10);
+        if (!(c.brinde_pessoas > 0 && c.brinde_pessoas <= 100000)) falha(n + 'informe quantas pessoas vão receber o brinde.');
+        if (!BRINDE_PORTE[c.brinde_porte]) falha(n + 'escolha o tamanho da empresa.');
+      }
       if ((tipo === 'divulgacao' || c.finalidade === 'brinde') && !dataValida(c.data_teste)) c.data_teste = ''; // banners/adesivos e brinde: data opcional
       else if (!dataValida(c.data_teste)) falha(n + 'informe a data.');
       if (!txt(c.motivo)) falha(n + (c.finalidade === 'brinde' ? 'conte para que é o brinde.' : tipo === 'amostra' ? 'conte por que esse teste vai ser feito.' : 'conte o motivo do pedido.'));
@@ -686,6 +760,25 @@ async function rota(req, env, partes) {
       const e = await db.prepare('SELECT chave, nome, categoria FROM estoque_itens WHERE chave=? AND ativo=1').bind(String(it.estoque_chave)).first();
       if (!e || e.categoria !== it.categoria) delete it.estoque_chave; else it.descricao = e.nome;
     }
+    // pedido repetido: o mesmo item pedido pelo técnico dentro do prazo da categoria (só avisa, não bloqueia)
+    {
+      const RG = await regrasAviso(db);
+      const maxDias = Math.max(0, ...['ferramenta', 'camiseta', 'epi', 'amostra', 'peca'].map((k) => RG[k] || 0));
+      if (maxDias > 0) {
+        const ant = (await db.prepare(`SELECT i.cod_produto, i.descricao, i.categoria, i.modelo, i.tamanho, i.qtd, i.unidade, c.cod_cliente, c.nome_cliente, s.id sid, s.criado_em
+          FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id JOIN sol_clientes c ON c.id=i.cliente_id
+          WHERE s.tecnico_id=? AND s.status NOT IN ('recusado','cancelado') AND s.criado_em >= datetime('now', ?) ORDER BY s.id DESC LIMIT 2000`).bind(tec.id, `-${maxDias} days`).all()).results;
+        const agora = Date.now();
+        for (const c of clientes) for (const it of c.itens) {
+          const dias = RG[it.categoria || 'amostra'] || 0;
+          if (!dias) continue;
+          const k = chaveRep(it, c), vistos = new Set();
+          const iguais = ant.filter((a) => agora - dataUTC(a.criado_em) <= dias * 864e5 && chaveRep(a, a) === k && !vistos.has(a.sid) && vistos.add(a.sid));
+          if (iguais.length) it.repetido = JSON.stringify(iguais.slice(0, 6).map((a) => ({ id: a.sid, em: a.criado_em, qtd: Number(a.qtd), un: a.unidade })));
+        }
+      }
+    }
+    for (const c of clientes) if (c.finalidade === 'brinde') c.brinde_un = c.itens.reduce((a, it) => a + unidadesItem(it), 0);
     // banners e adesivos juntos: o site divide em dois pedidos (o banner segue como Folder normal; o adesivo passa pela arte e pela gráfica)
     const grupos = [];
     if (tipo === 'divulgacao' && clientes.some((c) => c.itens.some((it) => it.categoria === 'adesivo' && !it.estoque_chave))) { // adesivo pronto da sala não passa pela arte
@@ -705,9 +798,11 @@ async function rota(req, env, partes) {
         .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, grupo.arte, id).run();
       try {
         for (const c of clientes) {
-          const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo, cnpj, contato, telefone) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+          const br = c.finalidade === 'brinde';
+          const rc = await db.prepare(`INSERT INTO sol_clientes (solicitacao_id, cod_cliente, nome_cliente, cidade, finalidade, data_teste, motivo, cnpj, contato, telefone, brinde_ocasiao, brinde_pessoas, brinde_porte, brinde_un) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(id, c.sem_cadastro ? '' : txt(c.cod_cliente, 12), txt(c.nome_cliente, 120), txt(c.cidade, 80), c.finalidade, c.data_teste, txt(c.motivo, 500),
-              c.sem_cadastro ? txt(c.cnpj, 20) || null : null, c.sem_cadastro ? txt(c.contato, 80) || null : null, c.sem_cadastro ? txt(c.telefone, 30) || null : null).run();
+              c.sem_cadastro ? txt(c.cnpj, 20) || null : null, c.sem_cadastro ? txt(c.contato, 80) || null : null, c.sem_cadastro ? txt(c.telefone, 30) || null : null,
+              br ? c.brinde_ocasiao : null, br ? c.brinde_pessoas : null, br ? c.brinde_porte : null, br ? c.brinde_un : null).run();
           // cliente sem cadastro (prospecção): guarda os dados para sugerir da próxima vez
           if (c.sem_cadastro && !c.proprio && txt(c.nome_cliente)) {
             const nm = txt(c.nome_cliente, 120).toUpperCase();
@@ -720,10 +815,10 @@ async function rota(req, env, partes) {
           const cid = rc.meta.last_row_id;
           if (!c.sem_cadastro && c.cliente_novo && /^\d+$/.test(txt(c.cod_cliente)) && txt(c.nome_cliente))
             await db.prepare('INSERT OR IGNORE INTO clientes_extra (cod, nome, origem) VALUES (?,?,?)').bind(txt(c.cod_cliente, 12), txt(c.nome_cliente, 120).toUpperCase(), tec.nome).run();
-          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo, estoque_chave) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          await db.batch(c.itens.slice(0, 60).map((it) => db.prepare(`INSERT INTO sol_itens (solicitacao_id, cliente_id, cod_produto, descricao, qtd, unidade, fora_catalogo, envio, categoria, fornecedor, tamanho, detalhe, modelo, estoque_chave, repetido) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(id, cid, parseInt(it.cod_produto, 10) || null, txt(it.descricao, 150).toUpperCase(), Number(it.qtd), it.unidade, it.fora_catalogo ? 1 : 0,
               envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto), it.categoria || 'amostra', txt(it.fornecedor, 30) || null, it.categoria === 'camiseta' ? it.tamanho : null, txt(it.detalhe, 300) || null, it.categoria === 'camiseta' ? it.modelo : null,
-              chaveDoItem({ ...it, envio: envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto) }))));
+              chaveDoItem({ ...it, envio: envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto) }), it.repetido || null)));
         }
         await historico(db, id, quem, 'Solicitação criada', grupos.length > 1 ? (grupo.arte ? 'Parte dos adesivos (o pedido foi dividido: banners e adesivos andam separados)' : 'Parte dos banners (o pedido foi dividido: banners e adesivos andam separados)') : null).run();
       } catch (e) {
@@ -735,6 +830,7 @@ async function rota(req, env, partes) {
         const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
         for (const c of clientes) {
           linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
+          if (c.finalidade === 'brinde') linhas.push(`<b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas`);
           for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}`);
         }
         if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
@@ -760,7 +856,12 @@ async function rota(req, env, partes) {
     }
     const dias = parseInt(url.searchParams.get('dias'), 10);
     if (dias) { where.push(`s.criado_em > datetime('now', ?)`); args.push(`-${dias} days`); }
+    const porPessoa = (await regrasAviso(db)).brinde_por_pessoa;
     const sql = `SELECT s.*,
+        (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id AND i.repetido IS NOT NULL) n_rep,
+        (SELECT SUM(c.brinde_pessoas) FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.finalidade='brinde') b_pessoas,
+        (SELECT SUM(c.brinde_un) FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.finalidade='brinde') b_un,
+        (SELECT COUNT(*) FROM sol_clientes c WHERE c.solicitacao_id=s.id AND c.finalidade='brinde' AND ? > 0 AND c.brinde_pessoas > 0 AND c.brinde_un > c.brinde_pessoas * ?) n_brinde_acima,
         (SELECT GROUP_CONCAT(c.nome_cliente, ' • ') FROM sol_clientes c WHERE c.solicitacao_id=s.id) clientes,
         (SELECT MIN(c.data_teste) FROM sol_clientes c WHERE c.solicitacao_id=s.id) primeira_data_teste,
         (SELECT COUNT(*) FROM sol_itens i WHERE i.solicitacao_id=s.id) n_itens,
@@ -776,7 +877,7 @@ async function rota(req, env, partes) {
         (SELECT a.texto || '¦' || a.quem FROM avisos a WHERE a.solicitacao_id=s.id AND a.tipo='comentario' ORDER BY a.id DESC LIMIT 1) ult_coment,
         t.regiao, t.plt_cod, t.papel, t.retira_local
       FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`;
-    const r = await db.prepare(sql).bind(...args).all();
+    const r = await db.prepare(sql).bind(porPessoa, porPessoa, ...args).all();
     // comentários dos diretores são só da equipe: o técnico não recebe
     r.results.forEach((x) => { delete x.trava; if (papel === 'tecnico') { delete x.n_coment; delete x.ult_coment; } });
     return json(r.results);
@@ -817,6 +918,7 @@ async function rota(req, env, partes) {
         i.est = { item_id: e.id, un_caixa: e.un_caixa, na_sala: e.qtd_sala, disponivel: e.qtd_sala - e.reservado, reservado: r('reservado'), baixado: r('baixado') };
       });
     }
+    it.results.forEach((i) => { i.repetido = lerJson(i.repetido); });
     const clientes = cl.results.map((c) => ({ ...c, feedback: lerJson(c.feedback), itens: it.results.filter((i) => i.cliente_id === c.id) }));
     const base = { ...s, entrega_cif: lerJson(s.entrega_cif), entrega_folder: lerJson(s.entrega_folder), contestacao: lerJson(s.contestacao), fob: lerJson(s.fob), imprimir: lerJson(s.imprimir),
       podeImprimir: papel === 'diretor' && user.quem === PEDE_IMPRESSAO && !!s.st_cif,

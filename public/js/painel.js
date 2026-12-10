@@ -23,7 +23,7 @@ function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirad
 function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (ehDiretor()) return [
-    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' },
+    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'historico', rot: 'Histórico dos técnicos' },
     { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
     { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
@@ -31,6 +31,7 @@ function ITENS() {
   return [
     { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' },
     ...(ehEquipe() ? [{ id: '__lancar', rot: 'Lançar para técnico' }, { id: 'estoque', rot: 'Estoque da Sala' }, { id: 'tecnicos', rot: 'Técnicos' }] : []),
+    { id: 'historico', rot: 'Histórico' },
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
     { id: '__senha', rot: 'Minha senha', soMenu: true },
@@ -62,6 +63,7 @@ function irPara(aba) {
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
   if (aba === 'estoque') telaEstoque();
+  if (aba === 'historico') telaHistorico();
 }
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
 function acoesUsuario() {
@@ -208,6 +210,7 @@ async function telaSolicitacoes() {
   if (ehDiretor()) return telaVisao();
   if (!filtroSt) filtroSt = 'ativos';
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
+  carregarRegras();
   const primeiro = (eu.nome || '').split(' ')[0];
   const semDono = todas.filter((s) => s.status === 'aguardando_lancamento').length;
   const andamento = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length;
@@ -355,6 +358,7 @@ function irParaGrade() { const g = $('#vg-sec'); if (g) rolarPara(g); }
 async function telaVisao() {
   if (!eu.quem) return telaQuem();
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
+  carregarRegras();
   const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, apr = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (!filtroVG) filtroVG = apr ? 'aprovar' : 'andamento';
   const nome = (quemAgora() || '').split(' ')[0];
@@ -420,6 +424,7 @@ function cardVG(s) {
     <div class="cli">${s.tipo === 'material' || s.tipo === 'ferramenta' ? 'Para o próprio técnico' : `<b>${esc(s.clientes || '')}</b>${fins ? ' · ' + esc(fins) : ''}`}</div>
     <div class="its">${its.join('<br>')}${s.n_itens > its.length ? `<small>+ ${s.n_itens - its.length} ${s.n_itens - its.length === 1 ? 'item' : 'itens'}</small>` : ''}</div>
     ${s.contestacao ? '<div class="faixa-cont">⚠ O técnico contestou o espelho</div>' : ''}
+    ${alertasHTML(s)}
     ${ult ? `<div class="coment"><b>💬 ${esc(ult[1])}:</b> ${esc(ult[0])}${s.n_coment > 1 ? ` <small>(+${s.n_coment - 1})</small>` : ''}</div>` : ''}
     ${['recusado', 'cancelado'].includes(s.status) ? '' : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>`}
     <div class="etp"><span>${esc(etapaVG(s))}${s.status === 'concluido' && s.tipo === 'amostra' ? (fb.length ? ` · <b class="fb-${fb[0].r}">${fb[0].r === 'aprovado' ? '✓ Teste aprovado' : '✕ Não aprovado'} ${'★'.repeat(fb[0].n)}</b>` : s.fb_faltam ? ' · aguardando feedback' : '') : ''}</span><span>${['recusado', 'cancelado'].includes(s.status) ? '' : n + '/5'}</span></div>
@@ -507,7 +512,7 @@ function linhaPainel(s, i) {
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
-      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
+      <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${alertasHTML(s)}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
       ${etapas ? `<div class="meta">${etapas}</div>` : ''}</div>
     <div class="lado">${badge(s.status)}
@@ -832,7 +837,7 @@ function desenharDetalhe(s) {
         ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${avisosPedidoHTML(s)}
       <div class="grade">
-        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}</div></div>
+        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}<br><button type="button" class="link-sub" data-hist style="padding:0">Ver histórico do técnico →</button></div></div>
         ${t.gm ? `<div class="campo"><div class="rot">GM</div><div class="val">${esc(t.gm)}</div></div>` : ''}
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
         <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando a diretoria'}</div></div>
@@ -853,6 +858,7 @@ function desenharDetalhe(s) {
       ${historicoHTML(s.historico)}
       ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
   $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+  ligarHist(s, c);
   ligarAndamento(s, c);
   ligarSeparacao(s, c);
   ligarEstoqueSala(s, c);
@@ -873,7 +879,7 @@ function desenharDetalheVisao(s) {
   const c = colocarNoModal(s.id, esc(s.tecnico_nome), `
     <div class="vg-det">
       <div class="vg-esq">
-        <div class="sub" style="margin-bottom:.75rem">#${s.id} · ${ROT_TIPO(s.tipo)} · feito ${fmtDataHora(s.criado_em)}${t.gm ? ' · GM ' + esc(t.gm) : ''}</div>
+        <div class="sub" style="margin-bottom:.75rem">#${s.id} · ${ROT_TIPO(s.tipo)} · feito ${fmtDataHora(s.criado_em)}${t.gm ? ' · GM ' + esc(t.gm) : ''} · <button type="button" class="link-sub" data-hist style="padding:0">Ver histórico do técnico →</button></div>
         <div class="bloco-vg"><h4>Andamento</h4>${['recusado', 'cancelado'].includes(s.status) ? `<p><b>${STATUS[s.status]}</b>${s.motivo_recusa ? ' — ' + esc(s.motivo_recusa) : ''}</p>` : `<div class="bar">${PASSOS_VG.map((_, i) => `<i class="${i < n ? 'f' : ''}"></i>`).join('')}</div>
           <div class="etp"><span>${esc(etapaVG(s))}</span><span>${n}/5</span></div>`}
           ${s.aprovado_por ? `<p class="sub" style="margin-top:.4rem">Aprovado por ${esc(s.aprovado_por)} · ${fmtDataHora(s.aprovado_em)}</p>` : ''}
@@ -897,6 +903,7 @@ function desenharDetalheVisao(s) {
     ${barraAprovacaoHTML(s)}`, ROT_TIPO(s.tipo));
   $('.modal', $('#modal')).classList.add('largo');
   $$('[data-a]', c).forEach((b) => (b.onclick = () => acao(s.id, b.dataset.a)));
+  ligarHist(s, c);
   ligarAndamento(s, c);
   $('#vg-com', c).onclick = async (e) => {
     const texto = $('#vg-txt', c).value.trim();
@@ -905,6 +912,51 @@ function desenharDetalheVisao(s) {
     try { await chamar(`solicitacoes/${s.id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto } }); cacheDet.delete(s.id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao(); abrirDetalhe(s.id); }
     catch (er) { tratarErro(er); b.disabled = false; }
   };
+}
+// ---------- avisos: pedido repetido e brinde acima do público ----------
+function carregarRegras() { chamar('config/regras').then((r) => { REGRAS = r; }).catch(() => {}); }
+function alertasHTML(s) {
+  const b = s.b_pessoas ? `${s.n_brinde_acima ? '⚠ Brinde acima do público' : 'Brinde'} · ${s.b_un} un. p/ ${s.b_pessoas} pessoas` : '';
+  return `${s.n_rep ? `<span class="tag-envio rep">⚠ Pedido repetido${s.n_rep > 1 ? ' · ' + s.n_rep + ' itens' : ''}</span>` : ''}${b ? `<span class="tag-envio brinde ${s.n_brinde_acima ? 'acima' : ''}">${b}</span>` : ''}`;
+}
+function ligarHist(s, c) { const b = $('[data-hist]', c); if (b) b.onclick = () => abrirHistTec(s.tecnico_id); }
+function abrirHistTec(tid) {
+  const corpo = abrirModal('Histórico do técnico', '<div id="hist-tec"></div>', { sobr: 'Histórico' });
+  $('.modal', $('#modal')).classList.add('largo');
+  montarHistTec($('#hist-tec', corpo), (dias) => chamar(`historico-tecnico?tecnico=${tid}&dias=${dias}`), (id) => abrirDetalhe(id));
+}
+let histTid = '';
+async function telaHistorico() {
+  paginaInterna('Acompanhamento', 'Histórico dos técnicos', 'Tudo o que cada técnico pediu, comparado com a média dos outros. Pedido repetido e brinde acima do público aparecem em destaque.', '',
+    `<div style="display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1.25rem"><select id="ht-tec" style="max-width:26rem;border-radius:9999px"><option value="">Escolha o técnico…</option></select></div>
+    <div id="ht-box"><p class="sub">Escolha um técnico para ver o histórico.</p></div>`);
+  let lista = [];
+  try { lista = await chamar('tecnicos-login'); } catch (e) { /* segue com quem já pediu */ }
+  const mapa = new Map(lista.map((t) => [t.id, t.nome]));
+  (todas || []).forEach((x) => { if (x.tecnico_id && !mapa.has(x.tecnico_id)) mapa.set(x.tecnico_id, x.tecnico_nome); });
+  const sel = $('#ht-tec');
+  sel.innerHTML += [...mapa].sort((a, b) => String(a[1]).localeCompare(String(b[1]))).map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
+  const abrir = () => { histTid = sel.value; if (!histTid) return; montarHistTec($('#ht-box'), (dias) => chamar(`historico-tecnico?tecnico=${histTid}&dias=${dias}`), (id) => abrirDetalhe(id)); };
+  sel.onchange = abrir;
+  if (histTid && mapa.has(+histTid)) { sel.value = histTid; abrir(); }
+}
+// regras dos avisos (só administrador)
+async function desenharCfgRegras() {
+  const box = $('#cfg-regras'); if (!box) return;
+  try {
+    const r = await chamar('config/regras');
+    const campo = (k, rot, suf) => `<div style="flex:0 0 11rem"><label>${rot}</label><div class="linha" style="gap:.4rem;align-items:center;flex-wrap:nowrap"><input type="number" min="0" step="${k === 'brinde_por_pessoa' ? '0.5' : '1'}" id="rg-${k}" value="${r[k]}" style="max-width:6rem"><span class="sub">${suf}</span></div></div>`;
+    box.innerHTML = `<div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div>
+      <p class="sub">Quando o técnico pede de novo o mesmo item dentro do prazo, ele vê um aviso e o pedido chega com o selo <b>Pedido repetido</b>. Nada é bloqueado. Coloque <b>0</b> para desligar uma categoria. Amostra e peça contam no mesmo cliente.</p>
+      <form id="f-rg"><div class="linha">${campo('ferramenta', 'Ferramenta', 'dias')}${campo('camiseta', 'Camiseta', 'dias')}${campo('epi', "EPI", 'dias')}${campo('amostra', 'Amostra', 'dias')}${campo('peca', 'Peça', 'dias')}</div>
+      <div class="linha">${campo('brinde_por_pessoa', 'Brinde: aviso acima de', 'por pessoa')}</div>
+      <div class="acoes">${pilula('Salvar regras', { tipo: 'submit', cls: 'escura peq' })}</div></form>`;
+    $('#f-rg', box).onsubmit = async (e) => {
+      e.preventDefault();
+      const corpo = Object.fromEntries(Object.keys(r).map((k) => [k, $('#rg-' + k, box).value]));
+      try { const x = await chamar('config/regras', { metodo: 'POST', corpo }); REGRAS = x.regras; toast('Regras dos avisos salvas.', 'ok'); desenharCfgRegras(); } catch (er) { tratarErro(er); }
+    };
+  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar as regras dos avisos.</p>'; }
 }
 async function exportar() {
   try {
@@ -1215,6 +1267,7 @@ async function telaUsuarios() {
   paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da diretoria (o Spini e o Neidson entram com a mesma senha para aprovar e acompanhar).', '',
     `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da diretoria</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
+    <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
@@ -1223,7 +1276,7 @@ async function telaUsuarios() {
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
-  desenharCfgEmail(); desenharCfgVisao();
+  desenharCfgEmail(); desenharCfgVisao(); desenharCfgRegras();
   ligarMostrarSenha($('#f-u'));
   $('#f-u').onsubmit = async (e) => {
     e.preventDefault();
