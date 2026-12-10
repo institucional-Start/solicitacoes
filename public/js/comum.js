@@ -613,6 +613,27 @@ function paraQueHist(x) {
   const b = x.finalidade === 'brinde' && x.brinde_ocasiao ? ` · ${BRINDE_OCASIAO[x.brinde_ocasiao] || ''} · ${x.brinde_pessoas} pessoas` : '';
   return `${ROT_FIN(x.finalidade)}${b}${x.nome_cliente ? ' · ' + x.nome_cliente : ''}`;
 }
+// cartão aberto: os itens do grupo juntados por item (quanto no total, em quantos pedidos e quais pedidos)
+function painelGrupoHist(d, g, fora) {
+  const rot = (GRUPOS_HIST.find((x) => x[0] === g) || [])[1] || '';
+  const its = d.itens.filter((x) => x.grupo === g);
+  const mapa = new Map();
+  for (const x of its) {
+    const k = nomeItemHist(x).toUpperCase();
+    if (!mapa.has(k)) mapa.set(k, { nome: nomeItemHist(x), cat: x.categoria, un: rotUnidade(x), qtd: 0, ped: [], rep: false });
+    const m = mapa.get(k);
+    if (!fora(x)) { m.qtd += Number(x.qtd) || 0; if (x.repetido) m.rep = true; }
+    m.ped.push(x);
+  }
+  const grupos = [...mapa.values()].sort((a, b) => b.qtd - a.qtd || b.ped.length - a.ped.length);
+  const nPed = new Set(its.filter((x) => !fora(x)).map((x) => x.sid)).size;
+  return `<div class="ht-exp"><div class="ht-exp-cab"><b>${esc(rot)}</b><span class="sub">${grupos.length} ${grupos.length === 1 ? 'item' : 'itens diferentes'} · ${nPed} ${nPed === 1 ? 'pedido' : 'pedidos'}</span><button type="button" class="link-sub" data-hg="${g}">Fechar</button></div>
+    ${grupos.map((m) => `<div class="ht-it ${m.rep ? 'rep' : ''}">
+      <div class="ht-it-cab"><span class="n">${esc(m.nome)}${m.rep ? ' <b class="urgente">⚠ repetido</b>' : ''}</span><span class="q"><b>${fmtNum(m.qtd)}</b> ${esc(m.un)} · ${m.ped.length} ${m.ped.length === 1 ? 'pedido' : 'pedidos'}</span></div>
+      <div class="ht-peds">${m.ped.map((x) => `<button type="button" class="ht-ped ${fora(x) ? 'fora' : ''} ${x.repetido && !fora(x) ? 'rep' : ''}" data-hp="${x.sid}" title="${esc(paraQueHist(x))}"><b>#${x.sid}</b> ${fmtData(x.criado_em).slice(0, 5)} · ${fmtQtd(x.qtd)} ${esc(rotUnidade(x))}${x.nome_cliente && x.finalidade !== 'uso_proprio' ? ' · ' + esc(x.nome_cliente) : ''} <i>${esc(STATUS[x.status] || x.status)}</i></button>`).join('')}</div>
+      ${m.ped.filter((x) => x.motivo_rep && !fora(x)).map((x) => `<div class="rep-mot">#${x.sid} pediu de novo: ${esc(x.motivo_rep)}</div>`).join('')}
+    </div>`).join('')}</div>`;
+}
 // monta o histórico em "box": carregar(dias) busca os dados; abrirPedido(id) abre um pedido da lista
 function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
   const f = { dias: 365, grupo: '' };
@@ -625,12 +646,13 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
       ${proprio ? '' : `<div class="ht-cab"><h3>${esc(t.nome)}</h3><span class="sub">${[t.papel === 'GM' ? 'GM' : 'Técnico', t.cod, t.cidade, t.regiao ? 'Região ' + t.regiao : ''].filter(Boolean).map(esc).join(' · ')}</span></div>`}
       <div class="chips ht-f">${PERIODOS_HIST.map(([v, r]) => `<button type="button" class="chip ${f.dias === v ? 'ativo' : ''}" data-hd="${v}">${r}</button>`).join('')}</div>
       <div class="ht-kpis">${GRUPOS_HIST.map(([g, r]) => {
-        const v = d.totais[g] || 0, md = d.medias[g] || 0, alto = md > 0 && v >= 2 && v > md * 2;
-        return `<button type="button" class="ht-kpi ${alto ? 'alto' : ''} ${f.grupo === g ? 'ativo' : ''}" data-hg="${g}"><span class="c">${r}</span><span class="v">${fmtNum(v)}</span><span class="m">${alto ? fmtNum(v / md) + '× a média' : 'média'} (${fmtNum(md)})</span></button>`;
+        const v = d.totais[g] || 0, md = d.medias[g] || 0, alto = md > 0 && v >= 2 && v > md * 2, tem = d.itens.some((x) => x.grupo === g);
+        return `<button type="button" class="ht-kpi ${alto ? 'alto' : ''} ${f.grupo === g ? 'ativo' : ''} ${tem ? 'abre' : 'vazio'}" ${tem ? `data-hg="${g}"` : 'disabled'}><span class="c">${r}</span><span class="v">${fmtNum(v)}</span><span class="m">${alto ? fmtNum(v / md) + '× a média' : 'média'} (${fmtNum(md)})</span>${tem ? `<span class="abrir">${f.grupo === g ? 'Fechar ▴' : 'Ver itens ▾'}</span>` : ''}</button>`;
       }).join('')}</div>
+      ${f.grupo ? painelGrupoHist(d, f.grupo, fora) : ''}
       <p class="sub ht-nota">Quantidades somadas no período. A média é entre os ${d.n_tecnicos} técnicos que fizeram pedidos no período. Recusados e cancelados não entram nas contas.${nRep ? ` <b class="urgente">${nRep} ${nRep === 1 ? 'item repetido' : 'itens repetidos'}.</b>` : ''}${f.grupo ? ` <button type="button" class="link-sub" data-hg="">Ver tudo</button>` : ''}</p>
       ${(d.adiant || []).length && !f.grupo ? `<div class="ht-ad"><h4>Adiantamentos Onfly</h4>${d.adiant.map((x) => `<div class="ht-ad-l"><span class="d">Semana ${diaMes(x.semana)}</span><span class="c">${esc((x.cidades || []).join(', ') || '—')}</span><span class="v">${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}</span><span class="s">${stAdHTML(x)}</span></div>`).join('')}</div>` : ''}
-      <div class="ht-lista">${lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
+      <div class="ht-lista">${f.grupo ? '' : lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
         <div class="ht-l ${x.repetido && !fora(x) ? 'rep' : ''} ${fora(x) ? 'fora' : ''}" data-hp="${x.sid}" role="button" tabindex="0">
           <span class="d">${fmtData(x.criado_em)}</span><span class="p tab">#${x.sid}</span>
           <span class="i">${tagCat(x.grupo === 'brinde' ? '' : x.categoria)}${esc(nomeItemHist(x))}${x.repetido && !fora(x) ? ' <b class="urgente">⚠ repetido</b>' : ''}${x.motivo_rep && !fora(x) ? `<small class="rep-mot">Motivo: ${esc(x.motivo_rep)}</small>` : ''}</span>
@@ -639,6 +661,7 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
     $$('[data-hd]', box).forEach((b) => (b.onclick = () => { f.dias = +b.dataset.hd; buscar(); }));
     $$('[data-hg]', box).forEach((b) => (b.onclick = () => { f.grupo = f.grupo === b.dataset.hg ? '' : b.dataset.hg; desenhar(); }));
     $$('[data-hp]', box).forEach((el) => (el.onclick = () => abrirPedido(+el.dataset.hp)));
+    const pg = $('.ht-exp', box); if (pg) pg.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   const buscar = async () => {
     if (!d) box.innerHTML = '<p class="sub">Carregando o histórico…</p>';
