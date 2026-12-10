@@ -513,6 +513,11 @@ async function rota(req, env, partes) {
     if (!ok) user = null;
     else { user.papel = papelDe(ok); user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; delete user.quem; } // cargo trocado vale na hora
   }
+  // supervisor que entrou pelo login de técnico: vale enquanto ele continuar ativo e marcado como supervisor
+  if (user && user.t === 'sup') {
+    const ok = await db.prepare('SELECT 1 FROM tecnicos WHERE id=? AND ativo=1 AND eh_supervisor=1').bind(user.id).first();
+    if (!ok) user = null; else user.papel = 'supervisor';
+  }
   // técnico excluído ou desativado também perde o acesso na hora
   if (user && user.t === 'tec') {
     const ok = await db.prepare('SELECT 1 FROM tecnicos WHERE id=? AND ativo=1').bind(user.id).first();
@@ -612,6 +617,14 @@ async function rota(req, env, partes) {
     const quem = QUEM_DIRETOR.find((q) => q === corpo.quem);
     if (!quem) falha('Escolha Spini ou Neidson.');
     const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'diretor', quem, v: user.v };
+    return json({ token: await criarToken(env, dados, 12), usuario: dados });
+  }
+  // técnico marcado como supervisor: abre o painel do supervisor com o mesmo login (sem outra senha)
+  if (r0 === 'login' && r1 === 'supervisor' && m === 'POST') {
+    exigir(user, 'tecnico');
+    const t = await db.prepare('SELECT id, nome FROM tecnicos WHERE id=? AND ativo=1 AND eh_supervisor=1').bind(user.id).first();
+    if (!t) falha('Você não está marcado como supervisor.', 403);
+    const dados = { t: 'sup', id: t.id, nome: t.nome, papel: 'supervisor' };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
   // --- técnico: trocar PIN e clientes recentes ---
@@ -1620,7 +1633,7 @@ async function rota(req, env, partes) {
   // --- técnicos (cadastro) ---
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin');
-    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, (pin_hash IS NOT NULL) tem_pin,
+    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, (pin_hash IS NOT NULL) tem_pin,
       (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
   }
@@ -1750,6 +1763,7 @@ async function rota(req, env, partes) {
       .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
         c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
+    if (corpo.eh_supervisor !== undefined && user.papel === 'admin') await db.prepare('UPDATE tecnicos SET eh_supervisor=? WHERE id=?').bind(corpo.eh_supervisor && c.papel !== 'GM' ? 1 : 0, id).run();
     if (cod) await db.prepare('UPDATE solicitacoes SET tecnico_cod=? WHERE tecnico_id=?').bind(cod, id).run();
     return json({ ok: true });
   }

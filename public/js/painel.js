@@ -28,7 +28,7 @@ function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (ehSup()) return [
     { id: 'adiant', rot: 'Adiantamentos', cont: contAdiant.conferir || '' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' },
-    { id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__trocar', rot: 'Trocar de usuário', soMenu: true }, { id: '__sair', rot: 'Sair' },
+    ...(eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }] : [{ id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]), { id: '__sair', rot: 'Sair', soMenu: eu.t === 'sup' },
   ];
   if (ehDiretor()) return [
     { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? contAdiant.aprovar || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' },
@@ -55,6 +55,7 @@ function ir(id) {
   if (id === '__senha') return trocarSenha();
   if (id === '__sair') return sair();
   if (id === '__quem') return telaQuem();
+  if (id === '__tec') return (location.href = '/'); // supervisor volta para a área de técnico dele
   if (id === '__trocar') return trocarUsuario();
   if (id === '__todos') { filtroVG = 'todos'; if (abaAtual !== 'solicitacoes' || !$('#vg-grade')) { irPara('solicitacoes'); setTimeout(() => irParaGrade(), 300); } else { desenharGradeVG(); irParaGrade(); } return; }
   irPara(id);
@@ -80,6 +81,7 @@ const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', dire
 function acoesUsuario() {
   const trocar = { id: '__trocar', rot: '⇄ Trocar de usuário' };
   if (ehDiretor()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
+  if (eu && eu.t === 'sup') return [{ id: '__tec', rot: 'Voltar para a minha área de técnico' }, { id: '__sair', rot: 'Sair do painel' }];
   return [{ id: '__senha', rot: 'Trocar minha senha' }, trocar, { id: '__sair', rot: 'Sair' }];
 }
 // trocar de acesso sem sair: janelinha de login (equipe/administrador ou a senha da diretoria)
@@ -123,7 +125,7 @@ function ligar() {
 const rodape = () => ehSup() ? rodapeHTML({
   titulo: linhas(['Adiantamentos da semana', 'conferidos e registrados.'], 0, 100),
   botao: pilula('Ver adiantamentos', { id: 'rod-ad', cls: 'clara', seta: 'diag' }),
-  colunas: [{ t: 'Painel', l: [{ id: 'adiant', rot: 'Adiantamentos' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' }] }, { t: 'Conta', l: [{ id: '__senha', rot: 'Minha senha' }, { id: '__sair', rot: 'Sair' }] }],
+  colunas: [{ t: 'Painel', l: [{ id: 'adiant', rot: 'Adiantamentos' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' }] }, { t: 'Conta', l: eu && eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }, { id: '__sair', rot: 'Sair do painel' }] : [{ id: '__senha', rot: 'Minha senha' }, { id: '__sair', rot: 'Sair' }] }],
 }) : rodapeHTML({
   titulo: linhas(['Chegou pedido novo?', 'Aprove, lance e envie.'], 0, 100),
   botao: ehEquipe() ? pilula('Lançar para técnico', { id: 'rod-lancar', cls: 'clara', seta: 'diag' }) : pilula('Ver pendentes', { id: 'rod-pend', cls: 'clara', seta: 'diag' }),
@@ -1384,6 +1386,7 @@ function editarTecnico(t) {
       <div style="flex:0 0 8rem"><label>Horário</label><input type="text" inputmode="numeric" data-num="hora" id="t-hora" value="${esc(t.carga_horario || '')}" placeholder="12:00"></div></div>
     <label class="check"><input type="checkbox" id="t-ret" ${t.retira_local ? 'checked' : ''}> Retira os itens na empresa (não precisa de envio, PLT nem etiqueta)</label>
     ${novo ? '<p class="ajuda">Se deixar a senha em branco, o sistema gera uma aleatória.</p>' : `<label class="check"><input type="checkbox" id="t-at" ${t.ativo ? 'checked' : ''}> Ativo (aparece na lista de login e pode pedir)</label>`}
+    ${!novo && papel() === 'admin' ? `<label class="check"><input type="checkbox" id="t-sup" ${t.eh_supervisor ? 'checked' : ''}> <span><b>Supervisor dos técnicos</b> · com o mesmo login de técnico, abre o painel do supervisor (confere os adiantamentos da equipe). O adiantamento dele vai direto para o Neidson.</span></label>` : ''}
     <div class="acoes">${pilula('Salvar', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Técnico' });
   $('#f-t', c).onsubmit = async (e) => {
     e.preventDefault();
@@ -1397,7 +1400,7 @@ function editarTecnico(t) {
         const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: [{ ...d, pin: pin || undefined }] } });
         if (r.erros && r.erros.length) return toast(r.erros[0], 'erro');
         if (r.novos.length) mostrarPins(r.novos); else { fecharModal(); toast('Técnico já existia — dados atualizados.', 'ok'); }
-      } else { await chamar('tecnicos/' + t.id, { metodo: 'POST', corpo: { ...d, ativo: $('#t-at').checked } }); fecharModal(); toast('Salvo!', 'ok'); }
+      } else { await chamar('tecnicos/' + t.id, { metodo: 'POST', corpo: { ...d, ativo: $('#t-at').checked, ...($('#t-sup') ? { eh_supervisor: $('#t-sup').checked } : {}) } }); fecharModal(); toast('Salvo!', 'ok'); }
       await recarregarTecnicos();
     } catch (er) { tratarErro(er); }
   };
@@ -1445,7 +1448,7 @@ async function telaUsuarios() {
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
-    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="supervisor">Supervisor dos técnicos</option><option value="admin">Administrador</option></select></div>
+    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="admin">Administrador</option></select></div>
 
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
@@ -1479,7 +1482,7 @@ async function telaUsuarios() {
       const rot = NOMES_PAPEL[u.papel] + (u.supremo ? ' · principal' : '');
       const vinc = u.tecnicos_supervisor && u.tecnicos_supervisor.length ? `<div class="sub" style="font-size:.75rem">Técnico: ${u.tecnicos_supervisor.map((t) => esc(t.nome)).join(', ')}</div>` : '';
       if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo) || u.papel === 'diretor' || u.papel === 'visao') return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
-      const ops = souSupremo ? ['equipe', 'supervisor', 'admin'] : ['equipe', 'supervisor'];
+      const ops = souSupremo ? ['equipe', 'admin'] : ['equipe'];
       return `<select class="sel-cargo" data-cargo="${u.id}" data-nome="${esc(u.nome)}" data-atual="${u.papel}" aria-label="Cargo de ${esc(u.nome)}">${ops.map((k) => `<option value="${k}" ${k === u.papel ? 'selected' : ''}>${NOMES_PAPEL[k]}</option>`).join('')}</select>${u.ativo ? '' : ' <span class="sub">· inativo</span>'}${vinc}`;
     };
     const mexe = (u) => !u.supremo || souSupremo; // a conta do principal só ele mexe
@@ -1510,7 +1513,7 @@ iniciarAbertura(async () => {
   try { const st = await api('status'); if (st.precisaSetup) return telaSetup(); }
   catch (e) { app.innerHTML = `<div class="shell secao"><h2 class="h2">Não consegui falar com o servidor</h2><p class="sub">${esc(e.message)}</p></div>`; return; }
   if (!token) return telaLogin();
-  try { eu = (await chamar('me')).usuario; if (eu.t !== 'usr') throw Object.assign(new Error(''), { status: 401 }); guardar('tok_painel_user', eu); }
+  try { eu = (await chamar('me')).usuario; if (eu.t !== 'usr' && eu.t !== 'sup') throw Object.assign(new Error(''), { status: 401 }); guardar('tok_painel_user', eu); }
   catch { return sair(); }
   irPara(abaInicial());
 });

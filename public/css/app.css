@@ -1252,3 +1252,4 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
   .ht-ad-l{grid-template-columns:1fr auto;grid-template-areas:"d v" "c c" "s s"}.ht-ad-l .d{grid-area:d}.ht-ad-l .v{grid-area:v}.ht-ad-l .c{grid-area:c}.ht-ad-l .s{grid-area:s}
 }
 @media (max-width:640px){.ad-kp{grid-template-columns:repeat(2,1fr)}.ad-cmp{grid-template-columns:1fr}.ad-lin{grid-template-columns:1fr 8rem}}
+.porta.sup .ic{background:rgba(91,58,168,.1);color:#5b3aa8}
