@@ -11,6 +11,10 @@ const papel = () => (eu ? eu.papel : '');
 const ehEquipe = () => ['equipe', 'admin'].includes(papel());
 // Diretoria: entra com a senha única, diz quem é (Spini ou Neidson), aprova/recusa e comenta
 const ehDiretor = () => papel() === 'diretor';
+const ehSup = () => papel() === 'supervisor'; // supervisor dos técnicos: confere adiantamentos, vê e comenta os pedidos
+const ehVisao = () => ehDiretor() || ehSup(); // telas "de acompanhamento" (cartões, sem lançar nada)
+const ehNeidson = () => ehDiretor() && eu.quem === 'Neidson';
+const abaInicial = () => (ehSup() ? 'adiant' : 'solicitacoes');
 const quemAgora = () => (ehDiretor() ? eu.quem || '' : eu ? eu.nome : '');
 // separação e cópias para o Sankhya: só para a equipe Institucional
 const veOperacional = () => ['equipe', 'admin'].includes(papel());
@@ -22,8 +26,12 @@ function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirad
 
 function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
+  if (ehSup()) return [
+    { id: 'adiant', rot: 'Adiantamentos', cont: contAdiant.conferir || '' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' },
+    { id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__trocar', rot: 'Trocar de usuário', soMenu: true }, { id: '__sair', rot: 'Sair' },
+  ];
   if (ehDiretor()) return [
-    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'historico', rot: 'Histórico dos técnicos' },
+    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? contAdiant.aprovar || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' },
     { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
     { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
@@ -31,6 +39,7 @@ function ITENS() {
   return [
     { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' },
     ...(ehEquipe() ? [{ id: '__lancar', rot: 'Lançar para técnico' }, { id: 'estoque', rot: 'Estoque da Sala' }, { id: 'tecnicos', rot: 'Técnicos' }] : []),
+    { id: 'adiant', rot: 'Adiantamentos' },
     { id: 'historico', rot: 'Histórico' },
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
@@ -40,7 +49,7 @@ function ITENS() {
   ];
 }
 function ir(id) {
-  if (id === '__inicio') id = 'solicitacoes';
+  if (id === '__inicio') id = abaInicial();
   if (id === '__lancar') return (location.href = '/index.html?equipe=1');
   if (id === '__exportar') return exportar();
   if (id === '__senha') return trocarSenha();
@@ -57,15 +66,17 @@ function irParaLista() {
   const cabH = ($('.cab') || $('header') || { offsetHeight: 70 }).offsetHeight || 70;
   window.scrollTo({ top: alvo.getBoundingClientRect().top + window.scrollY - cabH - 12, behavior: 'smooth' });
 }
-function irPara(aba) {
+async function irPara(aba) {
   abaAtual = aba; clearInterval(timerAtualiza);
+  await carregarContAdiant();
   if (aba === 'solicitacoes') telaSolicitacoes();
   if (aba === 'tecnicos') telaTecnicos();
   if (aba === 'usuarios') telaUsuarios();
   if (aba === 'estoque') telaEstoque();
   if (aba === 'historico') telaHistorico();
+  if (aba === 'adiant') telaAdiantPainel();
 }
-const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' };
+const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria', supervisor: 'Supervisor dos técnicos' };
 function acoesUsuario() {
   const trocar = { id: '__trocar', rot: '⇄ Trocar de usuário' };
   if (ehDiretor()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
@@ -98,7 +109,7 @@ function trocarUsuario() {
       cacheDet.clear(); filtroSt = null; soMeus = false; filtroVG = '';
       clearInterval(timerAtualiza); fecharModal(); window.scrollTo(0, 0);
       toast(vg ? 'Entrou como diretor.' : `Agora você está como ${nomeCurto(eu.nome)}.`, 'ok');
-      irPara('solicitacoes');
+      irPara(abaInicial());
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
 }
@@ -109,7 +120,11 @@ function ligar() {
   $$('.rodape [data-m]', app).forEach((b) => (b.onclick = () => ir(b.dataset.m)));
   revelar(app); contar(app);
 }
-const rodape = () => rodapeHTML({
+const rodape = () => ehSup() ? rodapeHTML({
+  titulo: linhas(['Adiantamentos da semana', 'conferidos e registrados.'], 0, 100),
+  botao: pilula('Ver adiantamentos', { id: 'rod-ad', cls: 'clara', seta: 'diag' }),
+  colunas: [{ t: 'Painel', l: [{ id: 'adiant', rot: 'Adiantamentos' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' }] }, { t: 'Conta', l: [{ id: '__senha', rot: 'Minha senha' }, { id: '__sair', rot: 'Sair' }] }],
+}) : rodapeHTML({
   titulo: linhas(['Chegou pedido novo?', 'Aprove, lance e envie.'], 0, 100),
   botao: ehEquipe() ? pilula('Lançar para técnico', { id: 'rod-lancar', cls: 'clara', seta: 'diag' }) : pilula('Ver pendentes', { id: 'rod-pend', cls: 'clara', seta: 'diag' }),
   colunas: [
@@ -120,6 +135,7 @@ const rodape = () => rodapeHTML({
 });
 function ligarRodape() {
   const a = $('#rod-lancar'); if (a) a.onclick = () => ir('__lancar');
+  const ra = $('#rod-ad'); if (ra) ra.onclick = () => ir('adiant');
   const b = $('#rod-pend'); if (b) b.onclick = () => { filtroSt = 'aguardando_aprovacao'; desenharLista(); irParaLista(); };
 }
 
@@ -174,7 +190,7 @@ function telaLogin(login = '') {
     try {
       const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
       token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
-      filtroSt = null; irPara('solicitacoes');
+      filtroSt = null; irPara(abaInicial());
     } catch (er) { toast(er.message, 'erro'); }
   };
 }
@@ -207,7 +223,7 @@ const GRUPOS = [
   ['todas', 'Todas', () => true],
 ];
 async function telaSolicitacoes() {
-  if (ehDiretor()) return telaVisao();
+  if (ehVisao()) return telaVisao();
   if (!filtroSt) filtroSt = 'ativos';
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
   carregarRegras();
@@ -356,7 +372,7 @@ const GRUPOS_VG = [
 function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 function irParaGrade() { const g = $('#vg-sec'); if (g) rolarPara(g); }
 async function telaVisao() {
-  if (!eu.quem) return telaQuem();
+  if (ehDiretor() && !eu.quem) return telaQuem();
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
   carregarRegras();
   const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, apr = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
@@ -367,14 +383,14 @@ async function telaVisao() {
     <div class="orbe a"></div><div class="orbe b"></div><div class="vinheta"></div>
     ${cab(false)}
     <div class="shell conteudo-eq">
-      <span class="sobr" data-r style="--d:200ms">Diretoria · aprovação e acompanhamento</span>
-      <h1 class="titulo-hero eq rev">${linhas([`${saudacao()}, ${esc(nome)}.`, apr ? `<em>${apr} ${apr === 1 ? 'pedido esperando' : 'pedidos esperando'} sua aprovação.</em>` : `Nada para aprovar agora. <em>${and} em andamento.</em>`], 250)}</h1>
+      <span class="sobr" data-r style="--d:200ms">${ehSup() ? 'Supervisor · acompanhamento dos pedidos' : 'Diretoria · aprovação e acompanhamento'}</span>
+      <h1 class="titulo-hero eq rev">${linhas(ehSup() ? [`${saudacao()}, ${esc(nome)}.`, `<em>${and} ${and === 1 ? 'pedido' : 'pedidos'} em andamento.</em>`] : [`${saudacao()}, ${esc(nome)}.`, apr ? `<em>${apr} ${apr === 1 ? 'pedido esperando' : 'pedidos esperando'} sua aprovação.</em>` : `Nada para aprovar agora. <em>${and} em andamento.</em>`], 250)}</h1>
       <div class="vg-nums" id="vg-nums" data-r style="--y:12px;--d:400ms"></div>
     </div>
   </section>
   <section class="shell secao" id="vg-sec" style="padding-top:2rem">
     <div class="cab-secao vg-cab"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2>
-      <p class="sub" style="margin-top:.5rem">Os mais novos primeiro. Toque em um pedido para ver tudo, aprovar ou comentar.</p></div>
+      <p class="sub" style="margin-top:.5rem">${ehSup() ? 'Os mais novos primeiro. Toque em um pedido para ver tudo ou comentar (quem aprova é a diretoria).' : 'Os mais novos primeiro. Toque em um pedido para ver tudo, aprovar ou comentar.'}</p></div>
       <input type="search" id="vg-busca" placeholder="Buscar técnico, cliente ou nº…" value="${esc(buscaVG)}" class="vg-busca"></div>
     <div class="chips" id="vg-filtros" style="margin-bottom:1.25rem"></div>
     <div class="vg-grade" id="vg-grade"></div>
@@ -382,14 +398,14 @@ async function telaVisao() {
   ligar();
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
   desenharNumsVG(); desenharGradeVG();
-  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && ehDiretor()) atualizarVisao(); }, 60000);
+  timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && ehVisao()) atualizarVisao(); }, 60000);
 }
 async function atualizarVisao() { try { todas = await chamar('solicitacoes'); desenharNumsVG(); desenharGradeVG(); } catch (e) { /* tenta de novo depois */ } }
 function desenharNumsVG() {
   const box = $('#vg-nums'); if (!box) return;
   const k = (f) => todas.filter(f).length, sem = Date.now() - 7 * 864e5;
   const n = [
-    ['aprovar', 'Esperando sua aprovação', k((s) => s.status === 'aguardando_aprovacao'), 'destaque'],
+    ['aprovar', ehSup() ? 'Esperando a diretoria' : 'Esperando sua aprovação', k((s) => s.status === 'aguardando_aprovacao'), ehSup() ? '' : 'destaque'],
     ['andamento', 'Aguardando lançamento', k((s) => s.status === 'aguardando_lancamento'), ''],
     ['andamento', 'Aprovados, a caminho', k((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), ''],
     ['entregues', 'Entregues nos últimos 7 dias', k((s) => s.status === 'concluido' && dt(s.atualizado_em) > sem), ''],
@@ -413,7 +429,7 @@ function desenharGradeVG() {
   $$('[data-vg]', box).forEach((b) => (b.onclick = () => comentarVG(+b.dataset.id)));
 }
 function cardVG(s) {
-  const n = passoVG(s), apr = s.status === 'aguardando_aprovacao';
+  const n = passoVG(s), apr = s.status === 'aguardando_aprovacao' && ehDiretor();
   const its = (s.itens_resumo || '').split('¦').filter(Boolean).map((x) => { const [q, u, d] = x.split('|'); return `${fmtQtd(q)}${u === 'CX' ? ' CX' : '×'} ${esc(nomeLimpo(d))}`; });
   const fins = (s.finalidades || '').split(',').filter(Boolean).map(ROT_FIN).join(', ');
   const fb = fbDe(s);
@@ -796,7 +812,7 @@ let detPedido = 0;
 async function buscarDetalhe(id) {
   const s = await chamar('solicitacoes/' + id);
   cacheDet.set(+id, s);
-  if (!ehDiretor() && (s.avisos || []).some((a) => !a.lido_em)) setTimeout(carregarAvisos, 300); // abriu: os avisos desse pedido contam como lidos
+  if (!ehVisao() && (s.avisos || []).some((a) => !a.lido_em)) setTimeout(carregarAvisos, 300); // abriu: os avisos desse pedido contam como lidos
   return s;
 }
 function cacheValido(id) { // só usa o cache se o pedido não mudou desde então
@@ -826,7 +842,7 @@ async function abrirDetalhe(id) {
   } catch (e) { if (meu === detPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
 }
 function desenharDetalhe(s) {
-  if (ehDiretor()) return desenharDetalheVisao(s);
+  if (ehVisao()) return desenharDetalheVisao(s);
   const t = s.tecnico || {};
   const c = colocarNoModal(s.id, `Solicitação #${s.id}`, `
       <div style="display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">${badge(s.status)}<span class="sub">Criada ${fmtDataHora(s.criado_em)} · atualizada ${tempoDesde(s.atualizado_em)}</span></div>
@@ -911,6 +927,163 @@ function desenharDetalheVisao(s) {
     const b = e.currentTarget; b.disabled = true;
     try { await chamar(`solicitacoes/${s.id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto } }); cacheDet.delete(s.id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao(); abrirDetalhe(s.id); }
     catch (er) { tratarErro(er); b.disabled = false; }
+  };
+}
+// ================= adiantamento Onfly =================
+let contAdiant = {}, semAdiant = '', filtroAd = '', dadosAd = null;
+// depois de conferir/aprovar, o número do menu "Adiantamentos" acompanha
+async function atualizarContMenu() {
+  await carregarContAdiant();
+  const n = ehSup() ? contAdiant.conferir : ehNeidson() ? contAdiant.aprovar : 0;
+  $$('[data-m="adiant"]').forEach((b) => { let c = $('.cont', b); if (!n) { if (c) c.remove(); return; } if (!c) { c = document.createElement('span'); c.className = 'cont'; b.appendChild(c); } c.textContent = n; });
+}
+// números do menu (o que falta conferir/aprovar): carregados antes de desenhar a tela
+function carregarContAdiant() {
+  if (!(ehSup() || ehDiretor() || ehEquipe())) return Promise.resolve();
+  return chamar('adiant/contagem').then((c) => { contAdiant = c; }).catch(() => {});
+}
+const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['enviado', 'Com o supervisor'], ['devolvido', 'Devolvidos'], ['conferido', 'Com o Neidson'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados'], ['nao_precisa', 'Não vão precisar']];
+async function telaAdiantPainel(semana) {
+  if (ehDiretor() && !eu.quem) return telaQuem();
+  if (semana) semAdiant = semana;
+  const sub = ehSup() ? 'Confira as cidades e os valores de cada técnico. Ajuste com motivo ou devolva para o técnico corrigir. O que você conferir vai para o Neidson aprovar.'
+    : ehNeidson() ? 'Os pedidos já conferidos pelo supervisor esperam a sua aprovação. Você pode aprovar, ajustar o valor (com motivo) ou recusar.'
+    : ehDiretor() ? 'Acompanhamento dos adiantamentos da semana. Quem aprova é o Neidson.'
+    : 'Os técnicos pedem só pelo site. Aqui vocês acompanham quem falta, copiam a mensagem de cobrança e marcam férias ou atestado.';
+  paginaInterna('Adiantamento Onfly', 'Adiantamentos', sub, '<div class="ad-sem" id="ad-sem"></div>',
+    `<div class="ad-kp" id="ad-kp"></div><div class="chips" id="ad-filtros" style="margin:1.25rem 0 1rem"></div>
+    <input type="search" id="ad-busca" placeholder="Buscar técnico ou cidade…" style="border-radius:9999px;max-width:24rem;margin-bottom:1rem">
+    <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-barra"></div>`);
+  $('#ad-busca').oninput = desenharAdiant;
+  if (!filtroAd) filtroAd = ehSup() ? 'enviado' : ehNeidson() ? 'conferido' : '';
+  await recarregarAdiant();
+}
+async function recarregarAdiant() {
+  try { dadosAd = await chamar('adiant/semana' + (semAdiant ? '?semana=' + semAdiant : '')); semAdiant = dadosAd.semana; desenharAdiant(); atualizarContMenu(); }
+  catch (e) { tratarErro(e); }
+}
+function desenharAdiant() {
+  const d = dadosAd; if (!d || !$('#ad-lista')) return;
+  const L = d.linhas, st = (l) => (l.adiant ? l.adiant.status : 'falta');
+  const n = (k) => L.filter((l) => st(l) === k).length;
+  const soma = (f) => L.filter(f).reduce((a, l) => a + (l.adiant.valor_final || 0), 0);
+  // semana: anterior / atual / próxima
+  $('#ad-sem').innerHTML = `<button class="chip" data-s="${somaDiasISO(d.semana, -7)}">← ${diaMes(somaDiasISO(d.semana, -7))}</button><span class="chip ativo">Semana de ${diaMes(d.semana)}</span>${d.semana < d.alvo ? `<button class="chip" data-s="${somaDiasISO(d.semana, 7)}">${diaMes(somaDiasISO(d.semana, 7))} →</button>` : ''}`;
+  $$('#ad-sem [data-s]').forEach((b) => (b.onclick = () => { semAdiant = b.dataset.s; recarregarAdiant(); }));
+  const prazoTxt = d.semana === d.alvo ? (d.hoje > d.prazo ? `prazo foi quarta ${diaMes(d.prazo)}` : d.hoje === d.prazo ? 'prazo é hoje' : `prazo: quarta ${diaMes(d.prazo)}`) : `segunda ${diaMes(d.semana)} a sexta ${diaMes(somaDiasISO(d.semana, 4))}`;
+  $('#ad-kp').innerHTML = [
+    ['falta', 'Faltam responder', n('falta'), n('falta') && d.semana === d.alvo ? 'am' : ''],
+    ['enviado', 'Com o supervisor', n('enviado'), ehSup() && n('enviado') ? 'dest' : ''],
+    ['devolvido', 'Devolvidos', n('devolvido'), ''],
+    ['conferido', 'Com o Neidson', n('conferido'), ehNeidson() && n('conferido') ? 'dest' : ''],
+    ['aprovado', 'Aprovados', n('aprovado'), 'vd'],
+    ['nao_precisa', 'Não vão precisar', n('nao_precisa'), ''],
+  ].map(([f, r, v, c]) => `<button type="button" class="ad-k ${c} ${filtroAd === f ? 'ativo' : ''}" data-f="${f}"><span>${r}</span><b>${v}</b></button>`).join('')
+    + `<div class="ad-k tot"><span>Total aprovado · ${esc(prazoTxt)}</span><b>${reais(soma((l) => st(l) === 'aprovado'))}</b><small>Pedido em análise: ${reais(soma((l) => ['enviado', 'conferido', 'devolvido'].includes(st(l))))}</small></div>`;
+  $$('#ad-kp [data-f]').forEach((b) => (b.onclick = () => { filtroAd = filtroAd === b.dataset.f ? '' : b.dataset.f; desenharAdiant(); }));
+  $('#ad-filtros').innerHTML = FILTROS_AD.map(([f, r]) => `<button class="chip ${filtroAd === f ? 'ativo' : ''}" data-f="${f}">${r}${f ? ` <span class="n">${n(f)}</span>` : ''}</button>`).join('');
+  $$('#ad-filtros [data-f]').forEach((b) => (b.onclick = () => { filtroAd = b.dataset.f; desenharAdiant(); }));
+  const q = norm($('#ad-busca').value);
+  const lista = L.filter((l) => (!filtroAd || st(l) === filtroAd) && (!q || norm([l.tecnico.nome, l.tecnico.cidade, ...((l.adiant && l.adiant.cidades) || [])].join(' ')).includes(q)));
+  const ordem = { enviado: 0, conferido: 1, devolvido: 2, falta: 3, aprovado: 4, recusado: 5, nao_precisa: 6 };
+  lista.sort((a, b) => ordem[st(a)] - ordem[st(b)] || a.tecnico.nome.localeCompare(b.tecnico.nome));
+  const dif = (l) => { const a = l.adiant; if (!a || a.status === 'nao_precisa' || l.anterior == null) return ''; const v = a.valor_final, p = l.anterior; if (!p) return ''; const x = Math.round(((v - p) / p) * 100); return x ? `<span class="ad-dif ${x > 0 ? 'mais' : 'menos'}">${x > 0 ? '+' : ''}${x}%</span>` : '<span class="ad-dif">=</span>'; };
+  const acoes = (l) => {
+    const a = l.adiant;
+    if (d.pode.conferir && a && a.status === 'enviado') return `<button class="pilula verde peq" data-ac="conferir" data-id="${a.id}">✓ Conferido</button><button class="pilula clara peq" data-abre="${l.tecnico.id}">Ajustar</button><button class="pilula contorno peq" data-abre="${l.tecnico.id}" data-foco="devolver">Devolver</button>`;
+    if (d.pode.aprovar && a && a.status === 'conferido') return `<button class="pilula verde peq" data-ac="aprovar" data-id="${a.id}">✓ Aprovar</button><button class="pilula clara peq" data-abre="${l.tecnico.id}">Ajustar</button><button class="pilula contorno peq" data-abre="${l.tecnico.id}" data-foco="recusar">Recusar</button>`;
+    if (d.pode.marcar && (!a || a.status === 'devolvido') && d.semana >= d.alvo) return `${!a ? `<button class="pilula clara peq" data-cob="${l.tecnico.id}">Copiar cobrança</button>` : ''}<button class="pilula contorno peq" data-nao="${l.tecnico.id}">Férias/atestado</button>`;
+    return '';
+  };
+  $('#ad-lista').innerHTML = lista.length ? `<div class="ad-l ad-th"><span>Técnico</span><span>Cidades</span><span class="n">RDV</span><span class="n">Comb.</span><span class="n">Total</span><span class="n">Sem. passada</span><span>Situação</span><span></span></div>`
+    + lista.map((l) => { const a = l.adiant, t = l.tecnico, tem = a && a.status !== 'nao_precisa';
+      return `<div class="ad-l ${a ? '' : 'falta'}" data-abre="${t.id}" role="button" tabindex="0">
+        <span class="t"><b>${esc(t.nome)}</b>${t.eh_supervisor ? ' <span class="st-ad s-conf">Supervisor</span>' : ''}<small>${esc([t.cidade, t.regiao].filter(Boolean).join(' · '))}</small></span>
+        <span class="c">${a && a.cidades.length ? esc(a.cidades.join(', ')) : '<span class="sub">—</span>'}</span>
+        <span class="n">${tem ? reaisCurto((a.alim || 0) + (a.hotel || 0) + (a.outros || 0)) + (a.outros ? ' <span class="sub" title="Inclui Outros">*</span>' : '') : ''}</span>
+        <span class="n">${tem ? reaisCurto(a.comb) : ''}</span>
+        <span class="n"><b>${tem ? reaisCurto(a.total) : ''}</b>${tem && ajustado(a) ? `<small class="ad-aj">→ ${reaisCurto(a.valor_final)}</small>` : ''}</span>
+        <span class="n">${l.anterior != null ? reaisCurto(l.anterior) : '<span class="sub">—</span>'} ${dif(l)}</span>
+        <span class="s">${stAdHTML(a)}</span>
+        <span class="a">${acoes(l)}</span></div>`; }).join('')
+    : '<p class="sub" style="padding:1rem 0">Nenhum técnico nesta situação.</p>';
+  // barra de ação em lote
+  const nConf = n('enviado'), nApr = n('conferido');
+  $('#ad-barra').innerHTML = d.pode.conferir && nConf ? `<div class="ad-barra"><span><b>${nConf}</b> ${nConf === 1 ? 'pedido esperando' : 'pedidos esperando'} conferência</span><button class="pilula amarela" id="ad-lote">Conferir todos sem ajuste</button></div>`
+    : d.pode.aprovar && nApr ? `<div class="ad-barra"><span>Aprovar os <b>${nApr}</b> conferidos de uma vez · ${reais(soma((l) => st(l) === 'conferido'))}</span><button class="pilula amarela" id="ad-lote">✓ Aprovar todos</button></div>` : '';
+  const lote = $('#ad-lote');
+  if (lote) lote.onclick = async () => {
+    const conf = d.pode.conferir;
+    if (!(await confirmar(conf ? `Marcar os <b>${nConf}</b> pedidos como conferidos, sem ajuste? Eles vão para o Neidson aprovar.` : `Aprovar os <b>${nApr}</b> adiantamentos conferidos (${reais(soma((l) => st(l) === 'conferido'))})?`, { titulo: conf ? 'Conferir todos' : 'Aprovar todos', ok: conf ? 'Conferir todos' : 'Aprovar todos' }))) return;
+    try { const r = await chamar('adiant/lote', { metodo: 'POST', corpo: { acao: conf ? 'conferir' : 'aprovar', semana: d.semana } }); toast(`${r.n} ${conf ? 'conferidos' : 'aprovados'}.`, 'ok'); recarregarAdiant(); } catch (e) { tratarErro(e); }
+  };
+  $$('#ad-lista [data-abre]').forEach((el) => (el.onclick = (e) => { e.stopPropagation(); abrirAdiant(+el.dataset.abre, el.dataset.foco); }));
+  $$('#ad-lista [data-ac]').forEach((b) => (b.onclick = async (e) => {
+    e.stopPropagation(); b.disabled = true;
+    try { await chamar(`adiant/${b.dataset.id}/acao`, { metodo: 'POST', corpo: { acao: b.dataset.ac } }); toast(b.dataset.ac === 'conferir' ? 'Conferido. Foi para o Neidson.' : 'Aprovado.', 'ok'); recarregarAdiant(); }
+    catch (er) { b.disabled = false; tratarErro(er); }
+  }));
+  $$('#ad-lista [data-cob]').forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    const t = L.find((l) => l.tecnico.id === +b.dataset.cob).tecnico, nome = t.nome.split(' ')[0];
+    copiar(`Olá, ${nome.charAt(0) + nome.slice(1).toLowerCase()}! O seu adiantamento da semana de ${diaMes(d.semana)} ainda não foi enviado.\nEntre no site e preencha em "Adiantamento Onfly": ${location.origin}\nPrazo: quarta, ${diaMes(d.prazo)}.`);
+  }));
+  $$('#ad-lista [data-nao]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); marcarNaoPrecisa(L.find((l) => l.tecnico.id === +b.dataset.nao).tecnico); }));
+}
+function marcarNaoPrecisa(t) {
+  const c = abrirModal('Não vai precisar', `<p class="sub">${esc(t.nome)} · semana de ${diaMes(dadosAd.semana)}. Use quando o técnico avisou por fora que não vai precisar do adiantamento.</p>
+    <label>Motivo</label><div class="chips" id="np-m">${Object.entries(NAO_AD).map(([k, v]) => `<button type="button" class="chip" data-m="${k}">${v}</button>`).join('')}</div>
+    <label>Observação <span class="sub" id="np-obr">(opcional)</span></label><input type="text" id="np-t" maxlength="200" placeholder="Ex.: férias até 20/12">
+    <div class="acoes">${pilula('Salvar', { id: 'np-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  let mot = '';
+  $$('#np-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#np-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#np-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; }));
+  $('#np-ok', c).onclick = async () => {
+    try { await chamar('adiant/nao-precisa', { metodo: 'POST', corpo: { tecnico_id: t.id, semana: dadosAd.semana, motivo: mot, texto: $('#np-t', c).value } }); toast('Marcado.', 'ok'); fecharModal(); recarregarAdiant(); }
+    catch (e) { tratarErro(e); }
+  };
+}
+// detalhe de um técnico na semana: valores abertos, histórico e as ações de quem pode agir
+function abrirAdiant(tid, foco) {
+  const l = dadosAd.linhas.find((x) => x.tecnico.id === tid); if (!l) return;
+  const a = l.adiant, t = l.tecnico, d = dadosAd;
+  const podeSup = d.pode.conferir && a && a.status === 'enviado', podeDir = d.pode.aprovar && a && a.status === 'conferido';
+  const c = abrirModal(esc(t.nome), `
+    <div class="sub" style="margin-bottom:.75rem">${[`Semana de ${diaMes(d.semana)}`, ...[t.cidade, t.regiao].filter(Boolean)].map(esc).join(' · ')} · <button type="button" class="link-sub" id="ad-hist" style="padding:0">Ver histórico do técnico →</button></div>
+    <div style="margin-bottom:.9rem">${stAdHTML(a)}</div>
+    ${!a ? '<p class="sub">Ainda não respondeu.</p>' : ''}
+    ${a && a.status === 'devolvido' ? `<div class="aviso"><b>Devolvido para corrigir:</b> ${esc(a.dev_obs || '')}</div>` : ''}
+    ${a && a.status === 'recusado' ? `<div class="aviso contestado"><b>Recusado:</b> ${esc(a.dir_obs || '')}</div>` : ''}
+    ${a && a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
+    ${a && a.obs ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(a.obs)}</p>` : ''}
+    ${a && a.status !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
+    <div class="ad-cmp"><div><span>Semana passada</span><b>${l.anterior != null ? reais(l.anterior) : '—'}</b></div><div><span>Média das últimas 4 aprovadas</span><b>${l.media4 != null ? reais(l.media4) : '—'}</b></div></div>
+    ${podeSup || podeDir ? `<div class="ad-acao">
+      <div class="tabs-mini" id="ad-modo">${podeSup ? '<button type="button" data-m="ok" class="ativo">✓ Conferido</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="dev">Devolver</button>'
+        : '<button type="button" data-m="ok" class="ativo">✓ Aprovar</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="rec">Recusar</button>'}</div>
+      <div id="ad-campos"></div>
+      <div class="acoes">${pilula('Confirmar', { id: 'ad-ok', cls: 'escura' })}</div></div>` : ''}
+    ${a && a.hist && a.hist.length ? `<span class="rot-campo" style="margin-top:1.25rem">Histórico</span>${histAdHTML(a.hist)}` : ''}`, { sobr: 'Adiantamento Onfly' });
+  $('#ad-hist', c).onclick = () => abrirHistTec(t.id);
+  if (!(podeSup || podeDir)) return;
+  let modo = 'ok';
+  const campos = () => {
+    const v = a.valor_final;
+    $('#ad-campos', c).innerHTML = modo === 'aj' ? `<div class="linha"><div style="flex:0 0 11rem"><label>Novo valor total</label><input type="text" id="ad-v" inputmode="decimal" value="${String(v).replace('.', ',')}"></div><div><label>Motivo do ajuste *</label><input type="text" id="ad-o" maxlength="300" placeholder="Ex.: combustível alinhado com a rota"></div></div>`
+      : modo === 'dev' ? '<label>O que o técnico precisa corrigir? *</label><textarea id="ad-o" rows="3" maxlength="300" placeholder="Ex.: as cidades estão na região errada, confira a agenda"></textarea>'
+      : modo === 'rec' ? '<label>Motivo da recusa *</label><textarea id="ad-o" rows="3" maxlength="300"></textarea>'
+      : `<p class="sub" style="margin-top:.75rem">${podeSup ? `Confere o pedido como está (${reais(v)}) e manda para o Neidson aprovar.` : `Aprova ${reais(v)}.`}</p>`;
+    $('#ad-ok span', c).textContent = { ok: podeSup ? 'Marcar como conferido' : 'Aprovar', aj: podeSup ? 'Conferir com ajuste' : 'Aprovar com ajuste', dev: 'Devolver para o técnico', rec: 'Recusar' }[modo];
+    const f = $('#ad-v', c) || $('#ad-o', c); if (f) f.focus();
+  };
+  $$('#ad-modo button', c).forEach((b) => (b.onclick = () => { modo = b.dataset.m; $$('#ad-modo button', c).forEach((x) => x.classList.toggle('ativo', x === b)); campos(); }));
+  if (foco === 'devolver' || foco === 'recusar') $(`#ad-modo [data-m="${foco === 'devolver' ? 'dev' : 'rec'}"]`, c).click(); else campos();
+  $('#ad-ok', c).onclick = async (e) => {
+    const acao = { ok: podeSup ? 'conferir' : 'aprovar', aj: podeSup ? 'ajustar_sup' : 'ajustar_dir', dev: 'devolver', rec: 'recusar' }[modo];
+    const corpo = { acao, obs: $('#ad-o', c) ? $('#ad-o', c).value : '' };
+    if (modo === 'aj') { const v = lerReais($('#ad-v', c).value); if (!(v > 0)) return toast('Informe o novo valor.', 'erro'); corpo.valor = v; }
+    const b = e.currentTarget; b.disabled = true;
+    try { await chamar(`adiant/${a.id}/acao`, { metodo: 'POST', corpo }); toast({ conferir: 'Conferido. Foi para o Neidson.', ajustar_sup: 'Conferido com ajuste.', devolver: 'Devolvido para o técnico.', aprovar: 'Aprovado.', ajustar_dir: 'Aprovado com ajuste.', recusar: 'Recusado.' }[acao], 'ok'); fecharModal(); recarregarAdiant(); }
+    catch (er) { b.disabled = false; tratarErro(er); }
   };
 }
 // ---------- avisos: pedido repetido e brinde acima do público ----------
@@ -1272,17 +1445,26 @@ async function telaUsuarios() {
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
-    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="admin">Administrador</option></select></div>
+    <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="supervisor">Supervisor dos técnicos</option><option value="admin">Administrador</option></select></div>
 
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
   desenharCfgEmail(); desenharCfgVisao(); desenharCfgRegras();
+  // supervisor: escolhe o login de técnico dele (o adiantamento dele vai direto para o Neidson)
+  $('#u-papel').addEventListener('change', async () => {
+    const sel = $('#u-papel'), box = $('#u-tec-box');
+    if (sel.value !== 'supervisor') { if (box) box.remove(); return; }
+    if (box) return;
+    let lista = []; try { lista = await chamar('tecnicos-login'); } catch (e) { /* segue sem a lista */ }
+    sel.closest('.linha').insertAdjacentHTML('afterend', `<div id="u-tec-box"><label>Login de técnico do supervisor (opcional)</label><select id="u-tec"><option value="">Ele não pede adiantamento</option>${lista.filter((t) => t.papel !== 'GM').map((t) => `<option value="${t.id}">${esc(t.nome)}</option>`).join('')}</select>
+      <p class="sub" style="margin-top:.35rem">O adiantamento que ele pedir pelo login de técnico vai direto para o Neidson, sem passar pela conferência.</p></div>`);
+  });
   ligarMostrarSenha($('#f-u'));
   $('#f-u').onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await chamar('usuarios', { metodo: 'POST', corpo: { nome: $('#u-nome').value, login: $('#u-login').value, papel: $('#u-papel').value, senha: $('#u-senha').value } });
+      await chamar('usuarios', { metodo: 'POST', corpo: { nome: $('#u-nome').value, login: $('#u-login').value, papel: $('#u-papel').value, senha: $('#u-senha').value, tecnico_id: $('#u-tec') ? $('#u-tec').value : '' } });
       toast('Usuário criado!', 'ok'); telaUsuarios();
     } catch (er) { tratarErro(er); }
   };
@@ -1291,13 +1473,14 @@ async function telaUsuarios() {
     const souSupremo = !!(us.find((u) => u.id === eu.id) || {}).supremo;
     if (!souSupremo) { const op = $('#u-papel option[value="admin"]'); if (op) op.remove(); } // só o administrador principal cria administradores
     const apagado = (u) => (u.ativo ? '' : ' style="opacity:.5"');
-    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', visao: 'Visão Geral (antigo)', diretor: 'Diretor (login antigo)' };
+    const NOMES_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', supervisor: 'Supervisor dos técnicos', visao: 'Visão Geral (antigo)', diretor: 'Diretor (login antigo)' };
     // quem pode trocar o cargo: ninguém mexe no principal nem no próprio; cargo de adm (dar ou tirar) só o principal
     const cargoHTML = (u) => {
       const rot = NOMES_PAPEL[u.papel] + (u.supremo ? ' · principal' : '');
+      const vinc = u.tecnicos_supervisor && u.tecnicos_supervisor.length ? `<div class="sub" style="font-size:.75rem">Técnico: ${u.tecnicos_supervisor.map((t) => esc(t.nome)).join(', ')}</div>` : '';
       if (u.supremo || u.id === eu.id || (u.papel === 'admin' && !souSupremo) || u.papel === 'diretor' || u.papel === 'visao') return `<span${apagado(u)}>${rot}${u.ativo ? '' : ' · inativo'}</span>`;
-      const ops = souSupremo ? ['equipe', 'admin'] : ['equipe'];
-      return `<select class="sel-cargo" data-cargo="${u.id}" data-nome="${esc(u.nome)}" data-atual="${u.papel}" aria-label="Cargo de ${esc(u.nome)}">${ops.map((k) => `<option value="${k}" ${k === u.papel ? 'selected' : ''}>${NOMES_PAPEL[k]}</option>`).join('')}</select>${u.ativo ? '' : ' <span class="sub">· inativo</span>'}`;
+      const ops = souSupremo ? ['equipe', 'supervisor', 'admin'] : ['equipe', 'supervisor'];
+      return `<select class="sel-cargo" data-cargo="${u.id}" data-nome="${esc(u.nome)}" data-atual="${u.papel}" aria-label="Cargo de ${esc(u.nome)}">${ops.map((k) => `<option value="${k}" ${k === u.papel ? 'selected' : ''}>${NOMES_PAPEL[k]}</option>`).join('')}</select>${u.ativo ? '' : ' <span class="sub">· inativo</span>'}${vinc}`;
     };
     const mexe = (u) => !u.supremo || souSupremo; // a conta do principal só ele mexe
     $('#tu').innerHTML = us.map((u) => `<tr><td${apagado(u)}><b>${esc(u.nome)}</b></td><td class="mono"${apagado(u)}>${esc(u.login)}</td>
@@ -1329,7 +1512,7 @@ iniciarAbertura(async () => {
   if (!token) return telaLogin();
   try { eu = (await chamar('me')).usuario; if (eu.t !== 'usr') throw Object.assign(new Error(''), { status: 401 }); guardar('tok_painel_user', eu); }
   catch { return sair(); }
-  irPara('solicitacoes');
+  irPara(abaInicial());
 });
 
 

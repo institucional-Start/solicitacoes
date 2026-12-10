@@ -245,6 +245,17 @@ async function garantirEsquema(db) {
   const avc = (await db.prepare('PRAGMA table_info(avisos)').all()).results.map((c) => c.name);
   const altAv = ['tratado_em', 'tratado_por'].filter((c) => !avc.includes(c)).map((c) => db.prepare(`ALTER TABLE avisos ADD COLUMN ${c} TEXT`));
   if (altAv.length) await db.batch(altAv);
+  // adiantamento Onfly: um pedido por técnico por semana (RDV dividido + combustível), conferido pelo supervisor e aprovado pelo Neidson
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS adiant ( id INTEGER PRIMARY KEY AUTOINCREMENT, tecnico_id INTEGER NOT NULL, semana TEXT NOT NULL, status TEXT NOT NULL,
+      cidades TEXT, alim REAL, hotel REAL, outros REAL, outros_just TEXT, comb REAL, total REAL, obs TEXT, nao_motivo TEXT, nao_txt TEXT, fora_prazo INTEGER DEFAULT 0,
+      enviado_em TEXT, sup_valor REAL, sup_obs TEXT, sup_por TEXT, sup_em TEXT, dev_obs TEXT, dir_valor REAL, dir_obs TEXT, dir_por TEXT, dir_em TEXT,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now')), atualizado_em TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (tecnico_id, semana) )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS adiant_hist ( id INTEGER PRIMARY KEY AUTOINCREMENT, adiant_id INTEGER NOT NULL, quem TEXT NOT NULL, acao TEXT NOT NULL, detalhe TEXT, quando TEXT NOT NULL DEFAULT (datetime('now')) )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_adiant_sem ON adiant(semana)'),
+  ]);
+  const tcA = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
+  if (!tcA.includes('eh_supervisor')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN eh_supervisor INTEGER DEFAULT 0').run();
   // os diretores agora entram com a senha única (aba Diretoria): os logins individuais antigos ficam desativados
   await db.prepare("UPDATE usuarios SET ativo=0 WHERE papel='diretor' AND ativo=1").run();
   // a trava de pedido deixou de existir
@@ -451,6 +462,31 @@ const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners
 const agoraTxt = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const lerJson = (x) => { try { return x ? (typeof x === 'string' ? JSON.parse(x) : x) : null; } catch { return null; } };
 // nome de quem faz a ação: no acesso Diretor é quem a pessoa disse que é (Spini ou Neidson)
+// ---------- adiantamento Onfly ----------
+// semanas começam na segunda; o técnico pede a semana seguinte até a quarta (horário de Brasília)
+const BR_MS = 3 * 3600e3;
+const hojeBR = (agora = Date.now()) => new Date(agora - BR_MS).toISOString().slice(0, 10);
+const somaDias = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+function semanaAlvo(agora = Date.now()) {
+  const d = new Date(agora - BR_MS), dow = (d.getUTCDay() + 6) % 7; // 0 = segunda
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow + 7)).toISOString().slice(0, 10);
+}
+const prazoSemana = (semana) => somaDias(semana, -5); // quarta da semana anterior
+const segundaValida = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '') && new Date(x + 'T00:00:00Z').getUTCDay() === 1;
+function dinheiro(v, rot) {
+  let n = typeof v === 'number' ? v : Number(String(v ?? '').trim().replace(/\s|R\$/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  if (String(v ?? '').trim() === '') n = 0;
+  if (!Number.isFinite(n) || n < 0 || n > 100000) falha(`Valor inválido em ${rot}.`);
+  return Math.round(n * 100) / 100;
+}
+const valorFinal = (a) => (a.dir_valor != null ? a.dir_valor : a.sup_valor != null ? a.sup_valor : a.total);
+const NAO_MOTIVOS = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
+const lerAdiant = (a) => (a ? { ...a, cidades: lerJson(a.cidades) || [], valor_final: a.status === 'nao_precisa' ? 0 : valorFinal(a) } : null);
+const histAdiant = (db, id, quem, acao, detalhe = '') => db.prepare('INSERT INTO adiant_hist (adiant_id, quem, acao, detalhe) VALUES (?,?,?,?)').bind(id, quem, acao, detalhe || null);
+const ehNeidson = (user) => user && user.papel === 'diretor' && user.quem === 'Neidson';
+const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// supervisor dos técnicos (Wesley): fica gravado como 'equipe' + diretor_de='supervisor' (a tabela antiga só aceita admin/equipe/diretor)
+const papelDe = (u) => (u.papel === 'equipe' && u.diretor_de === 'supervisor' ? 'supervisor' : u.papel);
 function nomeDeQuem(user) {
   if (user.papel !== 'diretor') return user.nome;
   if (!QUEM_DIRETOR.includes(user.quem)) falha('Escolha quem está acessando (Spini ou Neidson) antes de continuar.', 409);
@@ -473,9 +509,9 @@ async function rota(req, env, partes) {
     const v = await db.prepare("SELECT valor FROM config WHERE chave='visao_versao'").first();
     if (!v || v.valor !== user.v) user = null;
   } else if (user && user.t === 'usr') {
-    const ok = await db.prepare('SELECT papel, login FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
+    const ok = await db.prepare('SELECT papel, login, diretor_de FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
-    else { user.papel = ok.papel; user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; delete user.quem; } // cargo trocado vale na hora
+    else { user.papel = papelDe(ok); user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; delete user.quem; } // cargo trocado vale na hora
   }
   // técnico excluído ou desativado também perde o acesso na hora
   if (user && user.t === 'tec') {
@@ -528,7 +564,7 @@ async function rota(req, env, partes) {
     }
     if (u.papel === 'diretor') falha('Este login individual de diretor foi desativado. Use a aba Diretoria com a senha única.', 403);
     await limparFalhas(db, chave);
-    const dados = { t: 'usr', id: u.id, nome: u.nome, papel: u.papel, diretor_de: u.diretor_de };
+    const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
   // aba Diretoria do login: só a senha única (definida pelos administradores em Usuários)
@@ -657,6 +693,157 @@ async function rota(req, env, partes) {
     if (!r.ok) falha('O Resend não aceitou o envio: ' + String(r.erro || '').slice(0, 200));
     return json({ ok: true });
   }
+
+  // ================= adiantamento Onfly =================
+  // técnico: a semana que ele precisa pedir agora, o pedido dela, as últimas semanas e as cidades que ele já usou
+  if (r0 === 'adiant' && r1 === 'meu' && !r2 && m === 'GET') {
+    exigir(user, 'tecnico');
+    const tec = await db.prepare('SELECT id, papel, eh_supervisor FROM tecnicos WHERE id=?').bind(user.id).first();
+    const semana = semanaAlvo();
+    const rows = (await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? ORDER BY semana DESC LIMIT 40').bind(user.id).all()).results.map(lerAdiant);
+    const ids = rows.map((r) => r.id);
+    const hist = ids.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).bind(...ids).all()).results : [];
+    rows.forEach((r) => { r.hist = hist.filter((h) => h.adiant_id === r.id); });
+    const freq = new Map();
+    rows.forEach((r, i) => r.cidades.forEach((c) => { const k = c.trim(); if (k) freq.set(k, (freq.get(k) || 0) + 1 + (rows.length - i) / 1000); }));
+    const ultima = rows.find((r) => r.semana < semana && r.cidades.length);
+    return json({ semana, prazo: prazoSemana(semana), hoje: hojeBR(), fora: hojeBR() > prazoSemana(semana), gm: !tec || tec.papel === 'GM', direto: !!(tec && tec.eh_supervisor),
+      atual: rows.find((r) => r.semana === semana) || null, semanas: rows.filter((r) => r.semana !== semana).slice(0, 12),
+      cidades: [...freq].sort((x, y) => y[1] - x[1]).map((x) => x[0]).slice(0, 40), ultimas_cidades: ultima ? ultima.cidades : [] });
+  }
+  if (r0 === 'adiant' && r1 === 'meu' && (!r2 || r2 === 'nao') && m === 'POST') {
+    exigir(user, 'tecnico');
+    const tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
+    if (!tec || tec.papel === 'GM') falha('O adiantamento é só para técnicos.');
+    const semana = semanaAlvo(), quem = `Téc. ${tec.nome}`;
+    const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first();
+    if (ja && !['enviado', 'devolvido', 'nao_precisa'].includes(ja.status)) falha('O adiantamento desta semana já foi conferido e não pode mais ser alterado. Fale com a equipe.');
+    if (r2 === 'nao') {
+      const mot = NAO_MOTIVOS[corpo.motivo] ? corpo.motivo : null, t = txt(corpo.texto, 200);
+      if (!mot) falha('Escolha o motivo.');
+      if (mot === 'outro' && !t) falha('Conte o motivo.');
+      if (ja) await db.prepare("UPDATE adiant SET status='nao_precisa', nao_motivo=?, nao_txt=?, dev_obs=NULL, atualizado_em=datetime('now') WHERE id=?").bind(mot, t || null, ja.id).run();
+      else await db.prepare("INSERT INTO adiant (tecnico_id, semana, status, nao_motivo, nao_txt) VALUES (?,?, 'nao_precisa', ?, ?)").bind(tec.id, semana, mot, t || null).run();
+      const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
+      await histAdiant(db, id, quem, 'Não vai precisar', NAO_MOTIVOS[mot] + (t ? ' — ' + t : '')).run();
+      return json({ ok: true });
+    }
+    const cidades = (Array.isArray(corpo.cidades) ? corpo.cidades : []).map((c) => txt(c, 60)).filter(Boolean).filter((c, i, l) => l.findIndex((x) => x.toUpperCase() === c.toUpperCase()) === i).slice(0, 30);
+    if (!cidades.length) falha('Escolha ou escreva as cidades da semana.');
+    const alim = dinheiro(corpo.alim, 'Alimentação'), hotel = dinheiro(corpo.hotel, 'Hotel'), outros = dinheiro(corpo.outros, 'Outros'), comb = dinheiro(corpo.comb, 'Combustível');
+    const just = txt(corpo.outros_just, 300);
+    if (outros > 0 && !just) falha('Conte a justificativa de "Outros".');
+    const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
+    if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
+    const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
+    const primeiro = !ja || !ja.enviado_em;
+    const fora = primeiro ? (hojeBR() > prazoSemana(semana) ? 1 : 0) : ja.fora_prazo;
+    const vals = [status, JSON.stringify(cidades), alim, hotel, outros, outros > 0 ? just : null, comb, total, txt(corpo.obs, 300) || null, fora];
+    if (ja) await db.prepare(`UPDATE adiant SET status=?, cidades=?, alim=?, hotel=?, outros=?, outros_just=?, comb=?, total=?, obs=?, fora_prazo=?, nao_motivo=NULL, nao_txt=NULL, dev_obs=NULL,
+        sup_valor=NULL, sup_obs=NULL, sup_por=NULL, sup_em=NULL, enviado_em=COALESCE(enviado_em, datetime('now')), atualizado_em=datetime('now') WHERE id=?`).bind(...vals, ja.id).run();
+    else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
+    const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
+    await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}`).run();
+    return json({ ok: true, status });
+  }
+  // painel: a semana inteira (todos os técnicos, com o pedido de cada um, a semana anterior e a média)
+  if (r0 === 'adiant' && r1 === 'semana' && m === 'GET') {
+    const papel = exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const alvo = semanaAlvo();
+    const semana = segundaValida(url.searchParams.get('semana')) ? url.searchParams.get('semana') : alvo;
+    const [tc, ad, an] = await db.batch([
+      db.prepare("SELECT id, cod, nome, cidade, regiao, eh_supervisor FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' ORDER BY nome"),
+      db.prepare('SELECT * FROM adiant WHERE semana=?').bind(semana),
+      db.prepare("SELECT tecnico_id, semana, status, total, sup_valor, dir_valor FROM adiant WHERE semana < ? AND semana >= ? AND status IN ('aprovado','nao_precisa')").bind(semana, somaDias(semana, -28)),
+    ]);
+    const hs = ad.results.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ad.results.map(() => '?').join(',')}) ORDER BY id`).bind(...ad.results.map((a) => a.id)).all()).results : [];
+    const linhas = tc.results.map((t) => {
+      const a = lerAdiant(ad.results.find((x) => x.tecnico_id === t.id));
+      if (a) a.hist = hs.filter((h) => h.adiant_id === a.id);
+      const ants = an.results.filter((x) => x.tecnico_id === t.id && x.status === 'aprovado');
+      const pass = an.results.find((x) => x.tecnico_id === t.id && x.semana === somaDias(semana, -7));
+      return { tecnico: t, adiant: a, anterior: pass ? (pass.status === 'nao_precisa' ? 0 : valorFinal(pass)) : null,
+        media4: ants.length ? Math.round(ants.reduce((s2, x) => s2 + valorFinal(x), 0) / ants.length) : null };
+    });
+    // quem pediu mas saiu da lista (desativado ou virou GM) continua aparecendo na semana
+    for (const a of ad.results) if (!linhas.some((l) => l.tecnico.id === a.tecnico_id)) {
+      const t = await db.prepare('SELECT id, cod, nome, cidade, regiao, eh_supervisor FROM tecnicos WHERE id=?').bind(a.tecnico_id).first();
+      if (t) linhas.push({ tecnico: t, adiant: { ...lerAdiant(a), hist: hs.filter((h) => h.adiant_id === a.id) }, anterior: null, media4: null });
+    }
+    return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas,
+      pode: { conferir: papel === 'supervisor', aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' } });
+  }
+  // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
+  if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const r = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar FROM adiant").first();
+    return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, semana: semanaAlvo() });
+  }
+  // equipe marca férias/atestado/folga para quem avisou por fora
+  if (r0 === 'adiant' && r1 === 'nao-precisa' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const tid = parseInt(corpo.tecnico_id, 10) || 0, semana = corpo.semana;
+    if (!segundaValida(semana)) falha('Semana inválida.');
+    const tec = await db.prepare('SELECT id, nome FROM tecnicos WHERE id=?').bind(tid).first();
+    if (!tec) falha('Técnico não encontrado.', 404);
+    const mot = NAO_MOTIVOS[corpo.motivo] ? corpo.motivo : null, t = txt(corpo.texto, 200);
+    if (!mot) falha('Escolha o motivo.');
+    if (mot === 'outro' && !t) falha('Conte o motivo.');
+    const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tid, semana).first();
+    if (ja && !['nao_precisa', 'devolvido'].includes(ja.status)) falha(`${tec.nome} já enviou o pedido desta semana.`);
+    if (ja) await db.prepare("UPDATE adiant SET status='nao_precisa', nao_motivo=?, nao_txt=?, atualizado_em=datetime('now') WHERE id=?").bind(mot, t || null, ja.id).run();
+    else await db.prepare("INSERT INTO adiant (tecnico_id, semana, status, nao_motivo, nao_txt) VALUES (?,?, 'nao_precisa', ?, ?)").bind(tid, semana, mot, t || null).run();
+    const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tid, semana).first()).id;
+    await histAdiant(db, id, user.nome, 'Marcou: não vai precisar', NAO_MOTIVOS[mot] + (t ? ' — ' + t : '')).run();
+    return json({ ok: true });
+  }
+  // conferir todos (supervisor) / aprovar todos (Neidson) de uma semana
+  if (r0 === 'adiant' && r1 === 'lote' && m === 'POST') {
+    const papel = exigir(user, 'supervisor', 'diretor');
+    const semana = corpo.semana;
+    if (!segundaValida(semana)) falha('Semana inválida.');
+    const conferir = corpo.acao === 'conferir';
+    if (conferir ? papel !== 'supervisor' : !ehNeidson(user)) falha(conferir ? 'Só o supervisor confere.' : 'Só o Neidson aprova os adiantamentos.', 403);
+    const de = conferir ? 'enviado' : 'conferido';
+    const rows = (await db.prepare('SELECT id FROM adiant WHERE semana=? AND status=?').bind(semana, de).all()).results;
+    if (!rows.length) falha(conferir ? 'Nenhum pedido para conferir nesta semana.' : 'Nenhum pedido para aprovar nesta semana.');
+    const quem = nomeDeQuem(user);
+    await db.batch(rows.flatMap((r) => [
+      conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
+        : db.prepare("UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='conferido'").bind(quem, r.id),
+      histAdiant(db, r.id, quem, conferir ? 'Conferiu' : 'Aprovou', '(todos de uma vez)')]));
+    return json({ ok: true, n: rows.length });
+  }
+  // ações num pedido: supervisor confere/ajusta/devolve; Neidson aprova/ajusta/recusa
+  if (r0 === 'adiant' && r1 && r2 === 'acao' && m === 'POST') {
+    const papel = exigir(user, 'supervisor', 'diretor');
+    const a = await db.prepare('SELECT * FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!a) falha('Pedido não encontrado.', 404);
+    const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
+    const sup = ['conferir', 'ajustar_sup', 'devolver'].includes(acao), dir = ['aprovar', 'ajustar_dir', 'recusar'].includes(acao);
+    if (!sup && !dir) falha('Ação desconhecida.');
+    if (sup && papel !== 'supervisor') falha('Só o supervisor confere os adiantamentos.', 403);
+    if (dir && !ehNeidson(user)) falha('Só o Neidson aprova os adiantamentos.', 403);
+    if (sup && a.status !== 'enviado') falha('Este pedido não está esperando conferência.');
+    if (dir && a.status !== 'conferido') falha('Este pedido não está esperando aprovação.');
+    let sql, args, det = '';
+    if (acao === 'conferir') { sql = "status='conferido', sup_por=?, sup_em=datetime('now')"; args = [quem]; }
+    else if (acao === 'ajustar_sup' || acao === 'ajustar_dir') {
+      const v = dinheiro(corpo.valor, 'valor');
+      if (!(v > 0)) falha('Informe o novo valor.');
+      if (!obs) falha('Conte o motivo do ajuste.');
+      det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
+      if (acao === 'ajustar_sup') { sql = "status='conferido', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now')"; args = [v, obs, quem]; }
+      else { sql = "status='aprovado', dir_valor=?, dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem]; }
+    } else if (acao === 'devolver') {
+      if (!obs) falha('Conte o que o técnico precisa corrigir.');
+      sql = "status='devolvido', dev_obs=?"; args = [obs]; det = obs;
+    } else if (acao === 'aprovar') { sql = "status='aprovado', dir_por=?, dir_em=datetime('now')"; args = [quem]; det = brl(valorFinal(a)); }
+    else { if (!obs) falha('Conte o motivo da recusa.'); sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; }
+    await db.batch([db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=?`).bind(...args, a.id),
+      histAdiant(db, a.id, quem, { conferir: 'Conferiu', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
+    return json({ ok: true });
+  }
   // regras dos avisos (pedido repetido e brinde): todos leem, só o administrador muda
   if (r0 === 'config' && r1 === 'regras' && !r2 && m === 'GET') { exigir(user); return json(await regrasAviso(db)); }
   if (r0 === 'config' && r1 === 'regras' && !r2 && m === 'POST') {
@@ -692,7 +879,8 @@ async function rota(req, env, partes) {
     for (const r of tot.results) { medias[r.grupo] = (medias[r.grupo] || 0) + Number(r.q); if (r.t === tid) meus[r.grupo] = Number(r.q); }
     for (const g of Object.keys(medias)) medias[g] = n ? Math.round((medias[g] / n) * 10) / 10 : 0;
     its.results.forEach((x) => { x.repetido = lerJson(x.repetido); });
-    return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO });
+    const adi = (await db.prepare(`SELECT * FROM adiant WHERE tecnico_id=? ${dias ? 'AND semana >= ?' : ''} ORDER BY semana DESC LIMIT 60`).bind(...(dias ? [tid, somaDias(hojeBR(), -dias)] : [tid])).all()).results.map(lerAdiant);
+    return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO, adiant: adi });
   }
   // produtos/peças que o técnico mais pede (sugestões na busca)
   if (r0 === 'mais-pedidos' && m === 'GET') {
@@ -1167,7 +1355,7 @@ async function rota(req, env, partes) {
   }
   // diretores comentam o pedido para a equipe (o técnico não vê)
   if (r0 === 'solicitacoes' && r1 && r2 === 'aviso' && m === 'POST') {
-    exigir(user, 'diretor', 'admin');
+    exigir(user, 'diretor', 'admin', 'supervisor');
     const id = parseInt(r1, 10), texto = txt(corpo.texto, 600);
     if (corpo.tipo && corpo.tipo !== 'comentario') falha('Ação desconhecida.');
     const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
@@ -1570,34 +1758,38 @@ async function rota(req, env, partes) {
   if (r0 === 'usuarios' && !r1 && m === 'GET') {
     exigir(user, 'admin');
     const us = (await db.prepare('SELECT id, login, nome, papel, diretor_de, ativo FROM usuarios ORDER BY nome').all()).results;
-    return json(us.map((u) => ({ ...u, supremo: u.login === ADMIN_SUPREMO })));
+    const supTec = (await db.prepare('SELECT id, nome FROM tecnicos WHERE eh_supervisor=1').all()).results;
+    return json(us.map((u) => ({ ...u, papel: papelDe(u), supremo: u.login === ADMIN_SUPREMO, tecnicos_supervisor: papelDe(u) === 'supervisor' ? supTec : undefined })));
   }
   if (r0 === 'usuarios' && !r1 && m === 'POST') {
     exigir(user, 'admin');
     const login = txt(corpo.login, 40).toLowerCase(), nome = txt(corpo.nome, 80), papel = corpo.papel, senha = String(corpo.senha || '');
     if (!/^[a-z0-9._-]{3,}$/.test(login)) falha('Login: use pelo menos 3 letras/números, sem espaço.');
-    if (!nome || !['admin', 'equipe'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
+    if (!nome || !['admin', 'equipe', 'supervisor'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
     if (papel === 'admin' && !user.supremo) falha('Só o administrador principal pode criar administradores.', 403);
-    const diretor_de = null; // todos os diretores aprovam qualquer pedido
+    const diretor_de = papel === 'supervisor' ? 'supervisor' : null;
+    // supervisor: o login de técnico dele (se tiver) manda o adiantamento direto para o Neidson
+    if (papel === 'supervisor' && parseInt(corpo.tecnico_id, 10)) await db.prepare('UPDATE tecnicos SET eh_supervisor=1 WHERE id=?').bind(parseInt(corpo.tecnico_id, 10)).run();
     const { hash, salt } = await hashSenha(senha);
     try {
-      await db.prepare('INSERT INTO usuarios (login, nome, papel, diretor_de, senha_hash, senha_salt) VALUES (?,?,?,?,?,?)').bind(login, nome, papel, diretor_de, hash, salt).run();
+      await db.prepare('INSERT INTO usuarios (login, nome, papel, diretor_de, senha_hash, senha_salt) VALUES (?,?,?,?,?,?)').bind(login, nome, papel === 'supervisor' ? 'equipe' : papel, diretor_de, hash, salt).run();
     } catch { falha('Esse login já existe.'); }
     return json({ ok: true });
   }
   if (r0 === 'usuarios' && r1 && m === 'POST') {
     exigir(user, 'admin');
     const id = parseInt(r1, 10);
-    const alvo = await db.prepare('SELECT id, login, papel FROM usuarios WHERE id=?').bind(id).first();
+    const alvo = await db.prepare('SELECT id, login, papel, diretor_de FROM usuarios WHERE id=?').bind(id).first();
+    if (alvo) alvo.papel = papelDe(alvo);
     if (!alvo) falha('Usuário não encontrado.', 404);
     if (alvo.login === ADMIN_SUPREMO && !user.supremo) falha('Só o próprio administrador principal mexe na conta dele.', 403);
     if (corpo.papel !== undefined) { // troca de cargo
       const novo = corpo.papel;
-      if (!['admin', 'equipe'].includes(novo)) falha('Cargo inválido.');
+      if (!['admin', 'equipe', 'supervisor'].includes(novo)) falha('Cargo inválido.');
       if (alvo.login === ADMIN_SUPREMO) falha('O cargo do administrador principal não muda.');
       if (id === user.id) falha('Você não pode trocar o próprio cargo.');
       if ((alvo.papel === 'admin' || novo === 'admin') && !user.supremo) falha('Só o administrador principal dá ou tira o cargo de administrador.', 403);
-      await db.prepare('UPDATE usuarios SET papel=? WHERE id=?').bind(novo, id).run();
+      await db.prepare('UPDATE usuarios SET papel=?, diretor_de=? WHERE id=?').bind(novo === 'supervisor' ? 'equipe' : novo, novo === 'supervisor' ? 'supervisor' : null, id).run();
     }
     if (corpo.senha) {
       if (String(corpo.senha).length < 6) falha('Senha com pelo menos 6 caracteres.');

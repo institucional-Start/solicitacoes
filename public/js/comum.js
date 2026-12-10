@@ -570,6 +570,39 @@ function blocoCliente(c) {
 function linhaItem(i, extra = '') {
   return `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
 }
+// ---------- adiantamento Onfly (técnico e painel) ----------
+const ST_AD = { enviado: ['Com o supervisor', 's-env'], devolvido: ['Devolvido para corrigir', 's-dev'], conferido: ['Com o Neidson', 's-conf'],
+  aprovado: ['Aprovado', 's-apr'], recusado: ['Recusado', 's-rec'], nao_precisa: ['Não vai precisar', 's-nao'], falta: ['Falta responder', 's-falta'] };
+const NAO_AD = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
+const diaMes = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');
+const somaDiasISO = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const reais = (n) => 'R$ ' + Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const reaisCurto = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+// "1.200,50" / "1200.5" / "150" -> número (NaN se não for número)
+function lerReais(v) {
+  const t = String(v ?? '').replace(/[^\d,.-]/g, '');
+  if (!t) return 0;
+  const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /\.\d{3}$/.test(t) ? t.replace(/\./g, '') : t);
+  return Number.isFinite(n) ? n : NaN;
+}
+const ajustado = (a) => a && a.status !== 'nao_precisa' && a.valor_final != null && Math.abs(a.valor_final - a.total) > 0.004;
+function stAdHTML(a, fora) {
+  const [r, c] = ST_AD[a ? a.status : 'falta'];
+  const aj = a && a.status === 'aprovado' && ajustado(a) ? ' com ajuste' : a && a.status === 'conferido' && a.sup_valor != null ? ' · ajustado' : '';
+  return `<span class="st-ad ${c}">${r}${aj}</span>${a && a.status === 'nao_precisa' ? ` <span class="sub">${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}</span>` : ''}${a && a.fora_prazo ? ' <span class="st-ad s-fora">Fora do prazo</span>' : ''}`;
+}
+function rdvHTML(a) {
+  if (!a || a.status === 'nao_precisa' || a.total == null) return '';
+  return `<div class="ad-rdv"><div><span>Alimentação</span><b>${reais(a.alim)}</b></div><div><span>Hotel</span><b>${reais(a.hotel)}</b></div>
+    <div><span>Outros</span><b>${reais(a.outros)}</b></div>${a.outros_just ? `<div class="just"><span>Justificativa de "Outros"</span>${esc(a.outros_just)}</div>` : ''}
+    <div class="sub-t"><span>RDV</span><b>${reais((a.alim || 0) + (a.hotel || 0) + (a.outros || 0))}</b></div><div><span>Combustível</span><b>${reais(a.comb)}</b></div>
+    <div class="tot"><span>Total pedido</span><b>${reais(a.total)}</b></div>
+    ${a.sup_valor != null ? `<div class="aj"><span>Ajuste do supervisor${a.sup_obs ? ' — ' + esc(a.sup_obs) : ''}</span><b>${reais(a.sup_valor)}</b></div>` : ''}
+    ${a.dir_valor != null ? `<div class="aj"><span>Ajuste do Neidson${a.dir_obs ? ' — ' + esc(a.dir_obs) : ''}</span><b>${reais(a.dir_valor)}</b></div>` : ''}
+    ${a.status === 'aprovado' ? `<div class="fin"><span>Valor aprovado</span><b>${reais(a.valor_final)}</b></div>` : ''}</div>`;
+}
+const histAdHTML = (h) => (h && h.length ? `<ul class="hist">${h.map((x) => `<li><b style="font-weight:500">${esc(x.acao)}</b>${x.detalhe ? ' — ' + esc(x.detalhe) : ''}<br><span class="q">${esc(x.quem)} · ${fmtDataHora(x.quando)}</span></li>`).join('')}</ul>` : '');
+
 // ---------- histórico do técnico (painel, diretoria e o próprio técnico) ----------
 let REGRAS = null; // regras dos avisos, carregadas do servidor
 const GRUPOS_HIST = [['ferramenta', 'Ferramentas'], ['epi', "EPI's"], ['camiseta', 'Camisetas'], ['brinde', 'Brindes'], ['amostra', 'Amostras'], ['peca', 'Peças'], ['divulgacao', 'Banners e adesivos']];
@@ -596,6 +629,7 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
         return `<button type="button" class="ht-kpi ${alto ? 'alto' : ''} ${f.grupo === g ? 'ativo' : ''}" data-hg="${g}"><span class="c">${r}</span><span class="v">${fmtNum(v)}</span><span class="m">${alto ? fmtNum(v / md) + '× a média' : 'média'} (${fmtNum(md)})</span></button>`;
       }).join('')}</div>
       <p class="sub ht-nota">Quantidades somadas no período. A média é entre os ${d.n_tecnicos} técnicos que fizeram pedidos no período. Recusados e cancelados não entram nas contas.${nRep ? ` <b class="urgente">${nRep} ${nRep === 1 ? 'item repetido' : 'itens repetidos'}.</b>` : ''}${f.grupo ? ` <button type="button" class="link-sub" data-hg="">Ver tudo</button>` : ''}</p>
+      ${(d.adiant || []).length && !f.grupo ? `<div class="ht-ad"><h4>Adiantamentos Onfly</h4>${d.adiant.map((x) => `<div class="ht-ad-l"><span class="d">Semana ${diaMes(x.semana)}</span><span class="c">${esc((x.cidades || []).join(', ') || '—')}</span><span class="v">${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}</span><span class="s">${stAdHTML(x)}</span></div>`).join('')}</div>` : ''}
       <div class="ht-lista">${lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
         <div class="ht-l ${x.repetido && !fora(x) ? 'rep' : ''} ${fora(x) ? 'fora' : ''}" data-hp="${x.sid}" role="button" tabindex="0">
           <span class="d">${fmtData(x.criado_em)}</span><span class="p tab">#${x.sid}</span>

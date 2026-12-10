@@ -52,13 +52,15 @@ function tratarErro(e) {
 // itens do menu / cabeçalho
 const ITENS = () => MODO_EQUIPE
   ? [{ id: 'nova', rot: 'Nova solicitação' }, { id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair', soMenu: true }]
-  : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, { id: 'pin', rot: 'Trocar senha', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
+  : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, ...(ehGM() ? [] : [{ id: 'adiant', rot: 'Adiantamento Onfly' }]), { id: 'pin', rot: 'Trocar senha', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
+const ehGM = () => !!(eu && eu.papel === 'GM'); // GM não pede adiantamento
 function ir(id) {
   if (id === '__inicio' || id === 'inicio') return MODO_EQUIPE ? novaSolicitacao(false) : telaInicio();
   if (id === 'nova') return novaSolicitacao(!!ler(chRasc()));
   if (id === 'lista') { if ($('#minhas')) return rolarPara($('#minhas')); telaInicio().then(() => rolarPara($('#minhas'))); return; }
   if (id === 'pin') return trocarPin();
   if (id === 'historico') return meuHistorico();
+  if (id === 'adiant') return telaAdiantTec();
   if (id === 'painel') return (location.href = '/painel.html');
   if (id === 'sair') return sair();
 }
@@ -196,13 +198,22 @@ async function telaInicio() {
     <div class="shell conteudo">
       <div class="esq">
         <span class="sobr" data-r style="--d:200ms">Área do técnico${eu.cod ? ' · ' + eu.cod : ''}</span>
-        <h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que vamos', '<em>testar hoje?</em>'], 250)}</h1>
+        ${ehGM() ? `<h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que vamos', '<em>testar hoje?</em>'], 250)}</h1>
         <p class="texto-hero" data-r style="--d:650ms" id="resumo-txt">Carregando suas solicitações…</p>
         <div class="acoes" data-r style="--d:750ms;margin-top:0">
           ${pilula('Nova solicitação', { id: 'nova', cls: 'escura' })}
           <button class="pilula contorno" id="ver-lista">Minhas solicitações em andamento</button>
           <button class="pilula contorno" id="meu-hist-topo">Meu histórico</button>
+        </div>` : `<h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que você', '<em>precisa hoje?</em>'], 250)}</h1>
+        <div id="aviso-ad"></div>
+        <div class="portas" data-r style="--d:650ms">
+          <button class="porta" id="nova"><span class="ic">${ICONE_TIPO.amostra}</span><span class="tx"><b>Amostras e materiais</b><small>Amostras, peças, banners, EPI, camisetas e ferramentas</small></span><span class="seta">${ICONES.seta}</span></button>
+          <button class="porta ad" id="ir-adiant"><span class="ic">${ICONE_ADIANT}</span><span class="tx"><b>Adiantamento Onfly</b><small id="porta-ad-sub">RDV e combustível da semana</small></span><span class="seta">${ICONES.seta}</span></button>
         </div>
+        <div class="acoes" data-r style="--d:750ms;margin-top:1rem">
+          <button class="pilula contorno peq" id="ver-lista">Minhas solicitações em andamento</button>
+          <button class="pilula contorno peq" id="meu-hist-topo">Meu histórico</button>
+        </div>`}
         ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button> <button class="link-sub descartar" id="descartar">Excluir</button></div>` : ''}
       </div>
       <div class="dir">
@@ -233,6 +244,7 @@ async function telaInicio() {
   $('#trocar-pin').onclick = trocarPin;
   $('#meu-hist').onclick = meuHistorico;
   $('#meu-hist-topo').onclick = meuHistorico;
+  if (!ehGM()) { $('#ir-adiant').onclick = telaAdiantTec; avisoAdiantInicio(); }
   if (rasc) $('#continuar').onclick = () => novaSolicitacao(true);
   if (rasc) $('#descartar').onclick = descartarRascunho;
   try {
@@ -240,7 +252,7 @@ async function telaInicio() {
     const n = (f) => minhas.filter(f).length;
     const and = n((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
     desenharResumoTec();
-    $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
+    if ($('#resumo-txt')) $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
     $('#nums').innerHTML = [
       [n((s) => ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)), 'Em preparação', 'amarelo'],
       [n((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), 'Aprovadas, a caminho', ''],
@@ -449,6 +461,139 @@ async function verSolicitacao(id) {
       });
     };
   } catch (e) { if (meu === verPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
+}
+// ================= adiantamento Onfly (técnico) =================
+const ICONE_ADIANT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>';
+const ICONE_RELOGIO = '<svg class="rel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+let ADM = null; // dados do adiantamento do técnico (semana, pedido atual, últimas semanas, cidades salvas)
+const carregarAdm = async () => (ADM = await api('adiant/meu', { token }));
+const diasEntre = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+// cartão de aviso da tela inicial: falta enviar (amarelo; no dia do prazo ou depois, vermelho) ou devolvido para corrigir
+async function avisoAdiantInicio() {
+  try { await carregarAdm(); } catch (e) { return; }
+  const box = $('#aviso-ad'), sub = $('#porta-ad-sub'); if (!box) return;
+  const M = ADM, a = M.atual, sem = diaMes(M.semana), pz = diaMes(M.prazo);
+  if (sub) sub.textContent = !a ? `Semana de ${sem} · falta enviar` : a.status === 'nao_precisa' ? `Semana de ${sem} · não vai precisar` : `Semana de ${sem} · ${ST_AD[a.status][0].toLowerCase()}${a.status === 'aprovado' ? ' ' + reais(a.valor_final) : ''}`;
+  let h = '';
+  if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>O supervisor devolveu o seu adiantamento da semana de ${sem}</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
+  else if (!a) {
+    const d = diasEntre(M.hoje, M.prazo);
+    h = d > 0 ? `<div class="alerta-ad am">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`}</div><h3>Envie seu adiantamento da semana de ${sem}</h3><p>O prazo é <b>quarta, ${pz}</b>.</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`
+      : `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 0 ? 'Prazo é hoje' : 'Prazo encerrado'}</div><h3>Seu adiantamento da semana de ${sem} ainda não foi enviado</h3><p>${d === 0 ? `Envie até o fim do dia de hoje, <b>quarta ${pz}</b>. Depois disso o pedido entra como <b>fora do prazo</b>.` : `O prazo era <b>quarta, ${pz}</b>. Envie o quanto antes: o pedido entra como <b>fora do prazo</b>.`}</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`;
+  }
+  box.innerHTML = h;
+  const b = $('[data-ad-ir]', box); if (b) b.onclick = telaAdiantTec;
+}
+async function telaAdiantTec(editar) {
+  if (ehGM()) return telaInicio();
+  if (!editar || !ADM) {
+    app.innerHTML = `${montarCab('adiant', true)}<div class="shell ad-tec"><p class="sub" style="padding:4rem 0">Carregando…</p></div>`; finalizar('adiant');
+    try { await carregarAdm(); } catch (e) { return tratarErro(e); }
+  }
+  const M = ADM, a = M.atual;
+  const podeEditar = !a || ['enviado', 'devolvido', 'nao_precisa'].includes(a.status);
+  const formAberto = podeEditar && (editar || !a || a.status === 'devolvido');
+  const pz = diaMes(M.prazo), d = diasEntre(M.hoje, M.prazo);
+  app.innerHTML = `${montarCab('adiant', true)}
+  <div class="shell ad-tec">
+    <button class="link-sub" id="ad-volta" style="padding:0">← Início</button>
+    <span class="sobr" style="margin-top:1.25rem">Adiantamento Onfly</span>
+    <h1 class="h2" style="margin:.35rem 0 .3rem">Semana de ${diaMes(M.semana)}</h1>
+    <p class="sub">Segunda ${diaMes(M.semana)} a sexta ${diaMes(somaDiasISO(M.semana, 4))} · ${!a || a.status === 'devolvido' ? (d > 0 ? `enviar até <b>quarta, ${pz}</b>` : d === 0 ? `<b class="urgente">o prazo é hoje (quarta, ${pz})</b>` : `<b class="urgente">o prazo foi quarta, ${pz}: vai como fora do prazo</b>`) : `prazo: quarta, ${pz}`}</p>
+    <div id="ad-corpo"></div>
+    ${M.semanas.length ? `<span class="rot-campo" style="margin-top:2.25rem">Suas últimas semanas</span><div class="ad-sems">${M.semanas.map((x, i) => `
+      <details class="ad-semana"><summary><span class="d">Semana de ${diaMes(x.semana)}</span><span class="s">${stAdHTML(x)}</span><b>${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}</b></summary>
+        ${x.cidades.length ? `<p class="sub" style="margin:.5rem 0 0">${esc(x.cidades.join(', '))}</p>` : ''}${x.status !== 'nao_precisa' ? rdvHTML(x) : ''}${x.dir_obs && x.status === 'recusado' ? `<p class="sub"><b>Motivo:</b> ${esc(x.dir_obs)}</p>` : ''}</details>`).join('')}</div>` : ''}
+  </div>`;
+  finalizar('adiant');
+  $('#ad-volta').onclick = telaInicio;
+  const corpo = $('#ad-corpo');
+  if (formAberto) return formAdiantTec(corpo, a);
+  // pedido já enviado: mostra a situação
+  const st = a.status;
+  const cab = { enviado: ['Enviado', 'Aguardando a conferência do supervisor. Você ainda pode alterar até ele conferir.'], conferido: ['Conferido', 'Aguardando a aprovação do Neidson.'],
+    aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.`], recusado: ['Recusado', esc(a.dir_obs || '')],
+    nao_precisa: ['Você não vai precisar nesta semana', `${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}`] }[st];
+  corpo.innerHTML = `<div class="ad-status ${ST_AD[st][1]}"><b>${cab[0]}</b><p>${cab[1]}</p></div>
+    ${a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
+    ${st !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
+    ${['enviado', 'conferido', 'aprovado'].includes(st) ? '<p class="sub ad-onfly">Lembre de solicitar também na <b>Onfly</b>.</p>' : ''}
+    <div class="acoes">${st === 'enviado' ? pilula('Alterar pedido', { id: 'ad-alt', cls: 'escura' }) + '<button class="pilula contorno" id="ad-nao">Não vou precisar nesta semana</button>' : st === 'nao_precisa' ? pilula('Vou precisar: preencher agora', { id: 'ad-alt', cls: 'escura' }) : ''}</div>`;
+  const alt = $('#ad-alt'); if (alt) alt.onclick = () => telaAdiantTec(true);
+  const nao = $('#ad-nao'); if (nao) nao.onclick = naoVouPrecisar;
+}
+function formAdiantTec(corpo, a) {
+  const M = ADM;
+  const ini = a && a.status !== 'nao_precisa' ? a : null;
+  const F = { cids: [...(ini ? ini.cidades : [])], alim: ini ? ini.alim : '', hotel: ini ? ini.hotel : '', outros: ini ? ini.outros : '', just: ini ? ini.outros_just || '' : '', comb: ini ? ini.comb : '', obs: ini ? ini.obs || '' : '' };
+  const todas = () => { const l = [...M.cidades]; F.cids.forEach((c) => { if (!l.some((x) => x.toUpperCase() === c.toUpperCase())) l.push(c); }); return l; };
+  const tem = (c) => F.cids.some((x) => x.toUpperCase() === c.toUpperCase());
+  const fmt = (v) => (v === '' || v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const linhaV = (k, rot, sub2 = '') => `<div class="ad-lin"><span>${rot}${sub2 ? `<small>${sub2}</small>` : ''}</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" data-v="${k}" value="${fmt(F[k])}" placeholder="0,00" autocomplete="off"></div></div>`;
+  corpo.innerHTML = `
+    ${a && a.status === 'devolvido' ? `<div class="ad-status s-dev"><b>O supervisor pediu para corrigir</b><p>${esc(a.dev_obs || '')}</p></div>` : ''}
+    <div class="ad-bl"><h3><span class="n">1</span>Cidades da semana</h3><p class="sub">Toque para marcar. As cidades que você usar ficam salvas para as próximas semanas.</p>
+      <div class="chips ad-cids" id="ad-cids"></div>
+      <div class="ad-add"><input type="text" id="ad-nova" maxlength="60" placeholder="Outra cidade… (ex.: Incra Nove)"><button type="button" class="pilula clara peq" id="ad-add">Adicionar</button></div>
+      ${M.ultimas_cidades.length ? '<button type="button" class="link-sub" id="ad-rep" style="padding:0;margin-top:.6rem">↺ Repetir as cidades da semana passada</button>' : ''}</div>
+    <div class="ad-bl"><h3><span class="n">2</span>RDV</h3>
+      ${linhaV('alim', 'Alimentação')}${linhaV('hotel', 'Hotel')}${linhaV('outros', 'Outros', 'justificativa obrigatória')}
+      <div class="ad-just ${Number(lerReais(F.outros)) > 0 ? '' : 'oculto'}" id="ad-just"><label>Justificativa de "Outros" <span class="obrig">*</span></label><textarea id="ad-just-t" rows="2" maxlength="300" placeholder="Ex.: estacionamento no centro (2 dias)">${esc(F.just)}</textarea></div>
+      <div class="ad-subt"><span>Total do RDV</span><b id="ad-rdv">R$ 0,00</b></div></div>
+    <div class="ad-bl"><h3><span class="n">3</span>Combustível</h3>${linhaV('comb', 'Combustível da semana')}</div>
+    <label>Observação (opcional)</label><textarea id="ad-obs" rows="2" maxlength="300" placeholder="Ex.: treinamento no cliente X na quinta">${esc(F.obs)}</textarea>
+    <div class="ad-tot"><span><small>Total do adiantamento</small><span id="ad-tot-d"></span></span><b id="ad-tot">R$ 0,00</b></div>
+    <div class="acoes ad-bts">${pilula(a && a.status === 'devolvido' ? 'Corrigir e reenviar' : a && a.status === 'enviado' ? 'Salvar alteração' : 'Enviar para conferência', { id: 'ad-env', cls: 'escura cheia' })}
+      <button type="button" class="pilula contorno cheia" id="ad-nao">Não vou precisar nesta semana</button></div>
+    <p class="sub ad-onfly">Depois de enviar, solicite também na <b>Onfly</b>.</p>`;
+  const cids = () => {
+    const l = todas();
+    $('#ad-cids', corpo).innerHTML = l.length ? l.map((c) => `<button type="button" class="chip ad-cid ${tem(c) ? 'sel' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('') : '<span class="sub">Escreva abaixo a primeira cidade da semana.</span>';
+    $$('[data-c]', corpo).forEach((b) => (b.onclick = () => { const c = b.dataset.c; if (tem(c)) F.cids = F.cids.filter((x) => x.toUpperCase() !== c.toUpperCase()); else F.cids.push(c); cids(); }));
+  };
+  const somar = () => {
+    const v = (k) => { const n = lerReais(F[k]); return Number.isFinite(n) ? n : 0; };
+    const rdv = v('alim') + v('hotel') + v('outros'), tot = rdv + v('comb');
+    $('#ad-rdv', corpo).textContent = reais(rdv); $('#ad-tot', corpo).textContent = reais(tot);
+    $('#ad-tot-d', corpo).textContent = `RDV ${reais(rdv)} + combustível ${reais(v('comb'))}`;
+    $('#ad-just', corpo).classList.toggle('oculto', !(v('outros') > 0));
+  };
+  const add = () => { const i = $('#ad-nova', corpo), c = i.value.trim().replace(/\s+/g, ' '); if (!c) return i.focus(); if (!tem(c)) F.cids.push(c); i.value = ''; cids(); i.focus(); };
+  $('#ad-add', corpo).onclick = add;
+  $('#ad-nova', corpo).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  const rep = $('#ad-rep', corpo); if (rep) rep.onclick = () => { M.ultimas_cidades.forEach((c) => { if (!tem(c)) F.cids.push(c); }); cids(); toast('Cidades da semana passada marcadas.', 'ok'); };
+  $$('[data-v]', corpo).forEach((i) => {
+    i.oninput = () => { i.value = i.value.replace(/[^\d.,]/g, ''); F[i.dataset.v] = i.value; i.classList.remove('erro'); somar(); };
+    i.onblur = () => { const n = lerReais(i.value); if (i.value && Number.isFinite(n)) i.value = fmt(n); };
+  });
+  $('#ad-just-t', corpo).oninput = (e) => { F.just = e.target.value; e.target.classList.remove('erro'); };
+  $('#ad-obs', corpo).oninput = (e) => { F.obs = e.target.value; };
+  $('#ad-nao', corpo).onclick = naoVouPrecisar;
+  $('#ad-env', corpo).onclick = async (e) => {
+    const n = {}; for (const k of ['alim', 'hotel', 'outros', 'comb']) { n[k] = lerReais(F[k]); if (!Number.isFinite(n[k])) { $(`[data-v=${k}]`, corpo).classList.add('erro'); return toast('Confira os valores digitados.', 'erro'); } }
+    if (!F.cids.length) { $('#ad-nova', corpo).focus(); return toast('Escolha ou escreva as cidades da semana.', 'erro'); }
+    if (n.outros > 0 && !F.just.trim()) { const t = $('#ad-just-t', corpo); t.classList.add('erro'); t.focus(); return toast('Conte a justificativa de "Outros".', 'erro'); }
+    if (!(n.alim + n.hotel + n.outros + n.comb > 0)) return toast('Preencha os valores (ou toque em "Não vou precisar nesta semana").', 'erro');
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      await api('adiant/meu', { metodo: 'POST', token, corpo: { cidades: F.cids, ...n, outros_just: F.just, obs: F.obs } });
+      toast('Adiantamento enviado! Lembre de solicitar também na Onfly.', 'ok'); telaAdiantTec();
+    } catch (er) { b.disabled = false; tratarErro(er); }
+  };
+  cids(); somar();
+}
+function naoVouPrecisar() {
+  const c = abrirModal('Não vou precisar nesta semana', `<p class="sub">Semana de ${diaMes(ADM.semana)}. A equipe e o supervisor ficam sabendo e param de cobrar.</p>
+    <label>Por quê?</label><div class="chips" id="nv-m">${Object.entries(NAO_AD).map(([k, v]) => `<button type="button" class="chip" data-m="${k}">${v}</button>`).join('')}</div>
+    <label>Observação <span class="sub" id="nv-obr">(opcional)</span></label><input type="text" id="nv-t" maxlength="200" placeholder="Ex.: férias até 20/12">
+    <div class="acoes">${pilula('Confirmar', { id: 'nv-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  let mot = '';
+  $$('#nv-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#nv-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#nv-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; }));
+  $('#nv-ok', c).onclick = async () => {
+    if (!mot) return toast('Escolha o motivo.', 'erro');
+    try { await api('adiant/meu/nao', { metodo: 'POST', token, corpo: { motivo: mot, texto: $('#nv-t', c).value } }); fecharModal(); toast('Pronto, registrado.', 'ok'); telaAdiantTec(); }
+    catch (e) { tratarErro(e); }
+  };
 }
 // histórico do próprio técnico: tudo o que ele pediu e a comparação com a média
 function meuHistorico() {
