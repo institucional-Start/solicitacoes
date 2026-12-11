@@ -388,7 +388,7 @@ async function telaVisao() {
     <div class="shell conteudo-eq">
       <span class="sobr" data-r style="--d:200ms">${ehSup() ? 'Supervisor · acompanhamento dos pedidos' : 'Diretoria · aprovação e acompanhamento'}</span>
       <h1 class="titulo-hero eq rev">${linhas(ehSup() ? [`${saudacao()}, ${esc(nome)}.`, `<em>${and} ${and === 1 ? 'pedido' : 'pedidos'} em andamento.</em>`] : [`${saudacao()}, ${esc(nome)}.`, tituloDiretoria(apr)], 250)}</h1>
-      ${ehDiretor() ? portasDiretoriaHTML(apr, and) : ''}
+      ${ehDiretor() ? portasDiretoriaHTML(apr, and) + '<div id="cartao-app" style="max-width:56rem"></div>' : ''}
       <div class="vg-nums" id="vg-nums" data-r style="--y:12px;--d:400ms"></div>
     </div>
   </section>
@@ -402,6 +402,7 @@ async function telaVisao() {
   ligar();
   if ($('#porta-am')) $('#porta-am').onclick = () => { filtroVG = apr ? 'aprovar' : 'andamento'; desenharGradeVG(); irParaGrade(); };
   if ($('#porta-ad')) $('#porta-ad').onclick = () => irPara('adiant');
+  if (ehDiretor() && eu.quem) montarCartaoApp($('#cartao-app'), chamar);
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
   desenharNumsVG(); desenharGradeVG();
   timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && ehVisao()) atualizarVisao(); }, 60000);
@@ -978,8 +979,9 @@ async function telaAdiantPainel(semana) {
   paginaInterna('Adiantamento Onfly', 'Adiantamentos', sub, '<div class="ad-sem" id="ad-sem"></div>',
     `<div class="ad-kp" id="ad-kp"></div><div class="chips" id="ad-filtros" style="margin:1.25rem 0 1rem"></div>
     <input type="search" id="ad-busca" placeholder="Buscar técnico ou cidade…" style="border-radius:9999px;max-width:24rem;margin-bottom:1rem">
-    <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-barra"></div>`);
+    <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-graf" class="graf-bloco"></div><div id="ad-barra"></div>`);
   $('#ad-busca').oninput = desenharAdiant;
+  graficoSemanas($('#ad-graf'));
   if (!filtroAd) filtroAd = ehSup() ? 'enviado' : ehNeidson() ? 'conferido' : '';
   await recarregarAdiant();
 }
@@ -1132,7 +1134,9 @@ function abrirHistTec(tid) {
 let histTid = '';
 async function telaHistorico() {
   paginaInterna('Acompanhamento', 'Histórico dos técnicos', 'Tudo o que cada técnico pediu, comparado com a média dos outros. Pedido repetido e brinde acima do público aparecem em destaque.', '',
-    `<div style="max-width:26rem;margin-bottom:1.25rem"><select id="ht-tec"><option value="">Escolha o técnico…</option></select></div>
+    `<div id="rm-box" class="graf-bloco"></div>
+    <h3 class="ht-tit2">Histórico de um técnico</h3>
+    <div style="max-width:26rem;margin-bottom:1.25rem"><select id="ht-tec"><option value="">Escolha o técnico…</option></select></div>
     <div id="ht-box"><p class="sub">Escolha um técnico para ver o histórico.</p></div>`);
   let lista = [];
   try { lista = await chamar('tecnicos-login'); } catch (e) { /* segue com quem já pediu */ }
@@ -1144,6 +1148,91 @@ async function telaHistorico() {
   sel.onchange = abrir;
   if (histTid && mapa.has(+histTid)) { sel.value = histTid; abrir(); }
   escolhaComBusca(sel, { busca: 'Digite o nome do técnico…' });
+  resumoMes($('#rm-box'), (id) => { sel.value = String(id); sel.dispatchEvent(new Event('change')); const v = sel.parentElement.querySelector('input'); if (v) v.value = mapa.get(id) || ''; $('#ht-box').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+}
+// ---------- gráficos ----------
+const NOME_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const mesTxt = (m) => `${NOME_MES[+m.slice(5, 7) - 1]} de ${m.slice(0, 4)}`;
+const somaMes = (m, n) => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+const milCurto = (v) => (v >= 1000 ? 'R$ ' + (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: v >= 10000 ? 0 : 1 }) + ' mil' : 'R$ ' + Math.round(v));
+// 1) Adiantamento aprovado por semana, com a linha do mês anterior (4 semanas antes)
+async function graficoSemanas(box) {
+  if (!box) return;
+  let d; try { d = await chamar('adiant/grafico?semanas=8'); } catch (e) { box.innerHTML = ''; return; }
+  const S = d.semanas, max = Math.max(1, ...S.map((x) => Math.max(x.valor, x.antes)));
+  const cel = box.clientWidth < 560, W = cel ? 360 : 640, H = cel ? 220 : 230, rotV = (v) => (cel ? milCurto(v).replace('R$ ', '').replace(' mil', 'k') : milCurto(v)), pe = 34, pt = 26, ch = H - pe - pt, bw = W / S.length, y = (v) => pt + ch - (v / max) * ch;
+  const pts = S.map((x, i) => `${(i + 0.5) * bw},${y(x.antes)}`).join(' ');
+  const tot = S.reduce((a, x) => a + x.valor, 0), totA = S.reduce((a, x) => a + x.antes, 0), dif = totA ? Math.round(((tot - totA) / totA) * 100) : null;
+  box.innerHTML = `<div class="graf-topo"><div><h3>Adiantamento aprovado por semana</h3><p class="sub">Últimas ${S.length} semanas. A linha tracejada é o valor de 4 semanas antes, para comparar com o mês anterior.</p></div>
+      <div class="graf-res"><b>${reais(tot)}</b><small>${dif == null ? 'nas últimas 8 semanas' : `${dif > 0 ? '+' : ''}${dif}% em relação às 8 semanas anteriores`}</small></div></div>
+    <svg class="graf-sv" viewBox="0 0 ${W} ${H}" role="img" aria-label="Adiantamento aprovado por semana">
+      ${[0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" class="g-grade"/>`).join('')}
+      <line x1="0" x2="${W}" y1="${pt + ch}" y2="${pt + ch}" class="g-base"/>
+      ${S.map((x, i) => { const h = Math.max(x.valor ? 2 : 0, (x.valor / max) * ch), at = x.semana === d.atual;
+        return `<g><title>Semana de ${diaMes(x.semana)}: ${reais(x.valor)} (${x.qtd} ${x.qtd === 1 ? 'técnico' : 'técnicos'}) · 4 semanas antes (${diaMes(x.semana_antes)}): ${reais(x.antes)}</title>
+          <rect x="${i * bw + bw * 0.2}" y="${pt + ch - h}" width="${bw * 0.6}" height="${h}" rx="5" class="g-bar ${at ? 'at' : ''}"/>
+          <text x="${(i + 0.5) * bw}" y="${H - 12}" class="g-rot ${at ? 'at' : ''}">${diaMes(x.semana)}</text></g>`; }).join('')}
+      <polyline points="${pts}" class="g-lin"/>${S.map((x, i) => `<circle cx="${(i + 0.5) * bw}" cy="${y(x.antes)}" r="3.5" class="g-pt"/>`).join('')}
+      ${S.map((x, i) => (x.valor ? `<text x="${(i + 0.5) * bw}" y="${pt + ch - Math.max(2, (x.valor / max) * ch) - 6}" class="g-val">${rotV(x.valor)}</text>` : '')).join('')}
+    </svg>
+    <div class="graf-leg"><span><i class="q"></i>Aprovado na semana</span><span><i class="l"></i>4 semanas antes</span>${S[S.length - 1].valor ? '<span><i class="q at"></i>Semana que está sendo pedida</span>' : ''}</div>`;
+}
+// 2) Técnicos em relação à média da equipe + relatório do mês
+const METRICAS_RM = [['adiant', 'Adiantamento (R$)'], ['amostra', 'Amostras'], ['ferramenta', 'Ferramentas'], ['brinde', 'Brindes']];
+let rmMes = '', rmMet = 'adiant';
+async function resumoMes(box, abrirTec) {
+  if (!box) return;
+  box.innerHTML = '<p class="sub">Carregando o resumo do mês…</p>';
+  let d; try { d = await chamar('equipe/resumo' + (rmMes ? '?mes=' + rmMes : '')); } catch (e) { box.innerHTML = ''; return; }
+  rmMes = d.mes;
+  const fmt = (k, v) => (k === 'adiant' ? reais(v) : String(v).replace('.', ','));
+  const curto = (k, v) => (k === 'adiant' ? milCurto(v) : String(v).replace('.', ','));
+  const desenhar = () => {
+    const k = rmMet, L = [...d.linhas].sort((a, b) => b[k] - a[k] || a.nome.localeCompare(b.nome)), med = d.media[k], max = Math.max(1, med, ...L.map((l) => l[k]));
+    const acima = L.filter((l) => l[k] > med).length;
+    box.innerHTML = `<div class="graf-topo"><div><h3>Técnicos em relação à média da equipe</h3><p class="sub">Quanto cada técnico usou no mês. A linha amarela é a média da equipe (${L.length} técnicos). Toque no nome para ver o histórico.</p></div>
+        <div class="rm-mes"><button class="chip" data-m="-1" ${d.mes <= d.primeiro_mes ? 'disabled' : ''}>←</button><span class="chip ativo">${mesTxt(d.mes)}</span><button class="chip" data-m="1" ${d.mes >= d.mes_atual ? 'disabled' : ''}>→</button></div></div>
+      <div class="chips rm-met">${METRICAS_RM.map(([m, r]) => `<button class="chip ${m === k ? 'ativo' : ''}" data-k="${m}">${r}</button>`).join('')}</div>
+      <div class="rm-res"><span>Média da equipe <b>${curto(k, med)}</b></span><span>Total do mês <b>${curto(k, d.total[k])}</b></span><span>Acima da média <b>${acima}</b></span></div>
+      ${d.total[k] ? `<div class="rm-barras" style="--med:${(med / max).toFixed(4)}">${L.map((l) => `<button type="button" class="rm-l" data-t="${l.id}" title="${esc(l.nome)}: ${fmt(k, l[k])}">
+          <span class="rm-n">${esc(l.nome)}</span><span class="rm-trilho"><i class="${l[k] > med ? 'acima' : ''}" style="width:${(l[k] / max) * 100}%"></i></span><span class="rm-v">${curto(k, l[k])}</span></button>`).join('')}
+        <span class="rm-med" aria-hidden="true"><em>média ${curto(k, med)}</em></span></div>` : `<p class="sub" style="padding:1rem 0">Nada de ${METRICAS_RM.find((x) => x[0] === k)[1].toLowerCase()} em ${mesTxt(d.mes)}.</p>`}
+      <details class="rm-rel"><summary>Relatório do mês por técnico</summary>
+        <p class="sub">Adiantamento em R$ (semanas aprovadas que começam no mês). Os pedidos aparecem em quantidade, sem preço. Pedidos recusados e cancelados não contam.</p>
+        <div class="rm-tab"><table><thead><tr><th>Técnico</th><th>Adiantamento</th><th>Semanas</th><th>Pedidos</th><th>Amostras</th><th>Ferramentas</th><th>Brindes</th><th>Peças</th><th>EPI e camisetas</th><th>Banners e adesivos</th></tr></thead>
+        <tbody>${[...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome)).map((l) => `<tr><td>${esc(l.nome)}</td><td>${reais(l.adiant)}</td>${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, l[c])}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tfoot><tr><td>Total</td><td>${reais(d.total.adiant)}</td>${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, d.total[c])}</td>`).join('')}</tr>
+        <tr class="med"><td>Média por técnico</td><td>${reais(d.media.adiant)}</td>${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, d.media[c])}</td>`).join('')}</tr></tfoot></table></div>
+        <div class="acoes"><button class="pilula contorno peq" id="rm-csv">Baixar planilha (CSV)</button></div></details>`;
+    $$('[data-m]', box).forEach((b) => (b.onclick = () => { rmMes = somaMes(d.mes, +b.dataset.m); resumoMes(box, abrirTec); }));
+    $$('[data-k]', box).forEach((b) => (b.onclick = () => { rmMet = b.dataset.k; desenhar(); }));
+    $$('[data-t]', box).forEach((b) => (b.onclick = () => abrirTec(+b.dataset.t)));
+    $('#rm-csv', box).onclick = () => {
+      const cab = ['Técnico', 'Adiantamento (R$)', 'Semanas', 'Pedidos', 'Amostras', 'Ferramentas', 'Brindes', 'Peças', 'EPI e camisetas', 'Banners e adesivos'];
+      const num = (v) => String(v).replace('.', ',');
+      const lin = [...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome)).map((l) => [l.nome, num(l.adiant.toFixed(2)), ...['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => num(l[c]))]);
+      const csv = '﻿' + [cab, ...lin].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: `relatorio_tecnicos_${d.mes}.csv` }); document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    };
+  };
+  desenhar();
+}
+// notificações no celular: o administrador liga/desliga cada tipo de aviso
+async function desenharCfgPush() {
+  const box = $('#cfg-push'); if (!box) return;
+  try {
+    const c = await chamar('config/push');
+    box.innerHTML = `<div class="topo-b"><h3>Notificações no celular</h3></div>
+      <p class="sub">Avisos que chegam no celular de quem ativou as notificações no site. Hoje: <b>${c.aparelhos}</b> ${c.aparelhos === 1 ? 'aparelho' : 'aparelhos'} de <b>${c.pessoas}</b> ${c.pessoas === 1 ? 'pessoa' : 'pessoas'}. Desmarque para parar de enviar aquele tipo.</p>
+      <div class="lista-push">${Object.entries(c.tipos).map(([k, r]) => `<label class="check"><input type="checkbox" data-pt="${k}" ${c.ligados[k] ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div>
+      <div class="acoes">${pilula('Salvar', { id: 'pt-ok', cls: 'escura peq' })}<button class="pilula contorno peq" id="pt-meu">Ativar neste aparelho</button></div>`;
+    $('#pt-ok', box).onclick = async () => {
+      const ligados = Object.fromEntries($$('[data-pt]', box).map((i) => [i.dataset.pt, i.checked]));
+      try { await chamar('config/push', { metodo: 'POST', corpo: { ligados } }); toast('Notificações salvas.', 'ok'); } catch (e) { tratarErro(e); }
+    };
+    $('#pt-meu', box).onclick = async () => { try { await ativarPush(chamar); toast('Ativado. Chegou um aviso de teste.', 'ok'); desenharCfgPush(); } catch (e) { toast(e.message, 'erro'); } };
+  } catch (e) { box.innerHTML = '<p class="sub">Não consegui carregar as notificações.</p>'; }
 }
 // regras dos avisos (só administrador)
 async function desenharCfgRegras() {
@@ -1473,7 +1562,8 @@ async function telaUsuarios() {
   paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da diretoria (o Spini e o Neidson entram com a mesma senha para aprovar e acompanhar).', '',
     `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da diretoria</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
-    <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>
+    <div class="bloco" id="cfg-push"><div class="topo-b"><h3>Notificações no celular</h3></div><p class="sub">Carregando…</p></div>
+        <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
@@ -1482,7 +1572,7 @@ async function telaUsuarios() {
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
-  desenharCfgEmail(); desenharCfgVisao(); desenharCfgRegras();
+  desenharCfgEmail(); desenharCfgVisao(); desenharCfgRegras(); desenharCfgPush();
   // supervisor: escolhe o login de técnico dele (o adiantamento dele vai direto para o Neidson)
   $('#u-papel').addEventListener('change', async () => {
     const sel = $('#u-papel'), box = $('#u-tec-box');
@@ -1544,7 +1634,9 @@ iniciarAbertura(async () => {
   if (!token) return telaLogin();
   try { eu = (await chamar('me')).usuario; if (eu.t !== 'usr' && eu.t !== 'sup') throw Object.assign(new Error(''), { status: 401 }); guardar('tok_painel_user', eu); }
   catch { return sair(); }
-  irPara(abaInicial());
+  const irQ = new URLSearchParams(location.search).get('ir'); // tocou numa notificação
+  if (irQ) history.replaceState(null, '', '/painel.html');
+  irPara(irQ === 'adiant' ? 'adiant' : abaInicial());
 });
 
 

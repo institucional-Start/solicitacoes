@@ -86,6 +86,76 @@ async function api(caminho, { metodo = 'GET', corpo, token } = {}) {
   return dados;
 }
 
+// ---------- aplicativo no celular e notificações ----------
+// O site vira "instalável" (ícone na tela do celular) e recebe avisos. Tudo sem loja de aplicativos.
+const APP = { prompt: null };
+(function iniciarApp() {
+  const painel = location.pathname.startsWith('/painel');
+  const add = (tag, at) => { const e = document.createElement(tag); Object.entries(at).forEach(([k, v]) => e.setAttribute(k, v)); document.head.appendChild(e); };
+  if (!document.querySelector('link[rel="manifest"]')) add('link', { rel: 'manifest', href: painel ? '/painel.webmanifest' : '/manifest.webmanifest' });
+  add('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
+  add('meta', { name: 'mobile-web-app-capable', content: 'yes' });
+  add('meta', { name: 'apple-mobile-web-app-title', content: painel ? 'Painel Start' : 'Start' });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); APP.prompt = e; document.dispatchEvent(new Event('app-mudou')); });
+  window.addEventListener('appinstalled', () => { APP.prompt = null; document.dispatchEvent(new Event('app-mudou')); });
+})();
+const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ehCelular = () => ehIOS() || /android|mobile/i.test(navigator.userAgent);
+const appInstalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSuportado = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const chaveBytes = (b) => Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)), (c) => c.charCodeAt(0));
+async function estadoPush() {
+  if (!pushSuportado()) return ehIOS() && !appInstalado() ? 'instalar' : 'sem';
+  if (Notification.permission === 'denied') return 'negado';
+  try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); return s && Notification.permission === 'granted' ? 'ativo' : 'inativo'; } catch { return 'inativo'; }
+}
+// pede a permissão, inscreve o aparelho e manda um aviso de teste; "chamarFn(caminho, opcoes)" é o api() com o token do acesso
+async function ativarPush(chamarFn) {
+  if (!pushSuportado()) throw new Error(ehIOS() && !appInstalado() ? 'No iPhone, primeiro adicione o site à Tela de Início (veja "Como instalar") e abra pelo ícone.' : 'Este navegador não aceita notificações. No Android, use o Chrome.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('As notificações não foram permitidas. Dá para liberar nas configurações do navegador, em Notificações.');
+  const reg = await navigator.serviceWorker.ready;
+  const { chave } = await chamarFn('push/chave');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveBytes(chave) });
+  await chamarFn('push/inscrever', { metodo: 'POST', corpo: { sub: sub.toJSON(), aparelho: navigator.userAgent.slice(0, 120) } });
+  await chamarFn('push/teste', { metodo: 'POST', corpo: {} });
+}
+function comoInstalar() {
+  const ios = ehIOS();
+  abrirModal('Instalar no celular', ios ? `<ol class="passos-app">
+      <li>Abra este site no <b>Safari</b>.</li><li>Toque no botão <b>Compartilhar</b> (o quadrado com a seta para cima, embaixo da tela).</li>
+      <li>Role e toque em <b>"Adicionar à Tela de Início"</b>, depois em <b>Adicionar</b>.</li><li>Abra o site pelo <b>ícone da Start</b> e toque em <b>"Ativar notificações"</b>.</li></ol>
+      <p class="sub">No iPhone, as notificações só funcionam com o site aberto pelo ícone da tela de início (iOS 16.4 ou mais novo).</p>`
+    : `<ol class="passos-app"><li>Abra este site no <b>Chrome</b>.</li><li>Toque nos <b>três pontinhos</b> no canto de cima.</li>
+      <li>Toque em <b>"Instalar app"</b> (ou "Adicionar à tela inicial").</li><li>Pronto: o ícone da Start aparece na tela do celular.</li></ol>`, { peq: true, sobr: 'Aplicativo' });
+}
+// cartão "Instale o app e ative as notificações" (some quando os dois estiverem feitos)
+async function montarCartaoApp(box, chamarFn) {
+  if (!box) return;
+  const desenhar = async () => {
+    const est = await estadoPush(), inst = appInstalado();
+    if (est === 'ativo' && (inst || !ehCelular())) { box.innerHTML = ''; return; }
+    const pInst = !inst && ehCelular(), pNot = est !== 'ativo';
+    box.innerHTML = `<div class="cartao-app"><span class="ic">${ICONE_SINO}</span><div class="tx"><b>${pInst ? 'Instale o app e ative os avisos' : 'Ative as notificações'}</b>
+      <small>${est === 'negado' ? 'As notificações estão bloqueadas neste aparelho. Libere nas configurações do navegador, em Notificações.' : est === 'sem' ? 'Este navegador não aceita notificações. No Android, use o Chrome.' : 'Receba no celular quando seu pedido for aprovado, quando sair para entrega e o lembrete do adiantamento.'}</small>
+      <div class="bts">${pInst ? `<button type="button" class="pilula clara peq" id="app-inst">${APP.prompt ? 'Instalar app' : 'Como instalar'}</button>` : ''}
+      ${pNot && ['inativo', 'instalar'].includes(est) ? `<button type="button" class="pilula escura peq" id="app-not">Ativar notificações</button>` : ''}</div></div></div>`;
+    const bi = $('#app-inst', box);
+    if (bi) bi.onclick = async () => { if (APP.prompt) { APP.prompt.prompt(); await APP.prompt.userChoice.catch(() => {}); APP.prompt = null; desenhar(); } else comoInstalar(); };
+    const bn = $('#app-not', box);
+    if (bn) bn.onclick = async () => {
+      bn.disabled = true;
+      try { await ativarPush(chamarFn); toast('Notificações ativadas. Chegou um aviso de teste.', 'ok'); } catch (e) { toast(e.message, 'erro'); }
+      desenhar();
+    };
+  };
+  document.addEventListener('app-mudou', desenhar);
+  desenhar();
+}
+const ICONE_SINO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>';
+
 // ---------- ícones (traço, 1em, currentColor) ----------
 const SVG = (d, extra = '') => `<svg class="i ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONES = {

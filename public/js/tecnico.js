@@ -213,7 +213,8 @@ async function telaInicio() {
         <div class="acoes" data-r style="--d:750ms;margin-top:1rem">
           <button class="pilula contorno peq" id="ver-lista">Minhas solicitações em andamento</button>
           <button class="pilula contorno peq" id="meu-hist-topo">Meu histórico</button>
-        </div>`}
+        </div>
+        <div id="cartao-app"></div>`}
         ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button> <button class="link-sub descartar" id="descartar">Excluir</button></div>` : ''}
       </div>
       <div class="dir">
@@ -245,6 +246,15 @@ async function telaInicio() {
   $('#meu-hist').onclick = meuHistorico;
   $('#meu-hist-topo').onclick = meuHistorico;
   if (!ehGM()) { $('#ir-adiant').onclick = telaAdiantTec; avisoAdiantInicio(); }
+  montarCartaoApp($('#cartao-app'), (c, o = {}) => api(c, { ...o, token }));
+  // tocou numa notificação: abre a tela certa
+  const q = new URLSearchParams(location.search), irPara = q.get('ir');
+  if (irPara) {
+    history.replaceState(null, '', '/');
+    if (irPara === 'adiant' && !ehGM()) return telaAdiantTec();
+    if (irPara === 'pedido' && +q.get('id')) return verSolicitacao(+q.get('id'));
+    if (irPara === 'supervisor') return abrirPainelSupervisor();
+  }
   if (rasc) $('#continuar').onclick = () => novaSolicitacao(true);
   if (rasc) $('#descartar').onclick = descartarRascunho;
   try {
@@ -473,7 +483,7 @@ async function avisoAdiantInicio() {
   try { await carregarAdm(); } catch (e) { return; }
   const box = $('#aviso-ad'), sub = $('#porta-ad-sub'); if (!box) return;
   const M = ADM, a = M.atual, sem = diaMes(M.semana), pz = diaMes(M.prazo);
-  if (sub) sub.textContent = !a ? `Semana de ${sem} · falta enviar` : a.status === 'nao_precisa' ? `Semana de ${sem} · não vai precisar` : `Semana de ${sem} · ${ST_AD[a.status][0].toLowerCase()}${a.status === 'aprovado' ? ' ' + reais(a.valor_final) : ''}`;
+  if (sub) sub.textContent = !a ? `Semana de ${sem} · falta enviar` : a.status === 'nao_precisa' ? `Semana de ${sem} · não vai precisar` : `Semana de ${sem} · ${ST_AD[a.status][0].replace(/^\S+/, (w) => w.toLowerCase())}${a.status === 'aprovado' ? ' ' + reais(a.valor_final) : ''}`;
   let h = '';
   if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>O supervisor devolveu o seu adiantamento da semana de ${sem}</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
   else if (!a) {

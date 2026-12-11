@@ -254,6 +254,8 @@ async function garantirEsquema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS adiant_hist ( id INTEGER PRIMARY KEY AUTOINCREMENT, adiant_id INTEGER NOT NULL, quem TEXT NOT NULL, acao TEXT NOT NULL, detalhe TEXT, quando TEXT NOT NULL DEFAULT (datetime('now')) )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_adiant_sem ON adiant(semana)'),
   ]);
+  await db.prepare(`CREATE TABLE IF NOT EXISTS push_subs ( id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+    quem TEXT NOT NULL, aparelho TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')), ultimo_ok TEXT )`).run();
   const tcA = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
   if (!tcA.includes('eh_supervisor')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN eh_supervisor INTEGER DEFAULT 0').run();
   // os diretores agora entram com a senha única (aba Diretoria): os logins individuais antigos ficam desativados
@@ -462,6 +464,121 @@ const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners
 const agoraTxt = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const lerJson = (x) => { try { return x ? (typeof x === 'string' ? JSON.parse(x) : x) : null; } catch { return null; } };
 // nome de quem faz a ação: no acesso Diretor é quem a pessoa disse que é (Spini ou Neidson)
+// ---------- notificações no celular (Web Push) ----------
+// As chaves (VAPID) são geradas pelo próprio site na primeira vez e ficam no banco. A mensagem vai criptografada (RFC 8291).
+const deB64u = (s2) => Uint8Array.from(atob(String(s2).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s2).length + 3) % 4)), (c) => c.charCodeAt(0));
+const juntar = (...ps) => { const t = new Uint8Array(ps.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of ps) { t.set(p, o); o += p.length; } return t; };
+const TXT = new TextEncoder();
+async function chavesVapid(db) {
+  const r = await db.prepare("SELECT valor FROM config WHERE chave='vapid'").first();
+  if (r) return JSON.parse(r.valor);
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const v = { pub: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)), priv: await crypto.subtle.exportKey('jwk', kp.privateKey) };
+  await db.prepare("INSERT OR IGNORE INTO config (chave, valor) VALUES ('vapid', ?)").bind(JSON.stringify(v)).run();
+  return JSON.parse((await db.prepare("SELECT valor FROM config WHERE chave='vapid'").first()).valor); // se dois chegaram juntos, vale a primeira
+}
+async function hkdf(salt, ikm, info, bytes) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, bytes * 8));
+}
+// criptografa a mensagem para um celular (aes128gcm, RFC 8291/8188)
+async function cifrarPush(sub, texto) {
+  const uaPub = deB64u(sub.p256dh), auth = deB64u(sub.auth);
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  const ikm = await hkdf(auth, ecdh, juntar(TXT.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, TXT.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, TXT.encode('Content-Encoding: nonce\0'), 12);
+  const k = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const cif = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, k, juntar(TXT.encode(texto), new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 16, 0]); // 4096
+  return juntar(salt, rs, new Uint8Array([asPub.length]), asPub, cif);
+}
+async function jwtVapid(v, endpoint) {
+  const u = new URL(endpoint);
+  const ini = b64u(TXT.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))) + '.' + b64u(TXT.encode(JSON.stringify({ aud: u.origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'mailto:institucional@startquimica.com.br' })));
+  const k = await crypto.subtle.importKey('jwk', v.priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  return ini + '.' + b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, TXT.encode(ini)));
+}
+async function enviarPush(db, v, sub, msg) {
+  try {
+    const corpo = await cifrarPush(sub, JSON.stringify(msg));
+    const r = await fetch(sub.endpoint, { method: 'POST', body: corpo, headers: {
+      authorization: `vapid t=${await jwtVapid(v, sub.endpoint)}, k=${v.pub}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'normal' } });
+    if (r.status === 404 || r.status === 410) await db.prepare('DELETE FROM push_subs WHERE id=?').bind(sub.id).run(); // celular desinscreveu
+    else if (r.ok) await db.prepare("UPDATE push_subs SET ultimo_ok=datetime('now') WHERE id=?").bind(sub.id).run();
+    return r.status;
+  } catch (e) { return 0; }
+}
+// tipos de aviso que o administrador pode ligar/desligar
+const PUSH_TIPOS = { tec_adiant: 'Técnico: adiantamento aprovado, ajustado, devolvido ou recusado', tec_lembrete: 'Técnico: lembrete do prazo do adiantamento (segunda, terça e quarta)',
+  tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', sup_conferir: 'Supervisor: adiantamentos para conferir', dir_aprovar: 'Neidson: adiantamentos para aprovar',
+  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)' };
+async function pushLigados(db) {
+  const r = await db.prepare("SELECT valor FROM config WHERE chave='push_tipos'").first();
+  const v = r ? lerJson(r.valor) || {} : {};
+  return Object.fromEntries(Object.keys(PUSH_TIPOS).map((k) => [k, v[k] !== false]));
+}
+// manda para todos os celulares de "alvos" (ex.: 'tec:12', 'dir:Neidson'), se o tipo estiver ligado
+async function notificar(env, tipo, alvos, msg) {
+  const db = env.DB;
+  if (!alvos.length) return 0;
+  if (tipo !== 'teste' && !(await pushLigados(db))[tipo]) return 0;
+  const subs = (await db.prepare(`SELECT * FROM push_subs WHERE quem IN (${alvos.map(() => '?').join(',')})`).bind(...alvos).all()).results;
+  if (!subs.length) return 0;
+  const v = await chavesVapid(db);
+  const tarefa = Promise.all(subs.map((s2) => enviarPush(db, v, s2, { tag: tipo, ...msg })));
+  if (env.ctx && tipo !== 'teste') env.ctx.esperar(tarefa); else await tarefa;
+  return subs.length;
+}
+const alvoTec = (id) => 'tec:' + id;
+// aviso imediato para supervisor/Neidson, mas no máximo um a cada 30 min (para não tocar o celular a cada pedido)
+async function avisoPendentes(env, quemAvisa) {
+  const db = env.DB, chave = 'push_ult:' + quemAvisa, r = await db.prepare('SELECT valor FROM config WHERE chave=?').bind(chave).first();
+  if (r && Date.now() - Number(r.valor) < 30 * 60e3) return;
+  await db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, String(Date.now())).run();
+  if (quemAvisa === 'sup') {
+    const n = (await db.prepare("SELECT COUNT(*) n FROM adiant WHERE status='enviado'").first()).n;
+    if (n) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${n} ${n === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Chegou pedido novo de técnico.', url: '/?ir=supervisor' });
+  } else {
+    const n = (await db.prepare("SELECT COUNT(*) n FROM adiant WHERE status='conferido'").first()).n;
+    if (n) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${n} ${n === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
+  }
+}
+async function alvosSupervisor(db) { return (await db.prepare('SELECT id FROM tecnicos WHERE ativo=1 AND eh_supervisor=1').all()).results.map((t) => alvoTec(t.id)); }
+const quemPush = (user) => (user.t === 'tec' || user.t === 'sup' ? alvoTec(user.id) : user.papel === 'diretor' ? 'dir:' + (user.quem || '') : 'usr:' + user.id);
+// lembretes e resumos com horário: o Cloudflare Pages não tem agendador, então o site confere quando alguém usa (no máximo a cada 5 min)
+let ultimaRonda = 0;
+async function rondaAvisos(env) {
+  if (Date.now() - ultimaRonda < 5 * 60e3) return; ultimaRonda = Date.now();
+  const db = env.DB, agora = new Date(Date.now() - BR_MS), hoje = agora.toISOString().slice(0, 10), hora = agora.getUTCHours(), dow = agora.getUTCDay(); // 1 = segunda
+  const feito = async (chave) => { const r = await db.prepare("INSERT OR IGNORE INTO config (chave, valor) VALUES (?, '1')").bind('ronda:' + chave).run(); return !r.meta.changes; };
+  const semana = semanaAlvo(), prazo = prazoSemana(semana);
+  // técnico: lembrete do prazo (segunda, terça e quarta, a partir das 9h) para quem ainda não respondeu
+  if (dow >= 1 && dow <= 3 && hora >= 9 && !(await feito('lembrete:' + hoje))) {
+    const falta = (await db.prepare("SELECT t.id FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?)").bind(semana).all()).results;
+    const d = Math.round((Date.parse(prazo) - Date.parse(hoje)) / 864e5);
+    await notificar(env, 'tec_lembrete', falta.map((t) => alvoTec(t.id)), { titulo: d > 0 ? `${d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`} para o adiantamento` : 'Hoje é o último dia do adiantamento',
+      corpo: `Envie o adiantamento da semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)} pelo site.`, url: '/?ir=adiant' });
+  }
+  // supervisor e Neidson: o que está esperando por eles (9h e 14h)
+  for (const turno of [9, 14]) {
+    if (hora < turno || (await feito(`pendentes:${hoje}:${turno}`))) continue;
+    const c = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar FROM adiant").first();
+    if (c.conferir) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${c.conferir} ${c.conferir === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Confira as cidades e os valores dos técnicos.', url: '/?ir=supervisor' });
+    if (c.aprovar) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${c.aprovar} ${c.aprovar === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
+  }
+  // quarta, 17h: resumo de quem não enviou
+  if (dow === 3 && hora >= 17 && !(await feito('resumo:' + hoje))) {
+    const falta = (await db.prepare("SELECT t.nome FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?) ORDER BY t.nome").bind(semana).all()).results.map((t) => t.nome.split(' ')[0]);
+    const msg = falta.length ? { titulo: `Resumo de quarta: ${falta.length} ${falta.length === 1 ? 'técnico não enviou' : 'técnicos não enviaram'}`, corpo: falta.slice(0, 12).join(', ') + (falta.length > 12 ? '…' : ''), url: '/painel.html?ir=adiant' }
+      : { titulo: 'Resumo de quarta: todos enviaram o adiantamento', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}.`, url: '/painel.html?ir=adiant' };
+    await notificar(env, 'resumo_quarta', [...(await alvosSupervisor(db)), 'dir:Neidson'], msg);
+  }
+}
 // ---------- adiantamento Onfly ----------
 // semanas começam na segunda; o técnico pede a semana seguinte até a quarta (horário de Brasília)
 const BR_MS = 3 * 3600e3;
@@ -707,6 +824,36 @@ async function rota(req, env, partes) {
     return json({ ok: true });
   }
 
+
+  // ================= notificações no celular =================
+  if (r0 === 'push' && r1 === 'chave' && m === 'GET') { exigir(user); return json({ chave: (await chavesVapid(db)).pub }); }
+  if (r0 === 'push' && r1 === 'inscrever' && m === 'POST') {
+    exigir(user);
+    const sub = corpo.sub || {}, k = sub.keys || {};
+    if (!/^https:\/\//.test(sub.endpoint || '') || !k.p256dh || !k.auth) falha('Inscrição inválida.');
+    if (user.papel === 'diretor' && !user.quem) falha('Escolha quem está acessando antes de ativar as notificações.');
+    await db.prepare(`INSERT INTO push_subs (endpoint, p256dh, auth, quem, aparelho) VALUES (?,?,?,?,?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, quem=excluded.quem, aparelho=excluded.aparelho`).bind(sub.endpoint, k.p256dh, k.auth, quemPush(user), txt(corpo.aparelho, 120) || null).run();
+    return json({ ok: true });
+  }
+  if (r0 === 'push' && r1 === 'sair' && m === 'POST') { exigir(user); await db.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(String(corpo.endpoint || '')).run(); return json({ ok: true }); }
+  if (r0 === 'push' && r1 === 'teste' && m === 'POST') {
+    exigir(user);
+    const n = await notificar(env, 'teste', [quemPush(user)], { titulo: 'Notificações ativadas ✓', corpo: 'É assim que os avisos do site vão chegar no seu celular.', url: '/' });
+    if (!n) falha('Este acesso ainda não ativou as notificações em nenhum aparelho.');
+    return json({ ok: true, n });
+  }
+  if (r0 === 'config' && r1 === 'push' && m === 'GET') {
+    exigir(user, 'admin');
+    const subs = (await db.prepare("SELECT quem, COUNT(*) n FROM push_subs GROUP BY quem").all()).results;
+    return json({ tipos: PUSH_TIPOS, ligados: await pushLigados(db), aparelhos: subs.reduce((a, x) => a + x.n, 0), pessoas: subs.length });
+  }
+  if (r0 === 'config' && r1 === 'push' && m === 'POST') {
+    exigir(user, 'admin');
+    const v = Object.fromEntries(Object.keys(PUSH_TIPOS).map((k) => [k, !!(corpo.ligados || {})[k]]));
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('push_tipos', ?)").bind(JSON.stringify(v)).run();
+    return json({ ok: true, ligados: v });
+  }
   // ================= adiantamento Onfly =================
   // municípios do Brasil (para sugerir a cidade com o estado): buscados uma vez no IBGE e guardados no banco
   if (r0 === 'cidades' && !r1 && m === 'GET') {
@@ -783,6 +930,7 @@ async function rota(req, env, partes) {
     else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
     const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
     await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}`).run();
+    await avisoPendentes(env, status === 'enviado' ? 'sup' : 'dir');
     return json({ ok: true, status });
   }
   // painel: a semana inteira (todos os técnicos, com o pedido de cada um, a semana anterior e a média)
@@ -822,6 +970,40 @@ async function rota(req, env, partes) {
     return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem,
       aprovados: w.aprovados || 0, valor_aprovado: w.valor_aprovado || 0, faltam: Math.max(0, (nt.n || 0) - (w.respostas || 0)) });
   }
+  // gráfico: valor aprovado por semana, com a linha do mês anterior (4 semanas antes) para comparar
+  if (r0 === 'adiant' && r1 === 'grafico' && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const n = Math.max(4, Math.min(26, parseInt(url.searchParams.get('semanas'), 10) || 8)), fim = semanaAlvo();
+    const semanas = Array.from({ length: n + 4 }, (_, i) => somaDias(fim, -7 * (n + 3 - i)));
+    const rs = (await db.prepare(`SELECT semana, COUNT(*) q, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? GROUP BY semana`).bind(semanas[0]).all()).results;
+    const por = Object.fromEntries(rs.map((r) => [r.semana, r]));
+    const lin = semanas.slice(4).map((sem, i) => ({ semana: sem, valor: Math.round((por[sem] ? por[sem].v : 0) * 100) / 100, qtd: por[sem] ? por[sem].q : 0, antes: Math.round((por[semanas[i]] ? por[semanas[i]].v : 0) * 100) / 100, semana_antes: semanas[i] }));
+    return json({ semanas: lin, atual: fim });
+  }
+  // resumo do mês por técnico: adiantamento (R$) e quantidades pedidas, com a média da equipe
+  if (r0 === 'equipe' && r1 === 'resumo' && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    let mes = String(url.searchParams.get('mes') || '');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) mes = hojeBR().slice(0, 7);
+    const ini = mes + '-01', prox = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 1)).toISOString().slice(0, 10);
+    const grupoSQL = `CASE WHEN COALESCE(i.categoria,'amostra')='amostra' AND c.finalidade='brinde' THEN 'brinde' WHEN COALESCE(i.categoria,'amostra') IN ('banner','adesivo') THEN 'divulgacao' ELSE COALESCE(i.categoria,'amostra') END`;
+    const [tecs, its, peds, ads] = await db.batch([
+      db.prepare("SELECT id, nome, cod FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' ORDER BY nome"),
+      db.prepare(`SELECT s.tecnico_id t, ${grupoSQL} g, SUM(i.qtd) q FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id JOIN sol_clientes c ON c.id=i.cliente_id
+        WHERE s.status NOT IN ('recusado','cancelado') AND s.criado_em >= ? AND s.criado_em < ? GROUP BY t, g`).bind(ini, prox),
+      db.prepare(`SELECT tecnico_id t, COUNT(*) n FROM solicitacoes WHERE status NOT IN ('recusado','cancelado') AND criado_em >= ? AND criado_em < ? GROUP BY t`).bind(ini, prox),
+      db.prepare(`SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t`).bind(ini, prox),
+    ]);
+    const lin = new Map(tecs.results.map((t) => [t.id, { id: t.id, nome: t.nome, cod: t.cod, adiant: 0, semanas: 0, pedidos: 0, amostra: 0, ferramenta: 0, brinde: 0, peca: 0, material: 0, divulgacao: 0 }]));
+    for (const r of its.results) { const l = lin.get(r.t); if (l && r.g in l) l[r.g] = Math.round(Number(r.q) * 100) / 100; }
+    for (const r of peds.results) { const l = lin.get(r.t); if (l) l.pedidos = r.n; }
+    for (const r of ads.results) { const l = lin.get(r.t); if (l) { l.adiant = Math.round(Number(r.v) * 100) / 100; l.semanas = r.n; } }
+    const linhas = [...lin.values()], campos = ['adiant', 'semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'];
+    const media = Object.fromEntries(campos.map((k) => [k, linhas.length ? Math.round((linhas.reduce((a, l) => a + l[k], 0) / linhas.length) * 10) / 10 : 0]));
+    const total = Object.fromEntries(campos.map((k) => [k, Math.round(linhas.reduce((a, l) => a + l[k], 0) * 100) / 100]));
+    const pm = (await db.prepare("SELECT MIN(d) d FROM (SELECT MIN(criado_em) d FROM solicitacoes UNION ALL SELECT MIN(semana) d FROM adiant)").first()).d;
+    return json({ mes, linhas, media, total, primeiro_mes: (pm || hojeBR()).slice(0, 7), mes_atual: hojeBR().slice(0, 7) });
+  }
   // equipe marca férias/atestado/folga para quem avisou por fora
   if (r0 === 'adiant' && r1 === 'nao-precisa' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
@@ -855,6 +1037,11 @@ async function rota(req, env, partes) {
       conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
         : db.prepare("UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='conferido'").bind(quem, r.id),
       histAdiant(db, r.id, quem, conferir ? 'Conferiu' : 'Aprovou', '(todos de uma vez)')]));
+    if (conferir) await avisoPendentes(env, 'dir');
+    else {
+      const ts = (await db.prepare(`SELECT tecnico_id, total, sup_valor, dir_valor FROM adiant WHERE id IN (${rows.map(() => '?').join(',')})`).bind(...rows.map((r) => r.id)).all()).results;
+      for (const t of ts) await notificar(env, 'tec_adiant', [alvoTec(t.tecnico_id)], { titulo: 'Seu adiantamento foi aprovado', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}: ${brl(valorFinal(t))}`, url: '/?ir=adiant' });
+    }
     return json({ ok: true, n: rows.length });
   }
   // administrador exclui um adiantamento de vez (ex.: pedidos feitos em teste), em qualquer situação
@@ -893,6 +1080,12 @@ async function rota(req, env, partes) {
     else { if (!obs) falha('Conte o motivo da recusa.'); sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; }
     await db.batch([db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=?`).bind(...args, a.id),
       histAdiant(db, a.id, quem, { conferir: 'Conferiu', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
+    // aviso no celular do técnico
+    const sem = `${a.semana.slice(8, 10)}/${a.semana.slice(5, 7)}`;
+    const msgT = { devolver: ['Seu adiantamento voltou para corrigir', obs], aprovar: ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`],
+      ajustar_dir: ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`], recusar: ['Seu adiantamento foi recusado', obs] }[acao];
+    if (acao === 'conferir' || acao === 'ajustar_sup') await avisoPendentes(env, 'dir');
+    if (msgT) await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
     return json({ ok: true });
   }
   // regras dos avisos (pedido repetido e brinde): todos leem, só o administrador muda
@@ -1325,6 +1518,9 @@ async function rota(req, env, partes) {
     if (acao === 'aprovar') await reservarPedido(db, id, quem); // aprovar o modelo do adesivo também aprova o pedido
     if (['recusado', 'cancelado'].includes(novo)) await liberarPedido(db, id, quem, novo === 'recusado' ? 'Pedido recusado' : 'Pedido cancelado');
     if (acao === 'carregar' && parte === 'folder') await baixarPedido(db, id, quem);
+    // aviso no celular do técnico: pedido aprovado e saiu para entrega
+    if (acao === 'aprovar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} foi aprovado`, corpo: `${ROT_TIPO_PED[s.tipo] || 'Pedido'} aprovado pela diretoria.`, url: '/?ir=pedido&id=' + id });
+    if (acao === 'carregar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} saiu para entrega`, corpo: parte && s.st_cif && s.st_folder ? `A parte ${ROT_PARTE[parte]} foi liberada para o carregamento.` : 'Liberado para o carregamento.', url: '/?ir=pedido&id=' + id });
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
     if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${quem}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
@@ -1912,7 +2108,10 @@ export async function onRequest(context) {
   try {
     // e-mails saem em segundo plano (não atrasam a resposta do site)
     const ctx = { esperar: (p) => (context.waitUntil ? context.waitUntil(p) : p) };
-    return await rota(request, { ...env, ctx }, partes);
+    const resp = await rota(request, { ...env, ctx }, partes);
+    // lembretes e resumos com horário (em segundo plano, no máximo a cada 5 minutos)
+    if (Date.now() - ultimaRonda >= 5 * 60e3) ctx.esperar(garantirEsquema(env.DB).then(() => rondaAvisos({ ...env, ctx })).catch((e) => console.error('ronda', e)));
+    return resp;
   } catch (e) {
     if (e instanceof HttpErro) return erro(e.message, e.status);
     console.error(e);
