@@ -40,7 +40,8 @@ function carteiraDe(nome) {
 }
 const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : eu?.nome);
 
-function sair() {
+async function sair() {
+  if (token && !MODO_EQUIPE) await desligarAppPush((c, o = {}) => api(c, { ...o, token }));
   guardar(CH_TOKEN, null); guardar(CH_TOKEN + '_user', null); token = null; eu = null;
   if (MODO_EQUIPE) location.href = '/painel.html'; else telaLogin();
 }
@@ -247,6 +248,7 @@ async function telaInicio() {
   $('#meu-hist-topo').onclick = meuHistorico;
   if (!ehGM()) { $('#ir-adiant').onclick = telaAdiantTec; avisoAdiantInicio(); }
   montarCartaoApp($('#cartao-app'), (c, o = {}) => api(c, { ...o, token }));
+  ligarApp((c, o = {}) => api(c, { ...o, token }), eu && eu.nome);
   // tocou numa notificação: abre a tela certa
   const q = new URLSearchParams(location.search), irPara = q.get('ir');
   if (irPara) {

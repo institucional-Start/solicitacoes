@@ -89,7 +89,38 @@ async function api(caminho, { metodo = 'GET', corpo, token } = {}) {
 // ---------- aplicativo no celular e notificações ----------
 // O site vira "instalável" (ícone na tela do celular) e recebe avisos. Tudo sem loja de aplicativos.
 const APP = { prompt: null };
+// aberto dentro do app Painel Start (num quadro): quem cuida de instalar e das notificações é o app
+const EM_APP = (() => { try { return window.top !== window.self; } catch { return true; } })();
+// endereços do app Painel Start (Cloudflare da empresa) que podem conversar com este site
+const origemAppOk = (o) => /^https:\/\/[a-z0-9-]+\.institucional-a91\.workers\.dev$/.test(o || '') || /^http:\/\/localhost(:\d+)?$/.test(o || '');
+const origemDoApp = () => { try { return (location.ancestorOrigins && location.ancestorOrigins[0]) || (document.referrer ? new URL(document.referrer).origin : ''); } catch { return ''; } };
+let ponteApp = null;
+function avisarApp(msg) { const o = origemDoApp(); if (EM_APP && origemAppOk(o)) window.parent.postMessage(msg, o); }
+// depois do login: conta ao app quem está usando e a chave pública das notificações (o token não sai daqui)
+function ligarApp(chamarFn, nome) {
+  if (!EM_APP) return;
+  ponteApp = chamarFn;
+  chamarFn('push/chave').then((r) => avisarApp({ tipo: 'start:pronto', chave: r.chave, nome })).catch(() => {});
+}
+// o app manda a inscrição do celular; este site a registra para a pessoa logada
+window.addEventListener('message', async (e) => {
+  if (!EM_APP || !origemAppOk(e.origin) || !e.data || e.data.tipo !== 'start:inscrever' || !ponteApp) return;
+  try {
+    await ponteApp('push/inscrever', { metodo: 'POST', corpo: { sub: e.data.sub, aparelho: ('App Painel Start · ' + navigator.userAgent).slice(0, 120) } });
+    try { localStorage.setItem('app_push_ep', e.data.sub.endpoint); } catch {}
+    if (e.data.teste) await ponteApp('push/teste', { metodo: 'POST', corpo: {} });
+    avisarApp({ tipo: 'start:inscrito', ok: true, teste: !!e.data.teste });
+  } catch (er) { avisarApp({ tipo: 'start:inscrito', ok: false, erro: er.message }); }
+});
+// ao sair da conta dentro do app, este celular para de receber os avisos dessa pessoa
+async function desligarAppPush(chamarFn) {
+  let ep = null; try { ep = localStorage.getItem('app_push_ep'); } catch {}
+  if (!EM_APP || !ep || !chamarFn) return;
+  try { await chamarFn('push/sair', { metodo: 'POST', corpo: { endpoint: ep } }); localStorage.removeItem('app_push_ep'); } catch {}
+  avisarApp({ tipo: 'start:saiu' });
+}
 (function iniciarApp() {
+  if (EM_APP) return; // dentro do app Painel Start: sem manifesto nem service worker próprios
   const painel = location.pathname.startsWith('/painel');
   const add = (tag, at) => { const e = document.createElement(tag); Object.entries(at).forEach(([k, v]) => e.setAttribute(k, v)); document.head.appendChild(e); };
   if (!document.querySelector('link[rel="manifest"]')) add('link', { rel: 'manifest', href: painel ? '/painel.webmanifest' : '/manifest.webmanifest' });
@@ -133,7 +164,7 @@ function comoInstalar() {
 }
 // cartão "Instale o app e ative as notificações" (some quando os dois estiverem feitos)
 async function montarCartaoApp(box, chamarFn) {
-  if (!box) return;
+  if (!box || EM_APP) return; // dentro do app Painel Start as notificações são ativadas pelo próprio app
   const desenhar = async () => {
     const est = await estadoPush(), inst = appInstalado();
     if (est === 'ativo' && (inst || !ehCelular())) { box.innerHTML = ''; return; }

@@ -21,7 +21,7 @@ const veOperacional = () => ['equipe', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
-function sair() { guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
+async function sair() { await desligarAppPush(token ? chamar : null); guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
 function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirada. Entre de novo.', 'erro'); sair(); } else toast(e.message, 'erro'); }
 
 function ITENS() {
@@ -504,7 +504,7 @@ function telaQuem() {
       const r = await chamar('visao/quem', { metodo: 'POST', corpo: { quem: b.dataset.q } });
       token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
       cacheDet.clear(); filtroVG = '';
-      toast(`Olá, ${b.dataset.q}!`, 'ok'); irPara('solicitacoes');
+      toast(`Olá, ${b.dataset.q}!`, 'ok'); ligarApp(chamar, b.dataset.q); irPara('solicitacoes');
     } catch (e) { tratarErro(e); }
   }));
 }
@@ -1678,6 +1678,7 @@ iniciarAbertura(async () => {
   if (!token) return telaLogin();
   try { eu = (await chamar('me')).usuario; if (eu.t !== 'usr' && eu.t !== 'sup') throw Object.assign(new Error(''), { status: 401 }); guardar('tok_painel_user', eu); }
   catch { return sair(); }
+  if (!(eu.papel === 'diretor' && !eu.quem)) ligarApp(chamar, eu.quem || eu.nome);
   const irQ = new URLSearchParams(location.search).get('ir'); // tocou numa notificação
   if (irQ) history.replaceState(null, '', '/painel.html');
   irPara(irQ === 'adiant' ? 'adiant' : abaInicial());
