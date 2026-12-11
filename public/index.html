@@ -1,19 +1,40 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b1633">
-<title>Amostras Start — Solicitação de amostras</title>
-<link rel="icon" type="image/png" href="/img/favicon.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/app.css">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Monitorados - Start Química</title>
+<link rel="icon" href="img/logo-start.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="css/style.css?v=2" />
 </head>
 <body>
-<main id="app"></main>
-<script src="/js/comum.js"></script>
-<script src="/js/tecnico.js"></script>
+
+<div class="login-wrapper">
+  <div class="login-card">
+    <img class="logo" src="img/logo-start.png" alt="Start Química" />
+    <h1>Painel de Monitorados</h1>
+    <p class="subtitulo">Acesse com seu usuário e senha</p>
+
+    <div class="erro-login" id="erroLogin"></div>
+
+    <form id="formLogin">
+      <div class="campo">
+        <label for="username">Usuário</label>
+        <input type="text" id="username" name="username" autocomplete="username" required />
+      </div>
+      <div class="campo">
+        <label for="senha">Senha</label>
+        <input type="password" id="senha" name="senha" autocomplete="current-password" required />
+      </div>
+      <button type="submit" class="btn-entrar" id="btnEntrar">Entrar</button>
+    </form>
+  </div>
+</div>
+
+<script src="js/app-ponte.js"></script>
+<script src="js/login.js"></script>
 </body>
 </html>
