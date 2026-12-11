@@ -532,7 +532,7 @@ async function telaAdiantTec(editar) {
   </div>`;
   finalizar('adiant');
   $('#ad-volta').onclick = telaInicio;
-  $$('[data-pcomp]').forEach((b) => (b.onclick = () => pedirComplemento([M.atual, ...M.semanas].find((x) => x && x.id === +b.dataset.pcomp))));
+  $('.ad-tec').addEventListener('click', (e) => { const b = e.target.closest('[data-pcomp]'); if (b) pedirComplemento([M.atual, ...M.semanas].find((x) => x && x.id === +b.dataset.pcomp)); });
   const corpo = $('#ad-corpo');
   if (formAberto) return formAdiantTec(corpo, a);
   // pedido já enviado: mostra a situação
