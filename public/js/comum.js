@@ -112,6 +112,29 @@ window.addEventListener('message', async (e) => {
     avisarApp({ tipo: 'start:inscrito', ok: true, teste: !!e.data.teste });
   } catch (er) { avisarApp({ tipo: 'start:inscrito', ok: false, erro: er.message }); }
 });
+// login único do app Painel Start: o app manda usuário e senha, este site faz o login e abre a tela certa
+window.addEventListener('message', async (e) => {
+  if (!EM_APP || !origemAppOk(e.origin) || !e.data || typeof e.data !== 'object') return;
+  const d = e.data;
+  if (d.tipo === 'painel:login') {
+    try {
+      const r = await api('login/app', { metodo: 'POST', corpo: { usuario: d.usuario, senha: d.senha } });
+      const painel = r.tipo === 'painel';
+      try {
+        localStorage.removeItem(painel ? 'tok_tec' : 'tok_painel'); localStorage.removeItem(painel ? 'tok_tec_user' : 'tok_painel_user');
+        localStorage.setItem(painel ? 'tok_painel' : 'tok_tec', JSON.stringify(r.token)); localStorage.setItem(painel ? 'tok_painel_user' : 'tok_tec_user', JSON.stringify(r.usuario));
+      } catch {}
+      avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: true, nome: r.usuario.quem || r.usuario.nome, entrada: painel ? 'painel' : 'tecnico', perfil: painel ? r.usuario.papel : 'tecnico' });
+      location.replace(painel ? '/painel.html' : '/');
+    } catch (er) { avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: false, erro: er.message }); }
+  }
+  if (d.tipo === 'painel:sair') {
+    let tk = null; try { tk = JSON.parse(localStorage.getItem('tok_tec')) || JSON.parse(localStorage.getItem('tok_painel')); } catch {}
+    if (tk) await desligarAppPush((c, o = {}) => api(c, { ...o, token: tk }));
+    ['tok_tec', 'tok_tec_user', 'tok_painel', 'tok_painel_user'].forEach((k) => { try { localStorage.removeItem(k); } catch {} });
+    location.replace(location.pathname.startsWith('/painel') ? '/painel.html' : '/');
+  }
+});
 // ao sair da conta dentro do app, este celular para de receber os avisos dessa pessoa
 async function desligarAppPush(chamarFn) {
   let ep = null; try { ep = localStorage.getItem('app_push_ep'); } catch {}
@@ -119,6 +142,8 @@ async function desligarAppPush(chamarFn) {
   try { await chamarFn('push/sair', { metodo: 'POST', corpo: { endpoint: ep } }); localStorage.removeItem('app_push_ep'); } catch {}
   avisarApp({ tipo: 'start:saiu' });
 }
+// conta ao app que esta página está pronta para receber o login único
+if (EM_APP) setTimeout(() => avisarApp({ tipo: 'painel:site-pronto', site: 'solicitacoes' }), 0);
 (function iniciarApp() {
   if (EM_APP) return; // dentro do app Painel Start: sem manifesto nem service worker próprios
   const painel = location.pathname.startsWith('/painel');

@@ -39,6 +39,22 @@ const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
 const ADMIN_SUPREMO = 'gabriel.caldeira';
 // acesso Diretor (senha única do Spini e do Neidson): depois de entrar, a pessoa diz quem é; o nome vai nas aprovações e comentários
 const QUEM_DIRETOR = ['Spini', 'Neidson'];
+// confere usuário e senha no Monitorados (login único do app). Usa o service binding MONITORADOS se existir no Cloudflare.
+const MONITORADOS_URL = 'https://monitorados.institucional-a91.workers.dev';
+const normNome = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+async function conferirMonitorados(env, usuario, senha) {
+  const req = new Request(MONITORADOS_URL + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: usuario, senha, app: true }) });
+  let r;
+  try { r = env.MONITORADOS ? await env.MONITORADOS.fetch(req) : await fetch(req); }
+  catch (e) { falha('Não consegui conferir o login no Monitorados agora. Tente de novo.', 502); }
+  if (r.status === 401 || r.status === 400) return null;
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || !j.ok || !j.token) { if (r.ok || r.status === 401) return null; falha('Não consegui conferir o login no Monitorados agora. Tente de novo.', 502); }
+  try {
+    const p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((j.token.split('.')[0].length + 3) % 4)), (c) => c.charCodeAt(0))));
+    return { usuario: p.u, nome: p.n, role: p.r, tecnico_nome: p.t };
+  } catch (e) { return { usuario, nome: j.nome, role: j.role }; }
+}
 // só o Spini (diretor que fica na sala da equipe) pode pedir o espelho impresso na mesa dele
 const PEDE_IMPRESSAO = 'Spini';
 function statusPedido(stCif, stFolder, aprovado, arte) {
@@ -261,7 +277,8 @@ async function garantirEsquema(db) {
     quem TEXT NOT NULL, aparelho TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')), ultimo_ok TEXT )`).run();
   const tcA = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
   if (!tcA.includes('eh_supervisor')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN eh_supervisor INTEGER DEFAULT 0').run();
-  if (!tcA.includes('partida')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN partida TEXT').run(); // ponto de partida da rota (endereço + coordenadas)
+  if (!tcA.includes('partida')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN partida TEXT').run();
+  if (!tcA.includes('usuario')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN usuario TEXT').run(); // usuário do Monitorados (login único do app) // ponto de partida da rota (endereço + coordenadas)
   const adC = (await db.prepare('PRAGMA table_info(adiant)').all()).results.map((c) => c.name);
   for (const [c, t] of [['outros_cli', 'TEXT'], ['rota', 'TEXT'], ['preco_litro', 'REAL'], ['comb_calc', 'REAL'], ['comb_just', 'TEXT']]) if (!adC.includes(c)) await db.prepare(`ALTER TABLE adiant ADD COLUMN ${c} ${t}`).run();
   const cpC = (await db.prepare('PRAGMA table_info(adiant_comp)').all()).results.map((c) => c.name);
@@ -754,6 +771,52 @@ async function rota(req, env, partes) {
     await limparFalhas(db, chave);
     const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
+  }
+  // ---- login único do app Painel Start: um usuário e senha para tudo ----
+  // equipe/admin: login das Solicitações; diretoria: neidson/spini + senha da diretoria (ou a do Monitorados);
+  // técnico: usuário e senha do Monitorados (conferidos lá), ligado ao cadastro do técnico pelo nome ou pelo campo "usuário"
+  if (r0 === 'login' && r1 === 'app' && m === 'POST') {
+    const usuario = txt(corpo.usuario, 60).toLowerCase(), senha = String(corpo.senha || '');
+    if (!usuario || !senha) falha('Digite o usuário e a senha.');
+    const chave = 'app:' + usuario;
+    if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
+    const HORAS_APP = 7 * 24;
+    const errado = async (msg) => { await registrarFalha(db, chave); falha(msg || 'Usuário ou senha incorretos.', 401); };
+    // 1) equipe e administradores
+    const u = await db.prepare("SELECT * FROM usuarios WHERE login=? AND ativo=1 AND papel<>'diretor'").bind(usuario).first();
+    if (u) {
+      if (!igual((await hashSenha(senha, u.senha_salt)).hash, u.senha_hash)) await errado();
+      await limparFalhas(db, chave);
+      const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
+      return json({ tipo: 'painel', token: await criarToken(env, dados, HORAS_APP), usuario: dados });
+    }
+    // 2) diretoria
+    const quem = QUEM_DIRETOR.find((q) => q.toLowerCase() === usuario);
+    if (quem) {
+      const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
+      let ok = !!c.visao_hash && igual((await hashSenha(senha, c.visao_salt)).hash, c.visao_hash);
+      if (!ok) ok = !!(await conferirMonitorados(env, usuario, senha));
+      if (!ok) await errado();
+      if (!c.visao_versao) falha('A senha da diretoria ainda não foi definida. Peça ao administrador.', 403);
+      await limparFalhas(db, chave);
+      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem, v: c.visao_versao };
+      return json({ tipo: 'painel', token: await criarToken(env, dados, HORAS_APP), usuario: dados });
+    }
+    // 3) técnico: confere no Monitorados
+    const mo = await conferirMonitorados(env, usuario, senha);
+    if (!mo) await errado();
+    await limparFalhas(db, chave);
+    let t = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
+    if (!t) {
+      const alvo = normNome(mo.tecnico_nome || mo.nome);
+      const ativos = (await db.prepare('SELECT * FROM tecnicos WHERE ativo=1 AND usuario IS NULL').all()).results;
+      let ach = ativos.filter((x) => normNome(x.nome) === alvo);
+      if (!ach.length) ach = ativos.filter((x) => { const n = normNome(x.nome); return n && alvo && (n.startsWith(alvo + ' ') || alvo.startsWith(n + ' ')); });
+      if (ach.length === 1) { t = ach[0]; await db.prepare('UPDATE tecnicos SET usuario=? WHERE id=?').bind(usuario, t.id).run(); }
+    }
+    if (!t) falha(`Usuário e senha certos, mas o usuário "${usuario}" ainda não está ligado ao seu cadastro nas Solicitações. Peça para a equipe Institucional ligar (Técnicos > seu nome > Usuário do Monitorados).`, 404);
+    const token = await criarToken(env, { t: 'tec', id: t.id, cod: t.cod, nome: t.nome }, HORAS_APP);
+    return json({ tipo: 'tecnico', token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor, papel: t.papel || 'Técnico' } });
   }
   // aba Diretoria do login: só a senha única (definida pelos administradores em Usuários)
   if (r0 === 'login' && r1 === 'visao' && m === 'POST') {
@@ -2061,7 +2124,7 @@ async function rota(req, env, partes) {
   // --- técnicos (cadastro) ---
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin');
-    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, (pin_hash IS NOT NULL) tem_pin,
+    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, (pin_hash IS NOT NULL) tem_pin,
       (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
   }
@@ -2191,6 +2254,11 @@ async function rota(req, env, partes) {
       .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
         c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
+    if (corpo.usuario !== undefined) { // usuário do Monitorados ligado a este técnico (login único do app)
+      const us = txt(corpo.usuario, 60).toLowerCase() || null;
+      if (us) { const outro = await db.prepare('SELECT nome FROM tecnicos WHERE usuario=? AND id<>?').bind(us, id).first(); if (outro) falha(`O usuário ${us} já está ligado a ${outro.nome}.`); }
+      await db.prepare('UPDATE tecnicos SET usuario=? WHERE id=?').bind(us, id).run();
+    }
     if (corpo.eh_supervisor !== undefined && user.papel === 'admin') await db.prepare('UPDATE tecnicos SET eh_supervisor=? WHERE id=?').bind(corpo.eh_supervisor && c.papel !== 'GM' ? 1 : 0, id).run();
     if (cod) await db.prepare('UPDATE solicitacoes SET tecnico_cod=? WHERE tecnico_id=?').bind(cod, id).run();
     return json({ ok: true });

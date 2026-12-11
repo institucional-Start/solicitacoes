@@ -1548,6 +1548,8 @@ function editarTecnico(t) {
       <div style="flex:0 0 8rem"><label>Horário</label><input type="text" inputmode="numeric" data-num="hora" id="t-hora" value="${esc(t.carga_horario || '')}" placeholder="12:00"></div></div>
     <label class="check"><input type="checkbox" id="t-ret" ${t.retira_local ? 'checked' : ''}> Retira os itens na empresa (não precisa de envio, PLT nem etiqueta)</label>
     ${novo ? '<p class="ajuda">Se deixar a senha em branco, o sistema gera uma aleatória.</p>' : `<label class="check"><input type="checkbox" id="t-at" ${t.ativo ? 'checked' : ''}> Ativo (aparece na lista de login e pode pedir)</label>`}
+    ${!novo ? `<div style="max-width:22rem"><label>Usuário do Monitorados <span class="sub">(login único do app)</span></label><input type="text" id="t-us" value="${esc(t.usuario || '')}" placeholder="Ex.: charliton.gomes" autocapitalize="none" spellcheck="false">
+      <p class="sub" style="font-size:.82rem;margin-top:.3rem">Normalmente é ligado sozinho no primeiro login pelo app. Preencha só se o técnico avisar que não conseguiu entrar.</p></div>` : ''}
     ${!novo && papel() === 'admin' ? `<label class="check"><input type="checkbox" id="t-sup" ${t.eh_supervisor ? 'checked' : ''}> <span><b>Supervisor dos técnicos</b> · com o mesmo login de técnico, abre o painel do supervisor (confere os adiantamentos da equipe). O adiantamento dele vai direto para o Neidson.</span></label>` : ''}
     <div class="acoes">${pilula('Salvar', { tipo: 'submit' })}</div></form>`, { peq: true, sobr: 'Técnico' });
   $('#f-t', c).onsubmit = async (e) => {
@@ -1562,7 +1564,7 @@ function editarTecnico(t) {
         const r = await chamar('tecnicos/importar', { metodo: 'POST', corpo: { linhas: [{ ...d, pin: pin || undefined }] } });
         if (r.erros && r.erros.length) return toast(r.erros[0], 'erro');
         if (r.novos.length) mostrarPins(r.novos); else { fecharModal(); toast('Técnico já existia — dados atualizados.', 'ok'); }
-      } else { await chamar('tecnicos/' + t.id, { metodo: 'POST', corpo: { ...d, ativo: $('#t-at').checked, ...($('#t-sup') ? { eh_supervisor: $('#t-sup').checked } : {}) } }); fecharModal(); toast('Salvo!', 'ok'); }
+      } else { await chamar('tecnicos/' + t.id, { metodo: 'POST', corpo: { ...d, ativo: $('#t-at').checked, ...($('#t-sup') ? { eh_supervisor: $('#t-sup').checked } : {}), ...($('#t-us') ? { usuario: $('#t-us').value } : {}) } }); fecharModal(); toast('Salvo!', 'ok'); }
       await recarregarTecnicos();
     } catch (er) { tratarErro(er); }
   };
