@@ -537,7 +537,7 @@ async function telaAdiantTec(editar) {
   if (formAberto) return formAdiantTec(corpo, a);
   // pedido já enviado: mostra a situação
   const st = a.status;
-  const cab = { enviado: ['Enviado', 'Aguardando a conferência do supervisor. Você ainda pode alterar até ele conferir.'], conferido: ['Conferido', 'Aguardando a aprovação do Neidson.'],
+  const cab = { enviado: ['Enviado', 'Aguardando o supervisor: ele aprova ou manda para o Neidson. Você ainda pode alterar até lá.'], conferido: ['Conferido', 'Aguardando a aprovação do Neidson.'],
     aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.`], recusado: ['Recusado', esc(a.dir_obs || '')],
     nao_precisa: ['Você não vai precisar nesta semana', `${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}`] }[st];
   corpo.innerHTML = `<div class="ad-status ${ST_AD[st][1]}"><b>${cab[0]}</b><p>${cab[1]}</p></div>
@@ -558,6 +558,38 @@ function compAndamentoHTML(M) {
     ${x.pode_comp ? `<button class="pilula amarela peq" data-pcomp="${x.id}">+ Pedir complemento</button>` : ''}
     ${compsHTML(x.comps)}</div>`;
 }
+// escolher o cliente (base de clientes do site, por código ou nome; ou cliente sem cadastro)
+function campoCliente(box, ini, mudou) {
+  if (!box) return;
+  let sel = ini || null, semCad = !!(ini && !ini.cod), marc = 0, lista = [];
+  if (!CLIENTES.lista.length) carregarClientes();
+  const desenhar = () => {
+    box.innerHTML = sel && sel.cod && !semCad ? `<div class="cli-esc"><span><b>${esc(sel.cod)}</b> · ${esc(sel.nome)}</span><button type="button" class="link-sub" data-troca>Trocar</button></div>`
+      : `<div class="ad-busca-cid"><input type="text" data-cli maxlength="120" autocomplete="off" placeholder="${semCad ? 'Nome da empresa' : 'Digite o código ou o nome do cliente'}" value="${esc(semCad && sel ? sel.nome : '')}"><div class="ad-sug oculto" data-csug></div></div>
+        <label class="check" style="margin-top:.4rem"><input type="checkbox" data-semcad ${semCad ? 'checked' : ''}> Cliente ainda não tem cadastro</label>`;
+    const tr = $('[data-troca]', box); if (tr) tr.onclick = () => { sel = null; mudou(null); desenhar(); $('[data-cli]', box).focus(); };
+    const sc = $('[data-semcad]', box); if (sc) sc.onchange = () => { semCad = sc.checked; sel = null; mudou(null); desenhar(); $('[data-cli]', box).focus(); };
+    const i = $('[data-cli]', box), sg = $('[data-csug]', box);
+    if (!i) return;
+    const escolher = (k) => { const x = lista[k]; if (!x) return; sel = { cod: String(x[0]), nome: x[1] }; mudou(sel); desenhar(); };
+    i.oninput = () => {
+      if (semCad) { sel = i.value.trim() ? { cod: null, nome: i.value.trim() } : null; mudou(sel); return; }
+      sel = null; mudou(null);
+      const q = i.value.trim(); lista = q.length >= 2 ? sugerirClientes(q, /^\d+$/.test(q)) : []; marc = 0;
+      sg.innerHTML = lista.map((x, k) => `<button type="button" class="${k ? '' : 'marc'}" data-ck="${k}">${esc(x[1])}<span>${esc(x[0])}</span></button>`).join('');
+      sg.classList.toggle('oculto', !lista.length);
+      $$('[data-ck]', sg).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); escolher(+b.dataset.ck); }));
+    };
+    i.onkeydown = (e) => {
+      const bs = $$('[data-ck]', sg);
+      if (e.key === 'ArrowDown' && bs.length) { e.preventDefault(); marc = Math.min(marc + 1, bs.length - 1); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+      else if (e.key === 'ArrowUp' && bs.length) { e.preventDefault(); marc = Math.max(marc - 1, 0); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+      else if (e.key === 'Enter' && bs.length) { e.preventDefault(); escolher(marc); }
+    };
+    i.onblur = () => setTimeout(() => sg && sg.classList.add('oculto'), 150);
+  };
+  desenhar();
+}
 // pedido de complemento: só depois do adiantamento aprovado, com motivo obrigatório; vai direto para o Neidson
 function pedirComplemento(a) {
   if (!a) return;
@@ -565,17 +597,20 @@ function pedirComplemento(a) {
     <div class="ad-lin"><span>RDV</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="cp-rdv" placeholder="0,00" autocomplete="off"></div></div>
     <div class="ad-lin"><span>Combustível</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="cp-comb" placeholder="0,00" autocomplete="off"></div></div>
     <div class="ad-lin tot"><span>Total do complemento</span><b id="cp-tot">R$ 0,00</b></div>
-    <label for="cp-mot">Motivo *</label><textarea id="cp-mot" rows="3" maxlength="400" placeholder="Ex.: retorno a Imperatriz, a quantidade pedida não foi suficiente"></textarea>
+    <label>Qual cliente vai atender? *</label><div id="cp-cli"></div>
+    <label for="cp-mot">Motivo *</label><textarea id="cp-mot" rows="3" maxlength="400" placeholder="Ex.: comprar uma mangueira para a instalação do dosador; retorno a Imperatriz, a quantidade pedida não foi suficiente"></textarea>
     <div class="acoes">${pilula('Enviar para o Neidson', { id: 'cp-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  let cli = null; campoCliente($('#cp-cli', c), null, (x) => { cli = x; });
   const tot = () => (lerReais($('#cp-rdv', c).value) || 0) + (lerReais($('#cp-comb', c).value) || 0);
   ['#cp-rdv', '#cp-comb'].forEach((q) => ($(q, c).oninput = () => { $('#cp-tot', c).textContent = reais(tot()); }));
   $('#cp-ok', c).onclick = async (e) => {
     const bt = e.currentTarget;
     if (!(tot() > 0)) return toast('Informe o valor do RDV ou do combustível.', 'erro');
+    if (!(cli && cli.nome)) { $('#cp-cli input', c).focus(); return toast('Informe qual cliente vai atender.', 'erro'); }
     if ($('#cp-mot', c).value.trim().length < 5) return toast('Conte o motivo do complemento.', 'erro');
     bt.disabled = true;
     try {
-      await api(`adiant/${a.id}/complemento`, { metodo: 'POST', token, corpo: { rdv: $('#cp-rdv', c).value, comb: $('#cp-comb', c).value, motivo: $('#cp-mot', c).value } });
+      await api(`adiant/${a.id}/complemento`, { metodo: 'POST', token, corpo: { rdv: $('#cp-rdv', c).value, comb: $('#cp-comb', c).value, motivo: $('#cp-mot', c).value, cliente: cli } });
       const c2 = abrirModal('Complemento enviado', `<div class="ad-status s-conf"><b>Enviado para o Neidson</b><p>Você recebe o aviso quando ele aprovar, ajustar ou recusar.</p></div>
         <div class="ad-onfly-forte"><b>Agora solicite também na Onfly</b><p>O complemento de ${reais(tot())} precisa ser lançado lá também.</p></div>
         <div class="acoes">${pilula('Entendi', { id: 'cp-fim', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
@@ -586,7 +621,9 @@ function pedirComplemento(a) {
 function formAdiantTec(corpo, a) {
   const M = ADM;
   const ini = a && a.status !== 'nao_precisa' ? a : null;
-  const F = { cids: [...(ini ? ini.cidades : [])], alim: ini ? ini.alim : '', hotel: ini ? ini.hotel : '', outros: ini ? ini.outros : '', just: ini ? ini.outros_just || '' : '', comb: ini ? ini.comb : '', obs: ini ? ini.obs || '' : '' };
+  const F = { cids: [...(ini ? ini.cidades : [])], alim: ini ? ini.alim : '', hotel: ini ? ini.hotel : '', outros: ini ? ini.outros : '', just: ini ? ini.outros_just || '' : '', comb: ini ? ini.comb : '', obs: ini ? ini.obs || '' : '',
+    cli: ini ? ini.outros_cli : null, rota: ini ? ini.rota : null, rotaCids: ini && ini.rota ? [...ini.cidades] : null, preco: ini && ini.preco_litro ? ini.preco_litro : M.ultimo_preco || '', combJust: ini ? ini.comb_just || '' : '',
+    partida: M.partida };
   const todas = () => { const l = [...M.cidades]; F.cids.forEach((c) => { if (!l.some((x) => x.toUpperCase() === c.toUpperCase())) l.push(c); }); return l; };
   const tem = (c) => F.cids.some((x) => x.toUpperCase() === c.toUpperCase());
   const fmt = (v) => (v === '' || v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -598,17 +635,27 @@ function formAdiantTec(corpo, a) {
       <div class="ad-add"><div class="ad-busca-cid"><input type="text" id="ad-nova" maxlength="60" placeholder="Digite a cidade…" autocomplete="off"><div class="ad-sug oculto" id="ad-sug"></div></div><button type="button" class="pilula clara peq" id="ad-add">Adicionar</button></div>
       ${M.ultimas_cidades.length ? '<button type="button" class="link-sub" id="ad-rep" style="padding:0;margin-top:.6rem">↺ Repetir as cidades da semana passada</button>' : ''}</div>
     <div class="ad-bl"><h3><span class="n">2</span>RDV</h3>
-      ${linhaV('alim', 'Alimentação')}${linhaV('hotel', 'Hotel')}${linhaV('outros', 'Outros', 'justificativa obrigatória')}
-      <div class="ad-just ${Number(lerReais(F.outros)) > 0 ? '' : 'oculto'}" id="ad-just"><label>Justificativa de "Outros" <span class="obrig">*</span></label><textarea id="ad-just-t" rows="2" maxlength="300" placeholder="Ex.: estacionamento no centro (2 dias)">${esc(F.just)}</textarea></div>
+      ${linhaV('alim', 'Alimentação')}${linhaV('hotel', 'Hotel')}${linhaV('outros', 'Outros', 'cliente e motivo obrigatórios')}
+      <div class="ad-just ${Number(lerReais(F.outros)) > 0 ? '' : 'oculto'}" id="ad-just"><label>Para qual cliente? <span class="obrig">*</span></label><div id="ad-cli"></div>
+        <label>Motivo de "Outros" <span class="obrig">*</span></label><textarea id="ad-just-t" rows="2" maxlength="300" placeholder="Ex.: mangueira para a instalação do dosador no cliente">${esc(F.just)}</textarea></div>
       <div class="ad-subt"><span>Total do RDV</span><b id="ad-rdv">R$ 0,00</b></div></div>
-    <div class="ad-bl"><h3><span class="n">3</span>Combustível</h3>${linhaV('comb', 'Combustível da semana')}</div>
+    <div class="ad-bl"><h3><span class="n">3</span>Combustível</h3>
+      ${M.rota_ativa ? `<p class="sub">O site calcula a rota da semana (ida e volta, na menor ordem) e estima o combustível com média de ${M.km_por_litro} km/L.</p>
+        <label>Ponto de partida <span class="obrig">*</span></label><div class="ad-busca-cid"><input type="text" id="ad-part" maxlength="120" placeholder="Rua, número e cidade de onde você sai" autocomplete="off" value="${esc(F.partida ? F.partida.nome : '')}"><div class="ad-sug oculto" id="ad-part-sug"></div></div>
+        <div class="ad-lin"><span>Preço do litro<small>o que você está pagando</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
+        <button type="button" class="pilula escura peq" id="ad-calc">Calcular rota</button>
+        <div id="ad-rota"></div>` : ''}
+      ${linhaV('comb', 'Combustível da semana')}
+      <div class="ad-just oculto" id="ad-cj"><label id="ad-cj-l">Por que o valor é diferente do estimado? <span class="obrig">*</span></label><textarea id="ad-cj-t" rows="2" maxlength="300" placeholder="Ex.: vou ficar rodando dentro de Londrina nos dias de visita">${esc(F.combJust)}</textarea></div></div>
     <label>Observação (opcional)</label><textarea id="ad-obs" rows="2" maxlength="300" placeholder="Ex.: treinamento no cliente X na quinta">${esc(F.obs)}</textarea>
     <div class="ad-tot"><span><small>Total do adiantamento</small><span id="ad-tot-d"></span></span><b id="ad-tot">R$ 0,00</b></div>
     <div class="acoes ad-bts">${pilula(a && a.status === 'devolvido' ? 'Corrigir e reenviar' : a && a.status === 'enviado' ? 'Salvar alteração' : 'Enviar para conferência', { id: 'ad-env', cls: 'escura cheia' })}
       <button type="button" class="pilula contorno cheia" id="ad-nao">Não vou precisar nesta semana</button></div>
     <p class="sub ad-onfly">Depois de enviar, solicite também na <b>Onfly</b>.</p>`;
+  const desenharRotaCalc = () => { desenharRota(); somar(); };
   const cids = () => {
     const l = todas();
+    if (M.rota_ativa && F.rota) setTimeout(desenharRota);
     $('#ad-cids', corpo).innerHTML = l.length ? l.map((c) => `<button type="button" class="chip ad-cid ${tem(c) ? 'sel' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('') : '<span class="sub">Escreva abaixo a primeira cidade da semana.</span>';
     $$('[data-c]', corpo).forEach((b) => (b.onclick = () => { const c = b.dataset.c; if (tem(c)) F.cids = F.cids.filter((x) => x.toUpperCase() !== c.toUpperCase()); else F.cids.push(c); cids(); }));
   };
@@ -618,6 +665,25 @@ function formAdiantTec(corpo, a) {
     $('#ad-rdv', corpo).textContent = reais(rdv); $('#ad-tot', corpo).textContent = reais(tot);
     $('#ad-tot-d', corpo).textContent = `RDV ${reais(rdv)} + combustível ${reais(v('comb'))}`;
     $('#ad-just', corpo).classList.toggle('oculto', !(v('outros') > 0));
+    if (M.rota_ativa) {
+      const calc = combCalc(), dif = v('comb') > 0 && (calc == null || Math.abs(v('comb') - calc) >= 1);
+      $('#ad-cj', corpo).classList.toggle('oculto', !dif);
+      $('#ad-cj-l', corpo).innerHTML = (calc == null ? 'Sem a rota calculada: como chegou no valor do combustível?' : `O estimado é ${reais(calc)}. Por que o seu valor é diferente?`) + ' <span class="obrig">*</span>';
+    }
+  };
+  // combustível estimado: km da rota ÷ 9 km/L × preço do litro
+  const rotaOk = () => F.rota && F.rotaCids && F.rotaCids.length === F.cids.length && F.cids.every((c) => F.rotaCids.some((x) => x.toUpperCase() === c.toUpperCase()));
+  const combCalc = () => { const p = lerReais(F.preco); return rotaOk() && p > 0 ? Math.round((F.rota.km / M.km_por_litro) * p * 100) / 100 : null; };
+  const desenharRota = () => {
+    const box = $('#ad-rota', corpo); if (!box) return;
+    if (!F.rota) { box.innerHTML = ''; return; }
+    const calc = combCalc(), p = lerReais(F.preco);
+    box.innerHTML = `${!rotaOk() ? '<div class="aviso">As cidades mudaram: toque em <b>Calcular rota</b> de novo.</div>' : ''}${rotaResumoHTML(F.rota)}
+      <div class="mapa-rota" id="ad-mapa"></div>
+      ${calc != null ? `<div class="rota-calc"><span>${String(F.rota.km).replace('.', ',')} km ÷ ${M.km_por_litro} km/L = ${(F.rota.km / M.km_por_litro).toFixed(1).replace('.', ',')} L × ${reais(p)}</span><b>${reais(calc)}</b>
+        <button type="button" class="link-sub" id="ad-usar">Usar este valor</button></div>` : '<p class="sub">Informe o preço do litro para estimar o combustível.</p>'}`;
+    desenharMapa($('#ad-mapa', box), F.rota);
+    const u = $('#ad-usar', box); if (u) u.onclick = () => { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); somar(); };
   };
   const add = (valor) => { const i = $('#ad-nova', corpo), c = String(valor || i.value).trim().replace(/\s+/g, ' '); if (!c) return i.focus(); if (!tem(c)) F.cids.push(c); i.value = ''; sugCid(''); cids(); i.focus(); };
   // sugestões: municípios do IBGE (nome + estado) que começam com o que ele digitou
@@ -646,16 +712,56 @@ function formAdiantTec(corpo, a) {
     i.onblur = () => { const n = lerReais(i.value); if (i.value && Number.isFinite(n)) i.value = fmt(n); };
   });
   $('#ad-just-t', corpo).oninput = (e) => { F.just = e.target.value; e.target.classList.remove('erro'); };
+  campoCliente($('#ad-cli', corpo), F.cli, (c) => { F.cli = c; });
+  if (M.rota_ativa) {
+    $('#ad-cj-t', corpo).oninput = (e) => { F.combJust = e.target.value; e.target.classList.remove('erro'); };
+    $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; desenharRotaCalc(); };
+    $('#ad-preco', corpo).onblur = (e) => { const n = lerReais(e.target.value); if (e.target.value && Number.isFinite(n)) e.target.value = fmt(n); };
+    // ponto de partida: endereço com sugestões do mapa
+    let tm = null, achados = [];
+    const pSug = $('#ad-part-sug', corpo), pIn = $('#ad-part', corpo);
+    pIn.oninput = () => {
+      F.partida = null; clearTimeout(tm);
+      const q = pIn.value.trim(); if (q.length < 3) { pSug.classList.add('oculto'); return; }
+      tm = setTimeout(async () => {
+        try { achados = await api('rota/buscar?q=' + encodeURIComponent(q), { token }); } catch (er) { achados = []; }
+        pSug.innerHTML = achados.map((x, k) => `<button type="button" data-pk="${k}">${esc(x.nome)}</button>`).join('');
+        pSug.classList.toggle('oculto', !achados.length);
+        $$('[data-pk]', pSug).forEach((b) => (b.onmousedown = (ev) => { ev.preventDefault(); F.partida = achados[+b.dataset.pk]; pIn.value = F.partida.nome; pSug.classList.add('oculto'); }));
+      }, 350);
+    };
+    pIn.onblur = () => setTimeout(() => pSug.classList.add('oculto'), 150);
+    $('#ad-calc', corpo).onclick = async (e) => {
+      if (!F.cids.length) return toast('Marque as cidades da semana primeiro.', 'erro');
+      if (!F.partida) { pIn.focus(); return toast('Escolha o ponto de partida na lista que aparece.', 'erro'); }
+      const b = e.currentTarget; b.disabled = true; const t0 = b.textContent; b.textContent = 'Calculando…';
+      try {
+        const r = await api('rota/calcular', { metodo: 'POST', token, corpo: { partida: F.partida, cidades: F.cids } });
+        F.rota = r; F.rotaCids = [...F.cids]; M.partida = F.partida;
+        const calc = combCalc(); if (calc != null && !(lerReais(F.comb) > 0)) { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); }
+        desenharRota(); somar();
+      } catch (er) { tratarErro(er); }
+      b.disabled = false; b.textContent = t0;
+    };
+    desenharRota();
+  }
   $('#ad-obs', corpo).oninput = (e) => { F.obs = e.target.value; };
   $('#ad-nao', corpo).onclick = naoVouPrecisar;
   $('#ad-env', corpo).onclick = async (e) => {
     const n = {}; for (const k of ['alim', 'hotel', 'outros', 'comb']) { n[k] = lerReais(F[k]); if (!Number.isFinite(n[k])) { $(`[data-v=${k}]`, corpo).classList.add('erro'); return toast('Confira os valores digitados.', 'erro'); } }
     if (!F.cids.length) { $('#ad-nova', corpo).focus(); return toast('Escolha ou escreva as cidades da semana.', 'erro'); }
-    if (n.outros > 0 && !F.just.trim()) { const t = $('#ad-just-t', corpo); t.classList.add('erro'); t.focus(); return toast('Conte a justificativa de "Outros".', 'erro'); }
+    if (n.outros > 0 && !(F.cli && F.cli.nome)) { $('#ad-cli input', corpo).focus(); return toast('Informe para qual cliente é o valor de "Outros".', 'erro'); }
+    if (n.outros > 0 && !F.just.trim()) { const t = $('#ad-just-t', corpo); t.classList.add('erro'); t.focus(); return toast('Conte o motivo de "Outros".', 'erro'); }
+    const calc = M.rota_ativa ? combCalc() : null;
+    if (M.rota_ativa && F.rota && !rotaOk() && n.comb > 0) return toast('As cidades mudaram: calcule a rota de novo.', 'erro');
+    if (M.rota_ativa && F.rota && n.comb > 0 && !(lerReais(F.preco) > 0)) { $('#ad-preco', corpo).focus(); return toast('Informe o preço do litro.', 'erro'); }
+    if (M.rota_ativa && n.comb > 0 && (calc == null || Math.abs(n.comb - calc) >= 1) && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
     if (!(n.alim + n.hotel + n.outros + n.comb > 0)) return toast('Preencha os valores (ou toque em "Não vou precisar nesta semana").', 'erro');
     const b = e.currentTarget; b.disabled = true;
     try {
-      await api('adiant/meu', { metodo: 'POST', token, corpo: { cidades: F.cids, ...n, outros_just: F.just, obs: F.obs } });
+      const rotaEnv = M.rota_ativa && rotaOk() ? { km: F.rota.km, minutos: F.rota.minutos, partida: F.rota.partida, ordem: F.rota.ordem, linha: F.rota.linha, pontos: F.rota.pontos } : null;
+      await api('adiant/meu', { metodo: 'POST', token, corpo: { cidades: F.cids, ...n, outros_just: F.just, outros_cli: n.outros > 0 ? F.cli : null, obs: F.obs,
+        rota: rotaEnv, preco_litro: rotaEnv ? F.preco : '', comb_just: F.combJust } });
       toast('Adiantamento enviado! Lembre de solicitar também na Onfly.', 'ok'); telaAdiantTec();
     } catch (er) { b.disabled = false; tratarErro(er); }
   };

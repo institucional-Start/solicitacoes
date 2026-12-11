@@ -1371,3 +1371,22 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .ad-comp-out{grid-column:1/-1;font-size:.85rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;color:rgba(17,17,17,.7)}
 .pdir-comp{display:block;font-size:.82rem;color:var(--amarelo);margin:-.35rem 0 .5rem}
 @media (min-width:1101px){.ad-kp:has(.ad-k[data-f="comp"]){grid-template-columns:repeat(7,1fr) 1.5fr}}
+/* rota do combustível */
+.mapa-rota{height:16rem;border-radius:1rem;overflow:hidden;margin:.75rem 0;border:1px solid var(--line);background:var(--surface);z-index:0;position:relative}
+@media (min-width:640px){.mapa-rota{height:20rem}}
+.mapa-pin{background:var(--ink);color:#fff;border-radius:9999px;display:grid!important;place-items:center;font:600 12px/1 Onest,system-ui,sans-serif;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.mapa-pin.casa{background:var(--amarelo);color:#111;font-size:14px}
+.rota-res{display:grid;gap:.5rem;margin:.75rem 0;padding:.85rem 1rem;border-radius:1rem;background:var(--surface)}
+.rota-res .km b{font-size:1.25rem;font-weight:600}.rota-res .km small{display:block;color:rgba(17,17,17,.6);font-size:.82rem}
+.rota-seq{display:flex;flex-wrap:wrap;gap:.3rem;list-style:none;font-size:.82rem;padding:0;margin:0}
+.rota-seq li{background:#fff;border:1px solid var(--line);border-radius:9999px;padding:.2rem .6rem}
+.rota-seq li+li::before{content:'→ ';color:rgba(17,17,17,.4)}
+.rota-seq li.casa{background:rgba(245,197,24,.18);border-color:rgba(217,173,0,.4)}
+.rota-calc{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .9rem;padding:.75rem 1rem;border-radius:1rem;background:rgba(30,138,80,.08);margin-bottom:.6rem}
+.rota-calc span{font-size:.85rem;color:rgba(17,17,17,.7)}.rota-calc b{font-size:1.1rem;font-weight:600;margin-left:auto}
+.rota-calc .link-sub{padding:0;font-size:.85rem}
+#ad-calc{margin:.4rem 0 .2rem}
+.ad-rdv .calc span{color:rgba(17,17,17,.6);font-size:.85rem}.ad-rdv .calc b{color:rgba(17,17,17,.7)}
+.cli-esc{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.65rem .9rem;border-radius:var(--r-ctrl);background:var(--surface);font-size:.92rem}
+.cli-esc .link-sub{padding:0}
+.ad-barra .bts{display:flex;gap:.5rem;flex-wrap:wrap}

@@ -974,7 +974,7 @@ const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['enviado', 'C
 async function telaAdiantPainel(semana) {
   if (ehDiretor() && !eu.quem) return telaQuem();
   if (semana) semAdiant = semana;
-  const sub = ehSup() ? 'Confira as cidades e os valores de cada técnico. Ajuste com motivo ou devolva para o técnico corrigir. O que você conferir vai para o Neidson aprovar.'
+  const sub = ehSup() ? 'Confira as cidades, a rota e os valores de cada técnico. Se estiver tudo certo, aprove. Se tiver dúvida, mande para o Neidson decidir, ou devolva para o técnico corrigir.'
     : ehNeidson() ? 'Os pedidos já conferidos pelo supervisor esperam a sua aprovação. Você pode aprovar, ajustar o valor (com motivo) ou recusar.'
     : ehDiretor() ? 'Acompanhamento dos adiantamentos da semana. Quem aprova é o Neidson.'
     : 'Os técnicos pedem só pelo site. Aqui vocês acompanham quem falta, copiam a mensagem de cobrança e marcam férias ou atestado.';
@@ -1024,7 +1024,7 @@ function desenharAdiant() {
   const dif = (l) => { const a = l.adiant; if (!a || a.status === 'nao_precisa' || l.anterior == null) return ''; const v = a.valor_final, p = l.anterior; if (!p) return ''; const x = Math.round(((v - p) / p) * 100); return x ? `<span class="ad-dif ${x > 0 ? 'mais' : 'menos'}">${x > 0 ? '+' : ''}${x}%</span>` : '<span class="ad-dif">=</span>'; };
   const acoes = (l) => {
     const a = l.adiant;
-    if (d.pode.conferir && a && a.status === 'enviado') return `<button class="pilula verde peq" data-ac="conferir" data-id="${a.id}">✓ Conferido</button><button class="pilula clara peq" data-abre="${l.tecnico.id}">Ajustar</button><button class="pilula contorno peq" data-abre="${l.tecnico.id}" data-foco="devolver">Devolver</button>`;
+    if (d.pode.conferir && a && a.status === 'enviado') return `<button class="pilula verde peq" data-ac="aprovar_sup" data-id="${a.id}">✓ Aprovar</button><button class="pilula clara peq" data-ac="conferir" data-id="${a.id}">Mandar ao Neidson</button><button class="pilula contorno peq" data-abre="${l.tecnico.id}">Abrir</button>`;
     if (d.pode.aprovar && a && a.status === 'conferido') return `<button class="pilula verde peq" data-ac="aprovar" data-id="${a.id}">✓ Aprovar</button><button class="pilula clara peq" data-abre="${l.tecnico.id}">Ajustar</button><button class="pilula contorno peq" data-abre="${l.tecnico.id}" data-foco="recusar">Recusar</button>`;
     if (d.pode.marcar && (!a || a.status === 'devolvido') && d.semana >= d.alvo) return `${!a ? `<button class="pilula clara peq" data-cob="${l.tecnico.id}">Copiar cobrança</button>` : ''}<button class="pilula contorno peq" data-nao="${l.tecnico.id}">Férias/atestado</button>`;
     return '';
@@ -1035,7 +1035,7 @@ function desenharAdiant() {
         <span class="t"><b>${esc(t.nome)}</b>${t.eh_supervisor ? ' <span class="st-ad s-conf">Supervisor</span>' : ''}<small>${esc([t.cidade, t.regiao].filter(Boolean).join(' · '))}</small></span>
         <span class="c">${a && a.cidades.length ? esc(a.cidades.join(', ')) : '<span class="sub">—</span>'}</span>
         <span class="n">${tem ? reaisCurto((a.alim || 0) + (a.hotel || 0) + (a.outros || 0)) + (a.outros ? ' <span class="sub" title="Inclui Outros">*</span>' : '') : ''}</span>
-        <span class="n">${tem ? reaisCurto(a.comb) : ''}</span>
+        <span class="n">${tem ? reaisCurto(a.comb) : ''}${tem && a.comb_calc != null && Math.abs(a.comb - a.comb_calc) >= 1 ? `<small class="ad-aj" title="Estimado pela rota: ${reais(a.comb_calc)}">est. ${reaisCurto(a.comb_calc)}</small>` : ''}</span>
         <span class="n"><b>${tem ? reaisCurto(a.total) : ''}</b>${tem && ajustado(a) ? `<small class="ad-aj">→ ${reaisCurto(a.valor_final)}</small>` : ''}</span>
         <span class="n">${l.anterior != null ? reaisCurto(l.anterior) : '<span class="sub">—</span>'} ${dif(l)}</span>
         <span class="s">${stAdHTML(a)}${cps(l).length ? `<span class="tag-comp ${cpPend(l) ? 'pend' : ''}">${cpPend(l) ? `${cpPend(l)} complemento para aprovar` : `+ ${cps(l).length === 1 ? 'complemento' : cps(l).length + ' complementos'}`}</span>` : ''}</span>
@@ -1043,18 +1043,22 @@ function desenharAdiant() {
     : '<p class="sub" style="padding:1rem 0">Nenhum técnico nesta situação.</p>';
   // barra de ação em lote
   const nConf = n('enviado'), nApr = n('conferido');
-  $('#ad-barra').innerHTML = d.pode.conferir && nConf ? `<div class="ad-barra"><span><b>${nConf}</b> ${nConf === 1 ? 'pedido esperando' : 'pedidos esperando'} conferência</span><button class="pilula amarela" id="ad-lote">Conferir todos sem ajuste</button></div>`
+  $('#ad-barra').innerHTML = d.pode.conferir && nConf ? `<div class="ad-barra"><span><b>${nConf}</b> ${nConf === 1 ? 'pedido esperando' : 'pedidos esperando'} você · ${reais(soma((l) => st(l) === 'enviado'))}</span><span class="bts"><button class="pilula clara" id="ad-lote-n">Mandar todos ao Neidson</button><button class="pilula amarela" id="ad-lote">✓ Aprovar todos</button></span></div>`
     : d.pode.aprovar && nApr ? `<div class="ad-barra"><span>Aprovar os <b>${nApr}</b> conferidos de uma vez · ${reais(soma((l) => st(l) === 'conferido'))}</span><button class="pilula amarela" id="ad-lote">✓ Aprovar todos</button></div>` : '';
-  const lote = $('#ad-lote');
-  if (lote) lote.onclick = async () => {
-    const conf = d.pode.conferir;
-    if (!(await confirmar(conf ? `Marcar os <b>${nConf}</b> pedidos como conferidos, sem ajuste? Eles vão para o Neidson aprovar.` : `Aprovar os <b>${nApr}</b> adiantamentos conferidos (${reais(soma((l) => st(l) === 'conferido'))})?`, { titulo: conf ? 'Conferir todos' : 'Aprovar todos', ok: conf ? 'Conferir todos' : 'Aprovar todos' }))) return;
-    try { const r = await chamar('adiant/lote', { metodo: 'POST', corpo: { acao: conf ? 'conferir' : 'aprovar', semana: d.semana } }); toast(`${r.n} ${conf ? 'conferidos' : 'aprovados'}.`, 'ok'); recarregarAdiant(); } catch (e) { tratarErro(e); }
+  const lote = $('#ad-lote'), loteN = $('#ad-lote-n');
+  const fazerLote = async (acao) => {
+    const txt = { aprovar_sup: [`Aprovar os <b>${nConf}</b> pedidos como estão (${reais(soma((l) => st(l) === 'enviado'))})?`, 'Aprovar todos', 'aprovados'],
+      conferir: [`Mandar os <b>${nConf}</b> pedidos para o Neidson decidir?`, 'Mandar todos ao Neidson', 'enviados ao Neidson'],
+      aprovar: [`Aprovar os <b>${nApr}</b> adiantamentos conferidos (${reais(soma((l) => st(l) === 'conferido'))})?`, 'Aprovar todos', 'aprovados'] }[acao];
+    if (!(await confirmar(txt[0], { titulo: txt[1], ok: txt[1] }))) return;
+    try { const r = await chamar('adiant/lote', { metodo: 'POST', corpo: { acao, semana: d.semana } }); toast(`${r.n} ${txt[2]}.`, 'ok'); recarregarAdiant(); } catch (e) { tratarErro(e); }
   };
+  if (lote) lote.onclick = () => fazerLote(d.pode.conferir ? 'aprovar_sup' : 'aprovar');
+  if (loteN) loteN.onclick = () => fazerLote('conferir');
   $$('#ad-lista [data-abre]').forEach((el) => (el.onclick = (e) => { e.stopPropagation(); abrirAdiant(+el.dataset.abre, el.dataset.foco); }));
   $$('#ad-lista [data-ac]').forEach((b) => (b.onclick = async (e) => {
     e.stopPropagation(); b.disabled = true;
-    try { await chamar(`adiant/${b.dataset.id}/acao`, { metodo: 'POST', corpo: { acao: b.dataset.ac } }); toast(b.dataset.ac === 'conferir' ? 'Conferido. Foi para o Neidson.' : 'Aprovado.', 'ok'); recarregarAdiant(); }
+    try { await chamar(`adiant/${b.dataset.id}/acao`, { metodo: 'POST', corpo: { acao: b.dataset.ac } }); toast(b.dataset.ac === 'conferir' ? 'Foi para o Neidson decidir.' : 'Aprovado.', 'ok'); recarregarAdiant(); }
     catch (er) { b.disabled = false; tratarErro(er); }
   }));
   $$('#ad-lista [data-cob]').forEach((b) => (b.onclick = (e) => {
@@ -1089,17 +1093,19 @@ function abrirAdiant(tid, foco) {
     ${a && a.status === 'recusado' ? `<div class="aviso contestado"><b>Recusado:</b> ${esc(a.dir_obs || '')}</div>` : ''}
     ${a && a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
     ${a && a.obs ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(a.obs)}</p>` : ''}
+    ${a && a.rota ? `<span class="rot-campo">Rota do combustível</span>${rotaResumoHTML(a.rota)}<div class="mapa-rota" id="ad-mapa"></div>` : ''}
     ${a && a.status !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
     ${a && a.comps && a.comps.length ? `<span class="rot-campo">Complementos <small class="sub">(só o Neidson aprova)</small></span>${compsHTML(a.comps, { acoes: d.pode.aprovar, excluir: papel() === 'admin' })}` : ''}
     <div class="ad-cmp"><div><span>Semana passada</span><b>${l.anterior != null ? reais(l.anterior) : '—'}</b></div><div><span>Média das últimas 4 aprovadas</span><b>${l.media4 != null ? reais(l.media4) : '—'}</b></div></div>
     ${podeSup || podeDir ? `<div class="ad-acao">
-      <div class="tabs-mini" id="ad-modo">${podeSup ? '<button type="button" data-m="ok" class="ativo">✓ Conferido</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="dev">Devolver</button>'
+      <div class="tabs-mini" id="ad-modo">${podeSup ? '<button type="button" data-m="ok" class="ativo">✓ Aprovar</button><button type="button" data-m="aj">Ajustar e aprovar</button><button type="button" data-m="neid">Mandar ao Neidson</button><button type="button" data-m="dev">Devolver</button>'
         : '<button type="button" data-m="ok" class="ativo">✓ Aprovar</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="rec">Recusar</button>'}</div>
       <div id="ad-campos"></div>
       <div class="acoes">${pilula('Confirmar', { id: 'ad-ok', cls: 'escura' })}</div></div>` : ''}
     ${a && a.hist && a.hist.length ? `<span class="rot-campo" style="margin-top:1.25rem">Histórico</span>${histAdHTML(a.hist)}` : ''}
     ${a && papel() === 'admin' ? '<div class="acoes" style="margin-top:1.5rem;justify-content:flex-end"><button class="pilula vermelha peq" id="ad-exc">Excluir este adiantamento</button></div>' : ''}`, { sobr: 'Adiantamento Onfly' });
   $('#ad-hist', c).onclick = () => abrirHistTec(t.id);
+  if (a && a.rota) desenharMapa($('#ad-mapa', c), a.rota);
   $$('[data-cac]', c).forEach((b) => (b.onclick = () => decidirComplemento(a.comps.find((x) => x.id === +b.dataset.cid), b.dataset.cac, t)));
   $$('[data-cexc]', c).forEach((b) => (b.onclick = async () => {
     const cp = a.comps.find((x) => x.id === +b.dataset.cexc);
@@ -1117,19 +1123,20 @@ function abrirAdiant(tid, foco) {
     const v = a.valor_final;
     $('#ad-campos', c).innerHTML = modo === 'aj' ? `<div class="linha"><div style="flex:0 0 11rem"><label>Novo valor total</label><input type="text" id="ad-v" inputmode="decimal" value="${String(v).replace('.', ',')}"></div><div><label>Motivo do ajuste *</label><input type="text" id="ad-o" maxlength="300" placeholder="Ex.: combustível alinhado com a rota"></div></div>`
       : modo === 'dev' ? '<label>O que o técnico precisa corrigir? *</label><textarea id="ad-o" rows="3" maxlength="300" placeholder="Ex.: as cidades estão na região errada, confira a agenda"></textarea>'
+      : modo === 'neid' ? `<p class="sub" style="margin-top:.75rem">Manda o pedido como está (${reais(v)}) para o Neidson decidir.</p>`
       : modo === 'rec' ? '<label>Motivo da recusa *</label><textarea id="ad-o" rows="3" maxlength="300"></textarea>'
-      : `<p class="sub" style="margin-top:.75rem">${podeSup ? `Confere o pedido como está (${reais(v)}) e manda para o Neidson aprovar.` : `Aprova ${reais(v)}.`}</p>`;
-    $('#ad-ok span', c).textContent = { ok: podeSup ? 'Marcar como conferido' : 'Aprovar', aj: podeSup ? 'Conferir com ajuste' : 'Aprovar com ajuste', dev: 'Devolver para o técnico', rec: 'Recusar' }[modo];
+      : `<p class="sub" style="margin-top:.75rem">Aprova ${reais(v)}.</p>`;
+    $('#ad-ok span', c).textContent = { ok: 'Aprovar', aj: 'Aprovar com ajuste', neid: 'Mandar ao Neidson', dev: 'Devolver para o técnico', rec: 'Recusar' }[modo];
     const f = $('#ad-v', c) || $('#ad-o', c); if (f) f.focus();
   };
   $$('#ad-modo button', c).forEach((b) => (b.onclick = () => { modo = b.dataset.m; $$('#ad-modo button', c).forEach((x) => x.classList.toggle('ativo', x === b)); campos(); }));
   if (foco === 'devolver' || foco === 'recusar') $(`#ad-modo [data-m="${foco === 'devolver' ? 'dev' : 'rec'}"]`, c).click(); else campos();
   $('#ad-ok', c).onclick = async (e) => {
-    const acao = { ok: podeSup ? 'conferir' : 'aprovar', aj: podeSup ? 'ajustar_sup' : 'ajustar_dir', dev: 'devolver', rec: 'recusar' }[modo];
+    const acao = { ok: podeSup ? 'aprovar_sup' : 'aprovar', aj: podeSup ? 'aprovar_sup' : 'ajustar_dir', neid: 'conferir', dev: 'devolver', rec: 'recusar' }[modo];
     const corpo = { acao, obs: $('#ad-o', c) ? $('#ad-o', c).value : '' };
     if (modo === 'aj') { const v = lerReais($('#ad-v', c).value); if (!(v > 0)) return toast('Informe o novo valor.', 'erro'); corpo.valor = v; }
     const b = e.currentTarget; b.disabled = true;
-    try { await chamar(`adiant/${a.id}/acao`, { metodo: 'POST', corpo }); toast({ conferir: 'Conferido. Foi para o Neidson.', ajustar_sup: 'Conferido com ajuste.', devolver: 'Devolvido para o técnico.', aprovar: 'Aprovado.', ajustar_dir: 'Aprovado com ajuste.', recusar: 'Recusado.' }[acao], 'ok'); fecharModal(); recarregarAdiant(); }
+    try { await chamar(`adiant/${a.id}/acao`, { metodo: 'POST', corpo }); toast({ conferir: 'Foi para o Neidson decidir.', aprovar_sup: modo === 'aj' ? 'Aprovado com ajuste.' : 'Aprovado.', ajustar_sup: 'Conferido com ajuste.', devolver: 'Devolvido para o técnico.', aprovar: 'Aprovado.', ajustar_dir: 'Aprovado com ajuste.', recusar: 'Recusado.' }[acao], 'ok'); fecharModal(); recarregarAdiant(); }
     catch (er) { b.disabled = false; tratarErro(er); }
   };
 }

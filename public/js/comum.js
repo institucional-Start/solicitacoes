@@ -661,6 +661,41 @@ function stAdHTML(a, fora) {
   const aj = a && a.status === 'aprovado' && ajustado(a) ? ' com ajuste' : a && a.status === 'conferido' && a.sup_valor != null ? ' · ajustado' : '';
   return `<span class="st-ad ${c}">${r}${aj}</span>${a && a.status === 'nao_precisa' ? ` <span class="sub">${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}</span>` : ''}${a && a.fora_prazo ? ' <span class="st-ad s-fora">Fora do prazo</span>' : ''}`;
 }
+const KM_L = 9; // média de consumo usada na estimativa do combustível
+const cliTxt = (c) => (c ? (c.cod ? `${c.cod} · ` : '') + c.nome + (c.cod ? '' : ' (sem cadastro)') : '');
+// ---------- mapa da rota (Leaflet + OpenStreetMap, carregado só quando precisa) ----------
+let leafletCarregando = null;
+function carregarLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletCarregando) return leafletCarregando;
+  leafletCarregando = new Promise((ok, erro) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+    const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'; js.onload = ok; js.onerror = () => { leafletCarregando = null; erro(new Error('Não consegui carregar o mapa.')); }; document.head.appendChild(js);
+  });
+  return leafletCarregando;
+}
+async function desenharMapa(el, rota) {
+  if (!el || !rota || !rota.linha || !rota.linha.length) return;
+  try { await carregarLeaflet(); } catch (e) { el.innerHTML = '<p class="sub" style="padding:1rem">Não consegui carregar o mapa agora.</p>'; return; }
+  if (el._mapa) el._mapa.remove();
+  const mapa = L.map(el, { scrollWheelZoom: false, attributionControl: true });
+  el._mapa = mapa;
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(mapa);
+  const linha = L.polyline(rota.linha, { color: '#0b1633', weight: 4, opacity: .85 }).addTo(mapa);
+  (rota.pontos || []).forEach((p, i) => {
+    if (!isFinite(p.lat)) return;
+    const ic = L.divIcon({ className: 'mapa-pin' + (i ? '' : ' casa'), html: i ? String(i) : '⌂', iconSize: [26, 26], iconAnchor: [13, 13] });
+    L.marker([p.lat, p.lng], { icon: ic, title: p.nome }).addTo(mapa).bindTooltip((i ? `${i}. ` : 'Partida e volta: ') + p.nome);
+  });
+  mapa.fitBounds(linha.getBounds(), { padding: [24, 24] });
+  setTimeout(() => mapa.invalidateSize(), 200);
+}
+const tempoTxt = (min) => (min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${min} min`);
+function rotaResumoHTML(r) {
+  if (!r) return '';
+  return `<div class="rota-res"><div class="km"><b>${String(r.km).replace('.', ',')} km</b><small>ida e volta · ~${tempoTxt(r.minutos || 0)} de estrada</small></div>
+    <ol class="rota-seq"><li class="casa">${esc(r.partida || 'Partida')}</li>${(r.ordem || []).map((c) => `<li>${esc(c)}</li>`).join('')}<li class="casa">volta para a partida</li></ol></div>`;
+}
 // complementos do adiantamento (pedido extra depois de aprovado; só o Neidson aprova)
 const ST_COMP = { enviado: ['Com o Neidson', 's-conf'], aprovado: ['Aprovado', 's-apr'], recusado: ['Recusado', 's-rec'] };
 function compsHTML(comps, { acoes = false, excluir = false } = {}) {
@@ -668,7 +703,7 @@ function compsHTML(comps, { acoes = false, excluir = false } = {}) {
   return `<div class="ad-comps">${comps.map((c) => `<div class="ad-comp" data-cid="${c.id}">
       <div class="cp-cab"><b>Complemento</b><span class="sub">${esc(diaMes(String(c.criado_em).slice(0, 10)))}</span><span class="st-ad ${ST_COMP[c.status][1]}">${c.status === 'aprovado' && c.dir_valor != null ? 'Aprovado com ajuste' : ST_COMP[c.status][0]}</span></div>
       <div class="vals"><span>RDV <b>${reais(c.rdv)}</b></span><span>Combustível <b>${reais(c.comb)}</b></span><span>Total <b>${reais(c.total)}</b></span></div>
-      <p class="mot"><b>Motivo:</b> ${esc(c.motivo)}</p>
+      ${c.cliente ? `<p class="mot"><b>Cliente:</b> ${esc(cliTxt(c.cliente))}</p>` : ''}<p class="mot"><b>Motivo:</b> ${esc(c.motivo)}</p>
       ${c.dir_obs ? `<p class="mot ${c.status === 'recusado' ? 'rec' : 'aj'}"><b>${c.status === 'recusado' ? 'Motivo da recusa' : `Ajuste do Neidson: ${reais(c.dir_valor)}`}:</b> ${esc(c.dir_obs)}</p>` : ''}
       ${acoes && c.status === 'enviado' ? `<div class="acoes"><button class="pilula verde peq" data-cac="aprovar" data-cid="${c.id}">✓ Aprovar ${reais(c.total)}</button><button class="pilula clara peq" data-cac="ajustar" data-cid="${c.id}">Ajustar</button><button class="pilula contorno peq" data-cac="recusar" data-cid="${c.id}">Recusar</button></div>` : ''}
       ${excluir ? `<button class="link-sub ad-cexc" data-cexc="${c.id}">Excluir complemento</button>` : ''}</div>`).join('')}</div>`;
@@ -677,8 +712,10 @@ const compsAprovados = (comps) => (comps || []).filter((c) => c.status === 'apro
 function rdvHTML(a) {
   if (!a || a.status === 'nao_precisa' || a.total == null) return '';
   return `<div class="ad-rdv"><div><span>Alimentação</span><b>${reais(a.alim)}</b></div><div><span>Hotel</span><b>${reais(a.hotel)}</b></div>
-    <div><span>Outros</span><b>${reais(a.outros)}</b></div>${a.outros_just ? `<div class="just"><span>Justificativa de "Outros"</span>${esc(a.outros_just)}</div>` : ''}
+    <div><span>Outros</span><b>${reais(a.outros)}</b></div>${a.outros_just || a.outros_cli ? `<div class="just">${a.outros_cli ? `<span>Cliente de "Outros"</span>${esc(cliTxt(a.outros_cli))}<br>` : ''}<span>Motivo de "Outros"</span>${esc(a.outros_just || '')}</div>` : ''}
     <div class="sub-t"><span>RDV</span><b>${reais((a.alim || 0) + (a.hotel || 0) + (a.outros || 0))}</b></div><div><span>Combustível</span><b>${reais(a.comb)}</b></div>
+    ${a.comb_calc != null ? `<div class="calc"><span>Estimado pela rota: ${String(a.rota && a.rota.km || '').replace('.', ',')} km ÷ ${KM_L} km/L × ${reais(a.preco_litro)}/L</span><b>${reais(a.comb_calc)}</b></div>` : ''}
+    ${a.comb_just ? `<div class="just"><span>${a.comb_calc != null ? 'Por que o combustível é diferente do estimado' : 'Como chegou no valor do combustível'}</span>${esc(a.comb_just)}</div>` : ''}
     <div class="tot"><span>Total pedido</span><b>${reais(a.total)}</b></div>
     ${a.sup_valor != null ? `<div class="aj"><span>Ajuste do supervisor${a.sup_obs ? ' — ' + esc(a.sup_obs) : ''}</span><b>${reais(a.sup_valor)}</b></div>` : ''}
     ${a.dir_valor != null ? `<div class="aj"><span>Ajuste do Neidson${a.dir_obs ? ' — ' + esc(a.dir_obs) : ''}</span><b>${reais(a.dir_valor)}</b></div>` : ''}

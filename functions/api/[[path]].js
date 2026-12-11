@@ -261,6 +261,11 @@ async function garantirEsquema(db) {
     quem TEXT NOT NULL, aparelho TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')), ultimo_ok TEXT )`).run();
   const tcA = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
   if (!tcA.includes('eh_supervisor')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN eh_supervisor INTEGER DEFAULT 0').run();
+  if (!tcA.includes('partida')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN partida TEXT').run(); // ponto de partida da rota (endereço + coordenadas)
+  const adC = (await db.prepare('PRAGMA table_info(adiant)').all()).results.map((c) => c.name);
+  for (const [c, t] of [['outros_cli', 'TEXT'], ['rota', 'TEXT'], ['preco_litro', 'REAL'], ['comb_calc', 'REAL'], ['comb_just', 'TEXT']]) if (!adC.includes(c)) await db.prepare(`ALTER TABLE adiant ADD COLUMN ${c} ${t}`).run();
+  const cpC = (await db.prepare('PRAGMA table_info(adiant_comp)').all()).results.map((c) => c.name);
+  if (!cpC.includes('cliente')) await db.prepare('ALTER TABLE adiant_comp ADD COLUMN cliente TEXT').run();
   // os diretores agora entram com a senha única (aba Diretoria): os logins individuais antigos ficam desativados
   await db.prepare("UPDATE usuarios SET ativo=0 WHERE papel='diretor' AND ativo=1").run();
   // a trava de pedido deixou de existir
@@ -601,10 +606,60 @@ function dinheiro(v, rot) {
 }
 const valorFinal = (a) => (a.dir_valor != null ? a.dir_valor : a.sup_valor != null ? a.sup_valor : a.total);
 const NAO_MOTIVOS = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
-const lerAdiant = (a) => (a ? { ...a, cidades: lerJson(a.cidades) || [], valor_final: a.status === 'nao_precisa' ? 0 : valorFinal(a) } : null);
+const lerAdiant = (a) => (a ? { ...a, cidades: lerJson(a.cidades) || [], outros_cli: lerJson(a.outros_cli), rota: lerJson(a.rota), valor_final: a.status === 'nao_precisa' ? 0 : valorFinal(a) } : null);
+// cliente informado no "Outros" e no complemento: {cod, nome} da base de clientes, ou só o nome (sem cadastro)
+function lerCliente(c, rot) {
+  const nome = txt(c && c.nome, 120), cod = txt(c && c.cod, 20).replace(/\D/g, '');
+  if (!nome) falha(`Informe o cliente ${rot}.`);
+  return { cod: cod || null, nome };
+}
+const KM_POR_LITRO = 9; // média pedida pelo Neidson para estimar o combustível
+const ORS = 'https://api.openrouteservice.org';
+async function orsResp(r) {
+  if (r.status === 401 || r.status === 403) falha('A chave do serviço de mapas está inválida. Fale com o administrador.');
+  if (r.status === 429) falha('O serviço de mapas atingiu o limite de hoje. Tente mais tarde ou preencha o combustível explicando o valor.');
+  let d = null; try { d = await r.json(); } catch {}
+  if (!r.ok) falha((d && d.error && (d.error.message || d.error)) ? 'Não consegui calcular a rota: ' + String(d.error.message || d.error).slice(0, 140) : 'O serviço de mapas não respondeu. Tente de novo.');
+  return d;
+}
+const orsGet = async (env, cam, q) => orsResp(await fetch(`${ORS}${cam}?${new URLSearchParams({ api_key: env.ORS_KEY, ...q })}`));
+const orsPost = async (env, cam, corpo) => orsResp(await fetch(ORS + cam, { method: 'POST', headers: { authorization: env.ORS_KEY, 'content-type': 'application/json', accept: 'application/json, application/geo+json' }, body: JSON.stringify(corpo) }));
+// coordenadas da cidade ("Londrina - PR"): guardadas no banco depois da primeira busca
+async function coordCidade(env, nome) {
+  const db = env.DB, chave = 'geo:' + nome.toUpperCase().replace(/\s+/g, ' ').trim();
+  const c = await db.prepare('SELECT valor FROM config WHERE chave=?').bind(chave).first();
+  if (c) return JSON.parse(c.valor);
+  const m2 = nome.match(/^(.*?)\s*(?:-|\(|\/|,)\s*([A-Za-z]{2})\)?\s*$/);
+  const texto = m2 ? `${m2[1].trim()}, ${m2[2].toUpperCase()}, Brasil` : `${nome}, Brasil`;
+  const r = await orsGet(env, '/geocode/search', { text: texto, 'boundary.country': 'BR', layers: 'locality,localadmin,county', size: 1 });
+  const f = r.features && r.features[0];
+  const v = f ? { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] } : { lat: null, lng: null };
+  if (f) await db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, JSON.stringify(v)).run();
+  return v;
+}
+// melhor ordem para visitar as cidades (índices 1..n) saindo de 0 e voltando a 0: exata até 8 cidades, depois vizinho mais próximo + 2-opt
+function melhorOrdem(D) {
+  const n = D.length - 1, idx = Array.from({ length: n }, (_, i) => i + 1);
+  const custo = (o) => o.reduce((t, v, i) => t + D[i ? o[i - 1] : 0][v], 0) + D[o[o.length - 1]][0];
+  if (n <= 8) {
+    let melhor = idx.slice(), mc = custo(melhor);
+    const perm = (a, k) => { if (k === a.length) { const c = custo(a); if (c < mc) { mc = c; melhor = a.slice(); } return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; perm(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
+    perm(idx.slice(), 0); return melhor;
+  }
+  const o = [], livre = new Set(idx); let at = 0;
+  while (livre.size) { let b = null; for (const v of livre) if (b == null || D[at][v] < D[at][b]) b = v; o.push(b); livre.delete(b); at = b; }
+  for (let mudou = true; mudou;) { mudou = false; for (let i = 0; i < n - 1; i++) for (let j = i + 1; j < n; j++) { const t = o.slice(0, i).concat(o.slice(i, j + 1).reverse(), o.slice(j + 1)); if (custo(t) + 1e-9 < custo(o)) { o.splice(0, n, ...t); mudou = true; } } }
+  return o;
+}
+// reduz a linha da rota para no máximo N pontos (para guardar no banco e desenhar o mapa)
+function simplificar(pts, max) {
+  if (pts.length <= max) return pts.map((p) => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]);
+  const passo = (pts.length - 1) / (max - 1);
+  return Array.from({ length: max }, (_, i) => pts[Math.round(i * passo)]).map((p) => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]);
+}
 // complemento: pedido extra depois do adiantamento aprovado; só o Neidson aprova (não passa pelo supervisor)
 const valorComp = (c) => (c.status === 'aprovado' ? c.dir_valor ?? c.total : 0);
-const lerComp = (c) => ({ ...c, valor_final: c.dir_valor ?? c.total });
+const lerComp = (c) => ({ ...c, cliente: lerJson(c.cliente), valor_final: c.dir_valor ?? c.total });
 const podeComplemento = (a) => a && a.status === 'aprovado' && a.semana >= somaDias(semanaAlvo(), -7); // semana em andamento ou a próxima
 async function compsDe(db, adiantIds) {
   if (!adiantIds.length) return [];
@@ -905,7 +960,10 @@ async function rota(req, env, partes) {
     const freq = new Map();
     rows.forEach((r, i) => r.cidades.forEach((c) => { const k = c.trim(); if (k) freq.set(k, (freq.get(k) || 0) + 1 + (rows.length - i) / 1000); }));
     const ultima = rows.find((r) => r.semana < semana && r.cidades.length);
+    const pt = await db.prepare('SELECT partida FROM tecnicos WHERE id=?').bind(user.id).first();
+    const ultPreco = rows.find((r) => r.preco_litro > 0);
     return json({ semana, prazo: prazoSemana(semana), hoje: hojeBR(), fora: hojeBR() > prazoSemana(semana), gm: !tec || tec.papel === 'GM', direto: !!(tec && tec.eh_supervisor),
+      rota_ativa: !!env.ORS_KEY, km_por_litro: KM_POR_LITRO, partida: pt ? lerJson(pt.partida) : null, ultimo_preco: ultPreco ? ultPreco.preco_litro : null,
       atual: rows.find((r) => r.semana === semana) || null, semanas: rows.filter((r) => r.semana !== semana).slice(0, 12),
       cidades: [...freq].sort((x, y) => y[1] - x[1]).map((x) => x[0]).slice(0, 40), ultimas_cidades: ultima ? ultima.cidades : [] });
   }
@@ -930,16 +988,30 @@ async function rota(req, env, partes) {
     if (!cidades.length) falha('Escolha ou escreva as cidades da semana.');
     const alim = dinheiro(corpo.alim, 'Alimentação'), hotel = dinheiro(corpo.hotel, 'Hotel'), outros = dinheiro(corpo.outros, 'Outros'), comb = dinheiro(corpo.comb, 'Combustível');
     const just = txt(corpo.outros_just, 300);
-    if (outros > 0 && !just) falha('Conte a justificativa de "Outros".');
+    if (outros > 0 && !just) falha('Conte o motivo de "Outros".');
+    const outrosCli = outros > 0 ? lerCliente(corpo.outros_cli, 'de "Outros" (para qual cliente é)') : null;
+    // combustível: valor estimado pela rota (km ÷ 9 × preço do litro); se o técnico mudar o valor, precisa explicar
+    const rota = corpo.rota && Number(corpo.rota.km) > 0 ? { km: Math.round(Number(corpo.rota.km) * 10) / 10, minutos: Math.round(Number(corpo.rota.minutos) || 0), partida: txt(corpo.rota.partida, 160),
+      ordem: (Array.isArray(corpo.rota.ordem) ? corpo.rota.ordem : []).map((c) => txt(c, 60)).filter(Boolean).slice(0, 30),
+      linha: Array.isArray(corpo.rota.linha) ? corpo.rota.linha.slice(0, 600).map((p) => [Math.round(Number(p[0]) * 1e5) / 1e5, Math.round(Number(p[1]) * 1e5) / 1e5]).filter((p) => isFinite(p[0]) && isFinite(p[1])) : [],
+      pontos: Array.isArray(corpo.rota.pontos) ? corpo.rota.pontos.slice(0, 32).map((p) => ({ nome: txt(p.nome, 80), lat: Number(p.lat), lng: Number(p.lng) })) : [] } : null;
+    const preco = corpo.preco_litro !== undefined && corpo.preco_litro !== '' ? dinheiro(corpo.preco_litro, 'Preço do litro') : null;
+    if (rota && comb > 0 && !(preco > 0)) falha('Informe o preço do litro do combustível.');
+    if (preco != null && (preco < 2 || preco > 20)) falha('Confira o preço do litro do combustível.');
+    const combCalc = rota && preco > 0 ? Math.round((rota.km / KM_POR_LITRO) * preco * 100) / 100 : null;
+    const combJust = txt(corpo.comb_just, 300);
+    if (env.ORS_KEY && comb > 0 && (combCalc == null || Math.abs(comb - combCalc) >= 1) && !combJust)
+      falha(combCalc == null ? 'Calcule a rota para estimar o combustível, ou explique como chegou no valor.' : `O combustível calculado pela rota é ${brl(combCalc)}. Como você mudou o valor, conte o motivo.`);
     const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
     if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
     const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
     const primeiro = !ja || !ja.enviado_em;
     const fora = primeiro ? (hojeBR() > prazoSemana(semana) ? 1 : 0) : ja.fora_prazo;
-    const vals = [status, JSON.stringify(cidades), alim, hotel, outros, outros > 0 ? just : null, comb, total, txt(corpo.obs, 300) || null, fora];
-    if (ja) await db.prepare(`UPDATE adiant SET status=?, cidades=?, alim=?, hotel=?, outros=?, outros_just=?, comb=?, total=?, obs=?, fora_prazo=?, nao_motivo=NULL, nao_txt=NULL, dev_obs=NULL,
+    const vals = [status, JSON.stringify(cidades), alim, hotel, outros, outros > 0 ? just : null, comb, total, txt(corpo.obs, 300) || null, fora,
+      outrosCli ? JSON.stringify(outrosCli) : null, rota ? JSON.stringify(rota) : null, preco, combCalc, combCalc != null && Math.abs(comb - combCalc) < 1 ? null : combJust || null];
+    if (ja) await db.prepare(`UPDATE adiant SET status=?, cidades=?, alim=?, hotel=?, outros=?, outros_just=?, comb=?, total=?, obs=?, fora_prazo=?, outros_cli=?, rota=?, preco_litro=?, comb_calc=?, comb_just=?, nao_motivo=NULL, nao_txt=NULL, dev_obs=NULL,
         sup_valor=NULL, sup_obs=NULL, sup_por=NULL, sup_em=NULL, enviado_em=COALESCE(enviado_em, datetime('now')), atualizado_em=datetime('now') WHERE id=?`).bind(...vals, ja.id).run();
-    else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
+    else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, outros_cli, rota, preco_litro, comb_calc, comb_just, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
     const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
     await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}`).run();
     await avisoPendentes(env, status === 'enviado' ? 'sup' : 'dir');
@@ -972,7 +1044,7 @@ async function rota(req, env, partes) {
     }
     const compPend = (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
     return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
-      pode: { conferir: papel === 'supervisor', aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' } });
+      pode: { conferir: papel === 'supervisor', aprovar_sup: papel === 'supervisor', eu_tec: user.t === 'sup' ? user.id : null, aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
   }
   // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
   if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
@@ -985,6 +1057,43 @@ async function rota(req, env, partes) {
     return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem, comp_aprovar: cp.n || 0, comp_valor: cp.v || 0,
       aprovados: w.aprovados || 0, valor_aprovado: w.valor_aprovado || 0, faltam: Math.max(0, (nt.n || 0) - (w.respostas || 0)) });
   }
+  // ---- rota do combustível (OpenRouteService; a chave fica no segredo ORS_KEY do Cloudflare) ----
+  if (r0 === 'rota' && r1 === 'buscar' && m === 'GET') {
+    exigir(user, 'tecnico');
+    if (!env.ORS_KEY) falha('O cálculo de rota ainda não foi configurado.');
+    const q = txt(url.searchParams.get('q'), 120);
+    if (q.length < 3) return json([]);
+    const r = await orsGet(env, '/geocode/autocomplete', { text: q, 'boundary.country': 'BR', size: 6 });
+    return json((r.features || []).map((f) => ({ nome: f.properties.label, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] })));
+  }
+  if (r0 === 'rota' && r1 === 'calcular' && m === 'POST') {
+    exigir(user, 'tecnico');
+    if (!env.ORS_KEY) falha('O cálculo de rota ainda não foi configurado.');
+    const p0 = corpo.partida || {};
+    if (!isFinite(Number(p0.lat)) || !isFinite(Number(p0.lng)) || !txt(p0.nome, 160)) falha('Escolha o ponto de partida.');
+    const cids = (Array.isArray(corpo.cidades) ? corpo.cidades : []).map((c) => txt(c, 60)).filter(Boolean).slice(0, 12);
+    if (!cids.length) falha('Marque as cidades da semana.');
+    if ((Array.isArray(corpo.cidades) ? corpo.cidades.length : 0) > 12) falha('A rota calcula até 12 cidades por semana.');
+    const pts = [];
+    for (const c of cids) pts.push({ nome: c, ...(await coordCidade(env, c)) });
+    const falhou = pts.filter((x) => x.lat == null);
+    if (falhou.length) falha(`Não encontrei no mapa: ${falhou.map((x) => x.nome).join(', ')}. Confira o nome (ex.: "Londrina - PR").`);
+    const partida = { nome: txt(p0.nome, 160), lat: Number(p0.lat), lng: Number(p0.lng) };
+    await db.prepare('UPDATE tecnicos SET partida=? WHERE id=?').bind(JSON.stringify(partida), user.id).run(); // fica salvo para as próximas semanas
+    // menor rota: matriz de distâncias e a melhor ordem saindo e voltando para a partida
+    const locs = [partida, ...pts].map((x) => [x.lng, x.lat]);
+    const mtx = await orsPost(env, '/v2/matrix/driving-car', { locations: locs, metrics: ['distance'], units: 'km' });
+    const D = mtx.distances;
+    if (!Array.isArray(D) || D.some((l) => l.some((v) => v == null))) falha('Não encontrei estrada entre alguma das cidades. Confira as cidades.');
+    const ordem = melhorOrdem(D);
+    const seq = [partida, ...ordem.map((i) => pts[i - 1]), partida];
+    const dir = await orsPost(env, '/v2/directions/driving-car/geojson', { coordinates: seq.map((x) => [x.lng, x.lat]), radiuses: seq.map(() => -1) });
+    const f = dir.features && dir.features[0];
+    if (!f) falha('Não consegui calcular a rota agora. Tente de novo.');
+    const linha = simplificar(f.geometry.coordinates.map((c) => [c[1], c[0]]), 500);
+    return json({ km: Math.round(f.properties.summary.distance / 100) / 10, minutos: Math.round(f.properties.summary.duration / 60),
+      ordem: ordem.map((i) => pts[i - 1].nome), pontos: seq.slice(0, -1), partida: partida.nome, linha, km_por_litro: KM_POR_LITRO });
+  }
   // ---- complemento do adiantamento ----
   if (r0 === 'adiant' && r1 && r2 === 'complemento' && m === 'POST') {
     exigir(user, 'tecnico');
@@ -995,11 +1104,12 @@ async function rota(req, env, partes) {
     const rdv = dinheiro(corpo.rdv, 'RDV'), comb = dinheiro(corpo.comb, 'Combustível'), motivo = txt(corpo.motivo, 400);
     if (!(rdv + comb > 0)) falha('Informe o valor do RDV ou do combustível.');
     if (!motivo || motivo.length < 5) falha('Conte o motivo do complemento.');
+    const cli = lerCliente(corpo.cliente, 'que vai atender com o complemento');
     const total = Math.round((rdv + comb) * 100) / 100, quem = `Téc. ${user.nome}`;
-    const r = await db.prepare('INSERT INTO adiant_comp (adiant_id, tecnico_id, semana, rdv, comb, total, motivo) VALUES (?,?,?,?,?,?,?)').bind(a.id, user.id, a.semana, rdv, comb, total, motivo).run();
-    await histAdiant(db, a.id, quem, 'Pediu complemento', `${brl(total)} — ${motivo}`).run();
+    const r = await db.prepare('INSERT INTO adiant_comp (adiant_id, tecnico_id, semana, rdv, comb, total, motivo, cliente) VALUES (?,?,?,?,?,?,?,?)').bind(a.id, user.id, a.semana, rdv, comb, total, motivo, JSON.stringify(cli)).run();
+    await histAdiant(db, a.id, quem, 'Pediu complemento', `${brl(total)} — ${cli.nome}: ${motivo}`).run();
     const tec = await db.prepare('SELECT nome FROM tecnicos WHERE id=?').bind(user.id).first();
-    await notificar(env, 'dir_complemento', ['dir:Neidson'], { titulo: `Complemento: ${(tec ? tec.nome : 'técnico').split(' ')[0]} pediu ${brl(total)}`, corpo: motivo, url: '/painel.html?ir=adiant' });
+    await notificar(env, 'dir_complemento', ['dir:Neidson'], { titulo: `Complemento: ${(tec ? tec.nome : 'técnico').split(' ')[0]} pediu ${brl(total)}`, corpo: `${cli.nome}: ${motivo}`, url: '/painel.html?ir=adiant' });
     return json({ ok: true, id: r.meta.last_row_id });
   }
   if (r0 === 'complemento' && r1 && r2 === 'acao' && m === 'POST') {
@@ -1096,16 +1206,17 @@ async function rota(req, env, partes) {
     const papel = exigir(user, 'supervisor', 'diretor');
     const semana = corpo.semana;
     if (!segundaValida(semana)) falha('Semana inválida.');
-    const conferir = corpo.acao === 'conferir';
-    if (conferir ? papel !== 'supervisor' : !ehNeidson(user)) falha(conferir ? 'Só o supervisor confere.' : 'Só o Neidson aprova os adiantamentos.', 403);
-    const de = conferir ? 'enviado' : 'conferido';
-    const rows = (await db.prepare('SELECT id FROM adiant WHERE semana=? AND status=?').bind(semana, de).all()).results;
+    const supAprova = corpo.acao === 'aprovar_sup', conferir = corpo.acao === 'conferir';
+    if (conferir || supAprova ? papel !== 'supervisor' : !ehNeidson(user)) falha(conferir || supAprova ? 'Só o supervisor confere.' : 'Só o Neidson aprova os adiantamentos.', 403);
+    const de = conferir || supAprova ? 'enviado' : 'conferido';
+    const rows = (await db.prepare('SELECT id FROM adiant WHERE semana=? AND status=? AND tecnico_id<>?').bind(semana, de, supAprova && user.t === 'sup' ? user.id : -1).all()).results;
     if (!rows.length) falha(conferir ? 'Nenhum pedido para conferir nesta semana.' : 'Nenhum pedido para aprovar nesta semana.');
     const quem = nomeDeQuem(user);
     await db.batch(rows.flatMap((r) => [
-      conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
+      supAprova ? db.prepare("UPDATE adiant SET status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, quem, r.id)
+      : conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
         : db.prepare("UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='conferido'").bind(quem, r.id),
-      histAdiant(db, r.id, quem, conferir ? 'Conferiu' : 'Aprovou', '(todos de uma vez)')]));
+      histAdiant(db, r.id, quem, conferir ? 'Conferiu e mandou ao Neidson' : 'Aprovou', '(todos de uma vez)')]));
     if (conferir) await avisoPendentes(env, 'dir');
     else {
       const ts = (await db.prepare(`SELECT tecnico_id, total, sup_valor, dir_valor FROM adiant WHERE id IN (${rows.map(() => '?').join(',')})`).bind(...rows.map((r) => r.id)).all()).results;
@@ -1127,14 +1238,25 @@ async function rota(req, env, partes) {
     const a = await db.prepare('SELECT * FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
     if (!a) falha('Pedido não encontrado.', 404);
     const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
-    const sup = ['conferir', 'ajustar_sup', 'devolver'].includes(acao), dir = ['aprovar', 'ajustar_dir', 'recusar'].includes(acao);
+    const sup = ['conferir', 'ajustar_sup', 'devolver', 'aprovar_sup'].includes(acao), dir = ['aprovar', 'ajustar_dir', 'recusar'].includes(acao);
     if (!sup && !dir) falha('Ação desconhecida.');
     if (sup && papel !== 'supervisor') falha('Só o supervisor confere os adiantamentos.', 403);
+    if (acao === 'aprovar_sup' && user.t === 'sup' && a.tecnico_id === user.id) falha('O seu próprio adiantamento é aprovado pelo Neidson.', 403);
     if (dir && !ehNeidson(user)) falha('Só o Neidson aprova os adiantamentos.', 403);
     if (sup && a.status !== 'enviado') falha('Este pedido não está esperando conferência.');
     if (dir && a.status !== 'conferido') falha('Este pedido não está esperando aprovação.');
     let sql, args, det = '';
     if (acao === 'conferir') { sql = "status='conferido', sup_por=?, sup_em=datetime('now')"; args = [quem]; }
+    else if (acao === 'aprovar_sup') { // o supervisor viu que está tudo certo e aprova direto (com ou sem ajuste)
+      const temAj = corpo.valor !== undefined && corpo.valor !== null && corpo.valor !== '';
+      if (temAj) {
+        const v = dinheiro(corpo.valor, 'valor');
+        if (!(v > 0)) falha('Informe o novo valor.');
+        if (!obs) falha('Conte o motivo do ajuste.');
+        det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
+        sql = "status='aprovado', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem, quem];
+      } else { sql = "status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [quem, quem]; det = brl(valorFinal(a)); }
+    }
     else if (acao === 'ajustar_sup' || acao === 'ajustar_dir') {
       const v = dinheiro(corpo.valor, 'valor');
       if (!(v > 0)) falha('Informe o novo valor.');
@@ -1148,10 +1270,12 @@ async function rota(req, env, partes) {
     } else if (acao === 'aprovar') { sql = "status='aprovado', dir_por=?, dir_em=datetime('now')"; args = [quem]; det = brl(valorFinal(a)); }
     else { if (!obs) falha('Conte o motivo da recusa.'); sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; }
     await db.batch([db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=?`).bind(...args, a.id),
-      histAdiant(db, a.id, quem, { conferir: 'Conferiu', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
+      histAdiant(db, a.id, quem, { conferir: 'Conferiu e mandou ao Neidson', aprovar_sup: corpo.valor ? 'Aprovou com ajuste' : 'Aprovou', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
     // aviso no celular do técnico
     const sem = `${a.semana.slice(8, 10)}/${a.semana.slice(5, 7)}`;
+    const vSup = corpo.valor ? dinheiro(corpo.valor, 'valor') : valorFinal(a);
     const msgT = { devolver: ['Seu adiantamento voltou para corrigir', obs], aprovar: ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`],
+      aprovar_sup: [corpo.valor ? 'Seu adiantamento foi aprovado com ajuste' : 'Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(vSup)}${corpo.valor ? ' — ' + obs : ''}`],
       ajustar_dir: ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`], recusar: ['Seu adiantamento foi recusado', obs] }[acao];
     if (acao === 'conferir' || acao === 'ajustar_sup') await avisoPendentes(env, 'dir');
     if (msgT) await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
