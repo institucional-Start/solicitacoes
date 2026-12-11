@@ -661,6 +661,19 @@ function stAdHTML(a, fora) {
   const aj = a && a.status === 'aprovado' && ajustado(a) ? ' com ajuste' : a && a.status === 'conferido' && a.sup_valor != null ? ' · ajustado' : '';
   return `<span class="st-ad ${c}">${r}${aj}</span>${a && a.status === 'nao_precisa' ? ` <span class="sub">${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}</span>` : ''}${a && a.fora_prazo ? ' <span class="st-ad s-fora">Fora do prazo</span>' : ''}`;
 }
+// complementos do adiantamento (pedido extra depois de aprovado; só o Neidson aprova)
+const ST_COMP = { enviado: ['Com o Neidson', 's-conf'], aprovado: ['Aprovado', 's-apr'], recusado: ['Recusado', 's-rec'] };
+function compsHTML(comps, { acoes = false, excluir = false } = {}) {
+  if (!comps || !comps.length) return '';
+  return `<div class="ad-comps">${comps.map((c) => `<div class="ad-comp" data-cid="${c.id}">
+      <div class="cp-cab"><b>Complemento</b><span class="sub">${esc(diaMes(String(c.criado_em).slice(0, 10)))}</span><span class="st-ad ${ST_COMP[c.status][1]}">${c.status === 'aprovado' && c.dir_valor != null ? 'Aprovado com ajuste' : ST_COMP[c.status][0]}</span></div>
+      <div class="vals"><span>RDV <b>${reais(c.rdv)}</b></span><span>Combustível <b>${reais(c.comb)}</b></span><span>Total <b>${reais(c.total)}</b></span></div>
+      <p class="mot"><b>Motivo:</b> ${esc(c.motivo)}</p>
+      ${c.dir_obs ? `<p class="mot ${c.status === 'recusado' ? 'rec' : 'aj'}"><b>${c.status === 'recusado' ? 'Motivo da recusa' : `Ajuste do Neidson: ${reais(c.dir_valor)}`}:</b> ${esc(c.dir_obs)}</p>` : ''}
+      ${acoes && c.status === 'enviado' ? `<div class="acoes"><button class="pilula verde peq" data-cac="aprovar" data-cid="${c.id}">✓ Aprovar ${reais(c.total)}</button><button class="pilula clara peq" data-cac="ajustar" data-cid="${c.id}">Ajustar</button><button class="pilula contorno peq" data-cac="recusar" data-cid="${c.id}">Recusar</button></div>` : ''}
+      ${excluir ? `<button class="link-sub ad-cexc" data-cexc="${c.id}">Excluir complemento</button>` : ''}</div>`).join('')}</div>`;
+}
+const compsAprovados = (comps) => (comps || []).filter((c) => c.status === 'aprovado').reduce((t, c) => t + (c.valor_final || 0), 0);
 function rdvHTML(a) {
   if (!a || a.status === 'nao_precisa' || a.total == null) return '';
   return `<div class="ad-rdv"><div><span>Alimentação</span><b>${reais(a.alim)}</b></div><div><span>Hotel</span><b>${reais(a.hotel)}</b></div>
@@ -721,7 +734,7 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
       }).join('')}</div>
       ${f.grupo ? painelGrupoHist(d, f.grupo, fora) : ''}
       <p class="sub ht-nota">Quantidades somadas no período. A média é entre os ${d.n_tecnicos} técnicos que fizeram pedidos no período. Recusados e cancelados não entram nas contas.${nRep ? ` <b class="urgente">${nRep} ${nRep === 1 ? 'item repetido' : 'itens repetidos'}.</b>` : ''}${f.grupo ? ` <button type="button" class="link-sub" data-hg="">Ver tudo</button>` : ''}</p>
-      ${(d.adiant || []).length && !f.grupo ? `<div class="ht-ad"><h4>Adiantamentos Onfly</h4>${d.adiant.map((x) => `<div class="ht-ad-l"><span class="d">Semana ${diaMes(x.semana)}</span><span class="c">${esc((x.cidades || []).join(', ') || '—')}</span><span class="v">${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}</span><span class="s">${stAdHTML(x)}</span></div>`).join('')}</div>` : ''}
+      ${(d.adiant || []).length && !f.grupo ? `<div class="ht-ad"><h4>Adiantamentos Onfly</h4>${d.adiant.map((x) => `<div class="ht-ad-l"><span class="d">Semana ${diaMes(x.semana)}</span><span class="c">${esc((x.cidades || []).join(', ') || '—')}</span><span class="v">${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}${compsAprovados(x.comps) ? `<small class="sub" style="display:block">+ ${reais(compsAprovados(x.comps))} compl.</small>` : ''}</span><span class="s">${stAdHTML(x)}${(x.comps || []).some((c) => c.status === 'enviado') ? '<span class="tag-comp pend">complemento pendente</span>' : ''}</span></div>`).join('')}</div>` : ''}
       <div class="ht-lista">${f.grupo ? '' : lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
         <div class="ht-l ${x.repetido && !fora(x) ? 'rep' : ''} ${fora(x) ? 'fora' : ''}" data-hp="${x.sid}" role="button" tabindex="0">
           <span class="d">${fmtData(x.criado_em)}</span><span class="p tab">#${x.sid}</span>

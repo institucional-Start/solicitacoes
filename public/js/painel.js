@@ -31,7 +31,7 @@ function ITENS() {
     ...(eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }] : [{ id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]), { id: '__sair', rot: 'Sair', soMenu: eu.t === 'sup' },
   ];
   if (ehDiretor()) return [
-    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? contAdiant.aprovar || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' },
+    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? (contAdiant.aprovar || 0) + (contAdiant.comp_aprovar || 0) || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' },
     { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
     { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
     { id: '__sair', rot: 'Sair' },
@@ -409,18 +409,20 @@ async function telaVisao() {
 }
 // diretoria: o que espera o diretor, separado entre amostras e adiantamentos
 function tituloDiretoria(apr) {
-  const ad = ehNeidson() ? contAdiant.aprovar || 0 : 0;
-  const p = [apr ? `${apr} ${apr === 1 ? 'pedido' : 'pedidos'}` : '', ad ? `${ad} ${ad === 1 ? 'adiantamento' : 'adiantamentos'}` : ''].filter(Boolean);
-  return p.length ? `<em>${p.join(' e ')} ${apr + ad === 1 ? 'espera' : 'esperam'} você.</em>` : 'Nada para aprovar agora.';
+  const ad = ehNeidson() ? contAdiant.aprovar || 0 : 0, cp = ehNeidson() ? contAdiant.comp_aprovar || 0 : 0;
+  const p = [apr ? `${apr} ${apr === 1 ? 'pedido' : 'pedidos'}` : '', ad ? `${ad} ${ad === 1 ? 'adiantamento' : 'adiantamentos'}` : '', cp ? `${cp} ${cp === 1 ? 'complemento' : 'complementos'}` : ''].filter(Boolean);
+  const j = p.length > 1 ? p.slice(0, -1).join(', ') + ' e ' + p[p.length - 1] : p[0];
+  return p.length ? `<em>${j} ${apr + ad + cp === 1 ? 'espera' : 'esperam'} você.</em>` : 'Nada para aprovar agora.';
 }
 function portasDiretoriaHTML(apr, and) {
-  const c = contAdiant, ad = c.aprovar || 0;
+  const c = contAdiant, ad = c.aprovar || 0, cp = c.comp_aprovar || 0;
   return `<div class="portas-dir" data-r style="--y:12px;--d:350ms">
     <button class="pdir am ${apr ? 'quente' : ''}" id="porta-am"><span class="topo"><span class="ic">${ICONE_AMOSTRA}</span><span class="rot">Solicitações de amostras e materiais</span></span>
       <span class="num"><b class="tab">${apr}</b><span>${apr === 1 ? 'pedido esperando' : 'pedidos esperando'} ${ehNeidson() || eu.quem ? 'sua aprovação' : 'aprovação'}</span></span>
       <span class="rod">${and} em andamento<span class="seta">${ICONES.seta}</span></span></button>
-    <button class="pdir ad ${ehNeidson() && ad ? 'quente' : ''}" id="porta-ad"><span class="topo"><span class="ic">${ICONE_DINHEIRO}</span><span class="rot">Adiantamentos Onfly</span></span>
+    <button class="pdir ad ${ehNeidson() && (ad || cp) ? 'quente' : ''}" id="porta-ad"><span class="topo"><span class="ic">${ICONE_DINHEIRO}</span><span class="rot">Adiantamentos Onfly</span></span>
       <span class="num"><b class="tab">${ad}</b><span>${ehNeidson() ? (ad === 1 ? 'adiantamento esperando sua aprovação' : 'adiantamentos esperando sua aprovação') : (ad === 1 ? 'adiantamento esperando o Neidson' : 'adiantamentos esperando o Neidson')}</span></span>
+      ${cp ? `<span class="pdir-comp">+ ${cp} ${cp === 1 ? 'complemento' : 'complementos'} ${ehNeidson() ? 'para aprovar' : 'esperando o Neidson'} · ${reais(c.comp_valor)}</span>` : ''}
       <span class="rod">${ad ? `${reais(c.valor_aprovar)} para aprovar · ` : ''}semana de ${diaMes(c.semana || '')}: ${c.aprovados || 0} aprovados${c.faltam ? ` · ${c.faltam} sem resposta` : ''}<span class="seta">${ICONES.seta}</span></span></button>
   </div>`;
 }
@@ -960,7 +962,7 @@ let contAdiant = {}, semAdiant = '', filtroAd = '', dadosAd = null;
 // depois de conferir/aprovar, o número do menu "Adiantamentos" acompanha
 async function atualizarContMenu() {
   await carregarContAdiant();
-  const n = ehSup() ? contAdiant.conferir : ehNeidson() ? contAdiant.aprovar : 0;
+  const n = ehSup() ? contAdiant.conferir : ehNeidson() ? (contAdiant.aprovar || 0) + (contAdiant.comp_aprovar || 0) : 0;
   $$('[data-m="adiant"]').forEach((b) => { let c = $('.cont', b); if (!n) { if (c) c.remove(); return; } if (!c) { c = document.createElement('span'); c.className = 'cont'; b.appendChild(c); } c.textContent = n; });
 }
 // números do menu (o que falta conferir/aprovar): carregados antes de desenhar a tela
@@ -968,7 +970,7 @@ function carregarContAdiant() {
   if (!(ehSup() || ehDiretor() || ehEquipe())) return Promise.resolve();
   return chamar('adiant/contagem').then((c) => { contAdiant = c; }).catch(() => {});
 }
-const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['enviado', 'Com o supervisor'], ['devolvido', 'Devolvidos'], ['conferido', 'Com o Neidson'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados'], ['nao_precisa', 'Não vão precisar']];
+const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['enviado', 'Com o supervisor'], ['devolvido', 'Devolvidos'], ['conferido', 'Com o Neidson'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados'], ['nao_precisa', 'Não vão precisar'], ['comp', 'Com complemento']];
 async function telaAdiantPainel(semana) {
   if (ehDiretor() && !eu.quem) return telaQuem();
   if (semana) semAdiant = semana;
@@ -982,7 +984,7 @@ async function telaAdiantPainel(semana) {
     <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-graf" class="graf-bloco"></div><div id="ad-barra"></div>`);
   $('#ad-busca').oninput = desenharAdiant;
   graficoSemanas($('#ad-graf'));
-  if (!filtroAd) filtroAd = ehSup() ? 'enviado' : ehNeidson() ? 'conferido' : '';
+  if (!filtroAd) filtroAd = ehSup() ? 'enviado' : ehNeidson() ? (!contAdiant.aprovar && contAdiant.comp_aprovar ? 'comp' : 'conferido') : '';
   await recarregarAdiant();
 }
 async function recarregarAdiant() {
@@ -992,7 +994,9 @@ async function recarregarAdiant() {
 function desenharAdiant() {
   const d = dadosAd; if (!d || !$('#ad-lista')) return;
   const L = d.linhas, st = (l) => (l.adiant ? l.adiant.status : 'falta');
-  const n = (k) => L.filter((l) => st(l) === k).length;
+  const cps = (l) => (l.adiant && l.adiant.comps) || [], cpPend = (l) => cps(l).filter((c) => c.status === 'enviado').length;
+  const bate = (l, k) => (k === 'comp' ? cps(l).length > 0 : st(l) === k);
+  const n = (k) => L.filter((l) => bate(l, k)).length;
   const soma = (f) => L.filter(f).reduce((a, l) => a + (l.adiant.valor_final || 0), 0);
   // semana: anterior / atual / próxima
   $('#ad-sem').innerHTML = `<button class="chip" data-s="${somaDiasISO(d.semana, -7)}">← ${diaMes(somaDiasISO(d.semana, -7))}</button><span class="chip ativo">Semana de ${diaMes(d.semana)}</span>${d.semana < d.alvo ? `<button class="chip" data-s="${somaDiasISO(d.semana, 7)}">${diaMes(somaDiasISO(d.semana, 7))} →</button>` : ''}`;
@@ -1006,12 +1010,15 @@ function desenharAdiant() {
     ['aprovado', 'Aprovados', n('aprovado'), 'vd'],
     ['nao_precisa', 'Não vão precisar', n('nao_precisa'), ''],
   ].map(([f, r, v, c]) => `<button type="button" class="ad-k ${c} ${filtroAd === f ? 'ativo' : ''}" data-f="${f}"><span>${r}</span><b>${v}</b></button>`).join('')
-    + `<div class="ad-k tot"><span>Total aprovado · ${esc(prazoTxt)}</span><b>${reais(soma((l) => st(l) === 'aprovado'))}</b><small>Pedido em análise: ${reais(soma((l) => ['enviado', 'conferido', 'devolvido'].includes(st(l))))}</small></div>`;
+    + (ehSup() ? '' : `<button type="button" class="ad-k ${ehNeidson() && L.some(cpPend) ? 'dest' : ''} ${filtroAd === 'comp' ? 'ativo' : ''}" data-f="comp"><span>Complementos${L.some(cpPend) ? ' · para aprovar' : ''}</span><b>${L.reduce((t, l) => t + cps(l).length, 0)}</b></button>`)
+    + `<div class="ad-k tot"><span>Total aprovado · ${esc(prazoTxt)}</span><b>${reais(soma((l) => st(l) === 'aprovado'))}</b><small>Pedido em análise: ${reais(soma((l) => ['enviado', 'conferido', 'devolvido'].includes(st(l))))}${L.some((l) => compsAprovados(cps(l))) ? ` · complementos aprovados: ${reais(L.reduce((t, l) => t + compsAprovados(cps(l)), 0))}` : ''}</small></div>`
+    + (() => { const out = (d.comp_pendentes || []).filter((x) => x.semana !== d.semana); return out.length ? `<div class="ad-comp-out">Complementos esperando o Neidson em outras semanas: ${out.map((x) => `<button class="chip" data-s="${x.semana}">${x.n} na semana de ${diaMes(x.semana)}</button>`).join(' ')}</div>` : ''; })();
+  $$('#ad-kp [data-s]').forEach((b) => (b.onclick = () => { semAdiant = b.dataset.s; filtroAd = 'comp'; recarregarAdiant(); }));
   $$('#ad-kp [data-f]').forEach((b) => (b.onclick = () => { filtroAd = filtroAd === b.dataset.f ? '' : b.dataset.f; desenharAdiant(); }));
-  $('#ad-filtros').innerHTML = FILTROS_AD.map(([f, r]) => `<button class="chip ${filtroAd === f ? 'ativo' : ''}" data-f="${f}">${r}${f ? ` <span class="n">${n(f)}</span>` : ''}</button>`).join('');
+  $('#ad-filtros').innerHTML = FILTROS_AD.filter(([f]) => f !== 'comp' || !ehSup()).map(([f, r]) => `<button class="chip ${filtroAd === f ? 'ativo' : ''}" data-f="${f}">${r}${f ? ` <span class="n">${n(f)}</span>` : ''}</button>`).join('');
   $$('#ad-filtros [data-f]').forEach((b) => (b.onclick = () => { filtroAd = b.dataset.f; desenharAdiant(); }));
   const q = norm($('#ad-busca').value);
-  const lista = L.filter((l) => (!filtroAd || st(l) === filtroAd) && (!q || norm([l.tecnico.nome, l.tecnico.cidade, ...((l.adiant && l.adiant.cidades) || [])].join(' ')).includes(q)));
+  const lista = L.filter((l) => (!filtroAd || bate(l, filtroAd)) && (!q || norm([l.tecnico.nome, l.tecnico.cidade, ...((l.adiant && l.adiant.cidades) || [])].join(' ')).includes(q)));
   const ordem = { enviado: 0, conferido: 1, devolvido: 2, falta: 3, aprovado: 4, recusado: 5, nao_precisa: 6 };
   lista.sort((a, b) => ordem[st(a)] - ordem[st(b)] || a.tecnico.nome.localeCompare(b.tecnico.nome));
   const dif = (l) => { const a = l.adiant; if (!a || a.status === 'nao_precisa' || l.anterior == null) return ''; const v = a.valor_final, p = l.anterior; if (!p) return ''; const x = Math.round(((v - p) / p) * 100); return x ? `<span class="ad-dif ${x > 0 ? 'mais' : 'menos'}">${x > 0 ? '+' : ''}${x}%</span>` : '<span class="ad-dif">=</span>'; };
@@ -1031,7 +1038,7 @@ function desenharAdiant() {
         <span class="n">${tem ? reaisCurto(a.comb) : ''}</span>
         <span class="n"><b>${tem ? reaisCurto(a.total) : ''}</b>${tem && ajustado(a) ? `<small class="ad-aj">→ ${reaisCurto(a.valor_final)}</small>` : ''}</span>
         <span class="n">${l.anterior != null ? reaisCurto(l.anterior) : '<span class="sub">—</span>'} ${dif(l)}</span>
-        <span class="s">${stAdHTML(a)}</span>
+        <span class="s">${stAdHTML(a)}${cps(l).length ? `<span class="tag-comp ${cpPend(l) ? 'pend' : ''}">${cpPend(l) ? `${cpPend(l)} complemento para aprovar` : `+ ${cps(l).length === 1 ? 'complemento' : cps(l).length + ' complementos'}`}</span>` : ''}</span>
         <span class="a">${acoes(l)}</span></div>`; }).join('')
     : '<p class="sub" style="padding:1rem 0">Nenhum técnico nesta situação.</p>';
   // barra de ação em lote
@@ -1083,6 +1090,7 @@ function abrirAdiant(tid, foco) {
     ${a && a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
     ${a && a.obs ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(a.obs)}</p>` : ''}
     ${a && a.status !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
+    ${a && a.comps && a.comps.length ? `<span class="rot-campo">Complementos <small class="sub">(só o Neidson aprova; o supervisor não vê)</small></span>${compsHTML(a.comps, { acoes: d.pode.aprovar, excluir: papel() === 'admin' })}` : ''}
     <div class="ad-cmp"><div><span>Semana passada</span><b>${l.anterior != null ? reais(l.anterior) : '—'}</b></div><div><span>Média das últimas 4 aprovadas</span><b>${l.media4 != null ? reais(l.media4) : '—'}</b></div></div>
     ${podeSup || podeDir ? `<div class="ad-acao">
       <div class="tabs-mini" id="ad-modo">${podeSup ? '<button type="button" data-m="ok" class="ativo">✓ Conferido</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="dev">Devolver</button>'
@@ -1092,6 +1100,12 @@ function abrirAdiant(tid, foco) {
     ${a && a.hist && a.hist.length ? `<span class="rot-campo" style="margin-top:1.25rem">Histórico</span>${histAdHTML(a.hist)}` : ''}
     ${a && papel() === 'admin' ? '<div class="acoes" style="margin-top:1.5rem;justify-content:flex-end"><button class="pilula vermelha peq" id="ad-exc">Excluir este adiantamento</button></div>' : ''}`, { sobr: 'Adiantamento Onfly' });
   $('#ad-hist', c).onclick = () => abrirHistTec(t.id);
+  $$('[data-cac]', c).forEach((b) => (b.onclick = () => decidirComplemento(a.comps.find((x) => x.id === +b.dataset.cid), b.dataset.cac, t)));
+  $$('[data-cexc]', c).forEach((b) => (b.onclick = async () => {
+    const cp = a.comps.find((x) => x.id === +b.dataset.cexc);
+    if (!(await confirmar(`Excluir o complemento de ${reais(cp.total)} de <b>${esc(t.nome)}</b>? Não dá para desfazer.`, { titulo: 'Excluir complemento', ok: 'Excluir', perigo: true }))) return;
+    try { await chamar('complemento/' + cp.id, { metodo: 'DELETE' }); toast('Complemento excluído.', 'ok'); fecharModal(); recarregarAdiant(); } catch (e) { tratarErro(e); }
+  }));
   const exc = $('#ad-exc', c);
   if (exc) exc.onclick = async () => {
     if (!(await confirmar(`Excluir de vez o adiantamento de <b>${esc(t.nome)}</b> da semana de ${diaMes(d.semana)}${a.status !== 'nao_precisa' ? ` (${reais(a.valor_final)})` : ''}? Some também o histórico dele e não dá para desfazer. O técnico volta a aparecer como "falta responder".`, { titulo: 'Excluir adiantamento', ok: 'Excluir', perigo: true }))) return;
@@ -1116,6 +1130,27 @@ function abrirAdiant(tid, foco) {
     if (modo === 'aj') { const v = lerReais($('#ad-v', c).value); if (!(v > 0)) return toast('Informe o novo valor.', 'erro'); corpo.valor = v; }
     const b = e.currentTarget; b.disabled = true;
     try { await chamar(`adiant/${a.id}/acao`, { metodo: 'POST', corpo }); toast({ conferir: 'Conferido. Foi para o Neidson.', ajustar_sup: 'Conferido com ajuste.', devolver: 'Devolvido para o técnico.', aprovar: 'Aprovado.', ajustar_dir: 'Aprovado com ajuste.', recusar: 'Recusado.' }[acao], 'ok'); fecharModal(); recarregarAdiant(); }
+    catch (er) { b.disabled = false; tratarErro(er); }
+  };
+}
+// Neidson decide um complemento: aprovar direto, ou ajustar/recusar com motivo
+async function decidirComplemento(cp, acao, t) {
+  if (!cp) return;
+  if (acao === 'aprovar') {
+    if (!(await confirmar(`Aprovar o complemento de <b>${reais(cp.total)}</b> para ${esc(t.nome)}?<br><span class="sub">${esc(cp.motivo)}</span>`, { titulo: 'Aprovar complemento', ok: 'Aprovar' }))) return;
+    try { await chamar(`complemento/${cp.id}/acao`, { metodo: 'POST', corpo: { acao } }); toast('Complemento aprovado.', 'ok'); fecharModal(); recarregarAdiant(); } catch (e) { tratarErro(e); }
+    return;
+  }
+  const c = abrirModal(acao === 'ajustar' ? 'Ajustar complemento' : 'Recusar complemento', `<p class="sub">${esc(t.nome)} pediu <b>${reais(cp.total)}</b>: ${esc(cp.motivo)}</p>
+    ${acao === 'ajustar' ? `<label>Novo valor</label><input type="text" id="cc-v" inputmode="decimal" value="${String(cp.total).replace('.', ',')}">` : ''}
+    <label>${acao === 'ajustar' ? 'Motivo do ajuste' : 'Motivo da recusa'} *</label><textarea id="cc-o" rows="3" maxlength="300"></textarea>
+    <div class="acoes">${pilula(acao === 'ajustar' ? 'Aprovar com ajuste' : 'Recusar', { id: 'cc-ok', cls: acao === 'ajustar' ? 'escura' : 'vermelha' })}</div>`, { peq: true, sobr: 'Complemento' });
+  $('#cc-ok', c).onclick = async (e) => {
+    const corpo = { acao, obs: $('#cc-o', c).value };
+    if (acao === 'ajustar') { corpo.valor = lerReais($('#cc-v', c).value); if (!(corpo.valor > 0)) return toast('Informe o novo valor.', 'erro'); }
+    if (!corpo.obs.trim()) return toast('Conte o motivo.', 'erro');
+    const b = e.currentTarget; b.disabled = true;
+    try { await chamar(`complemento/${cp.id}/acao`, { metodo: 'POST', corpo }); toast(acao === 'ajustar' ? 'Complemento aprovado com ajuste.' : 'Complemento recusado.', 'ok'); fecharModal(); recarregarAdiant(); }
     catch (er) { b.disabled = false; tratarErro(er); }
   };
 }
@@ -1163,30 +1198,32 @@ async function graficoSemanas(box) {
   const cel = box.clientWidth < 560, W = cel ? 360 : 640, H = cel ? 220 : 230, rotV = (v) => (cel ? milCurto(v).replace('R$ ', '').replace(' mil', 'k') : milCurto(v)), pe = 34, pt = 26, ch = H - pe - pt, bw = W / S.length, y = (v) => pt + ch - (v / max) * ch;
   const pts = S.map((x, i) => `${(i + 0.5) * bw},${y(x.antes)}`).join(' ');
   const tot = S.reduce((a, x) => a + x.valor, 0), totA = S.reduce((a, x) => a + x.antes, 0), dif = totA ? Math.round(((tot - totA) / totA) * 100) : null;
-  box.innerHTML = `<div class="graf-topo"><div><h3>Adiantamento aprovado por semana</h3><p class="sub">Últimas ${S.length} semanas. A linha tracejada é o valor de 4 semanas antes, para comparar com o mês anterior.</p></div>
+  box.innerHTML = `<div class="graf-topo"><div><h3>Adiantamento aprovado por semana</h3><p class="sub">Últimas ${S.length} semanas${d.com_comp ? ', com os complementos aprovados' : ''}. A linha tracejada é o valor de 4 semanas antes, para comparar com o mês anterior.</p></div>
       <div class="graf-res"><b>${reais(tot)}</b><small>${dif == null ? 'nas últimas 8 semanas' : `${dif > 0 ? '+' : ''}${dif}% em relação às 8 semanas anteriores`}</small></div></div>
     <svg class="graf-sv" viewBox="0 0 ${W} ${H}" role="img" aria-label="Adiantamento aprovado por semana">
       ${[0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" class="g-grade"/>`).join('')}
       <line x1="0" x2="${W}" y1="${pt + ch}" y2="${pt + ch}" class="g-base"/>
       ${S.map((x, i) => { const h = Math.max(x.valor ? 2 : 0, (x.valor / max) * ch), at = x.semana === d.atual;
-        return `<g><title>Semana de ${diaMes(x.semana)}: ${reais(x.valor)} (${x.qtd} ${x.qtd === 1 ? 'técnico' : 'técnicos'}) · 4 semanas antes (${diaMes(x.semana_antes)}): ${reais(x.antes)}</title>
+        return `<g><title>Semana de ${diaMes(x.semana)}: ${reais(x.valor)}${x.comp ? ` (complementos: ${reais(x.comp)})` : ''} (${x.qtd} ${x.qtd === 1 ? 'técnico' : 'técnicos'}) · 4 semanas antes (${diaMes(x.semana_antes)}): ${reais(x.antes)}</title>
           <rect x="${i * bw + bw * 0.2}" y="${pt + ch - h}" width="${bw * 0.6}" height="${h}" rx="5" class="g-bar ${at ? 'at' : ''}"/>
+          ${x.comp ? `<rect x="${i * bw + bw * 0.2}" y="${pt + ch - h}" width="${bw * 0.6}" height="${Math.max(3, (x.comp / max) * ch)}" rx="5" class="g-bar comp"/>` : ''}
           <text x="${(i + 0.5) * bw}" y="${H - 12}" class="g-rot ${at ? 'at' : ''}">${diaMes(x.semana)}</text></g>`; }).join('')}
       <polyline points="${pts}" class="g-lin"/>${S.map((x, i) => `<circle cx="${(i + 0.5) * bw}" cy="${y(x.antes)}" r="3.5" class="g-pt"/>`).join('')}
       ${S.map((x, i) => (x.valor ? `<text x="${(i + 0.5) * bw}" y="${pt + ch - Math.max(2, (x.valor / max) * ch) - 6}" class="g-val">${rotV(x.valor)}</text>` : '')).join('')}
     </svg>
-    <div class="graf-leg"><span><i class="q"></i>Aprovado na semana</span><span><i class="l"></i>4 semanas antes</span>${S[S.length - 1].valor ? '<span><i class="q at"></i>Semana que está sendo pedida</span>' : ''}</div>`;
+    <div class="graf-leg"><span><i class="q"></i>Aprovado na semana</span>${S.some((x) => x.comp) ? '<span><i class="q comp"></i>Complementos</span>' : ''}<span><i class="l"></i>4 semanas antes</span>${S[S.length - 1].valor ? '<span><i class="q at"></i>Semana que está sendo pedida</span>' : ''}</div>`;
 }
 // 2) Técnicos em relação à média da equipe + relatório do mês
-const METRICAS_RM = [['adiant', 'Adiantamento (R$)'], ['amostra', 'Amostras'], ['ferramenta', 'Ferramentas'], ['brinde', 'Brindes']];
-let rmMes = '', rmMet = 'adiant';
+const METRICAS_RM = [['adiant_total', 'Adiantamento (R$)'], ['amostra', 'Amostras'], ['ferramenta', 'Ferramentas'], ['brinde', 'Brindes']];
+let rmMes = '', rmMet = 'adiant_total';
 async function resumoMes(box, abrirTec) {
   if (!box) return;
   box.innerHTML = '<p class="sub">Carregando o resumo do mês…</p>';
   let d; try { d = await chamar('equipe/resumo' + (rmMes ? '?mes=' + rmMes : '')); } catch (e) { box.innerHTML = ''; return; }
   rmMes = d.mes;
-  const fmt = (k, v) => (k === 'adiant' ? reais(v) : String(v).replace('.', ','));
-  const curto = (k, v) => (k === 'adiant' ? milCurto(v) : String(v).replace('.', ','));
+  const ehR = (k) => ['adiant', 'comp', 'adiant_total'].includes(k);
+  const fmt = (k, v) => (ehR(k) ? reais(v) : String(v).replace('.', ','));
+  const curto = (k, v) => (ehR(k) ? milCurto(v) : String(v).replace('.', ','));
   const desenhar = () => {
     const k = rmMet, L = [...d.linhas].sort((a, b) => b[k] - a[k] || a.nome.localeCompare(b.nome)), med = d.media[k], max = Math.max(1, med, ...L.map((l) => l[k]));
     const acima = L.filter((l) => l[k] > med).length;
@@ -1198,19 +1235,19 @@ async function resumoMes(box, abrirTec) {
           <span class="rm-n">${esc(l.nome)}</span><span class="rm-trilho"><i class="${l[k] > med ? 'acima' : ''}" style="width:${(l[k] / max) * 100}%"></i></span><span class="rm-v">${curto(k, l[k])}</span></button>`).join('')}
         <span class="rm-med" aria-hidden="true"><em>média ${curto(k, med)}</em></span></div>` : `<p class="sub" style="padding:1rem 0">Nada de ${METRICAS_RM.find((x) => x[0] === k)[1].toLowerCase()} em ${mesTxt(d.mes)}.</p>`}
       <details class="rm-rel"><summary>Relatório do mês por técnico</summary>
-        <p class="sub">Adiantamento em R$ (semanas aprovadas que começam no mês). Os pedidos aparecem em quantidade, sem preço. Pedidos recusados e cancelados não contam.</p>
-        <div class="rm-tab"><table><thead><tr><th>Técnico</th><th>Adiantamento</th><th>Semanas</th><th>Pedidos</th><th>Amostras</th><th>Ferramentas</th><th>Brindes</th><th>Peças</th><th>EPI e camisetas</th><th>Banners e adesivos</th></tr></thead>
-        <tbody>${[...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome)).map((l) => `<tr><td>${esc(l.nome)}</td><td>${reais(l.adiant)}</td>${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, l[c])}</td>`).join('')}</tr>`).join('')}</tbody>
-        <tfoot><tr><td>Total</td><td>${reais(d.total.adiant)}</td>${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, d.total[c])}</td>`).join('')}</tr>
-        <tr class="med"><td>Média por técnico</td><td>${reais(d.media.adiant)}</td>${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, d.media[c])}</td>`).join('')}</tr></tfoot></table></div>
+        <p class="sub">Adiantamento em R$ (semanas aprovadas que começam no mês)${d.com_comp ? ', complementos aprovados à parte' : ''}. Os pedidos aparecem em quantidade, sem preço. Pedidos recusados e cancelados não contam.</p>
+        <div class="rm-tab"><table><thead><tr><th>Técnico</th><th>Adiantamento</th>${d.com_comp ? '<th>Complemento</th><th>Total</th>' : ''}<th>Semanas</th><th>Pedidos</th><th>Amostras</th><th>Ferramentas</th><th>Brindes</th><th>Peças</th><th>EPI e camisetas</th><th>Banners e adesivos</th></tr></thead>
+        <tbody>${[...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome)).map((l) => `<tr><td>${esc(l.nome)}</td><td>${reais(l.adiant)}</td>${d.com_comp ? `<td>${reais(l.comp)}${l.comp_n > 1 ? ` <small class="sub">(${l.comp_n})</small>` : ''}</td><td><b>${reais(l.adiant_total)}</b></td>` : ''}${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, l[c])}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tfoot><tr><td>Total</td><td>${reais(d.total.adiant)}</td>${d.com_comp ? `<td>${reais(d.total.comp)}</td><td>${reais(d.total.adiant_total)}</td>` : ''}${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, d.total[c])}</td>`).join('')}</tr>
+        <tr class="med"><td>Média por técnico</td><td>${reais(d.media.adiant)}</td>${d.com_comp ? `<td>${reais(d.media.comp)}</td><td>${reais(d.media.adiant_total)}</td>` : ''}${['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => `<td>${fmt(c, d.media[c])}</td>`).join('')}</tr></tfoot></table></div>
         <div class="acoes"><button class="pilula contorno peq" id="rm-csv">Baixar planilha (CSV)</button></div></details>`;
     $$('[data-m]', box).forEach((b) => (b.onclick = () => { rmMes = somaMes(d.mes, +b.dataset.m); resumoMes(box, abrirTec); }));
     $$('[data-k]', box).forEach((b) => (b.onclick = () => { rmMet = b.dataset.k; desenhar(); }));
     $$('[data-t]', box).forEach((b) => (b.onclick = () => abrirTec(+b.dataset.t)));
     $('#rm-csv', box).onclick = () => {
-      const cab = ['Técnico', 'Adiantamento (R$)', 'Semanas', 'Pedidos', 'Amostras', 'Ferramentas', 'Brindes', 'Peças', 'EPI e camisetas', 'Banners e adesivos'];
+      const cab = ['Técnico', 'Adiantamento (R$)', ...(d.com_comp ? ['Complemento (R$)', 'Total adiantamento + complemento (R$)'] : []), 'Semanas', 'Pedidos', 'Amostras', 'Ferramentas', 'Brindes', 'Peças', 'EPI e camisetas', 'Banners e adesivos'];
       const num = (v) => String(v).replace('.', ',');
-      const lin = [...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome)).map((l) => [l.nome, num(l.adiant.toFixed(2)), ...['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => num(l[c]))]);
+      const lin = [...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome)).map((l) => [l.nome, num(l.adiant.toFixed(2)), ...(d.com_comp ? [num(l.comp.toFixed(2)), num(l.adiant_total.toFixed(2))] : []), ...['semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'].map((c) => num(l[c]))]);
       const csv = '﻿' + [cab, ...lin].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const a = Object.assign(document.createElement('a'), { href: url, download: `relatorio_tecnicos_${d.mes}.csv` }); document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);

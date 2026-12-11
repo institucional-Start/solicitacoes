@@ -1352,3 +1352,22 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .ht-tit2{font-size:1.15rem;font-weight:600;margin:1.75rem 0 .75rem}
 .g-val{paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
 @media (max-width:640px){.graf-res{text-align:left}.graf-topo{gap:.5rem}}
+/* complemento do adiantamento */
+.g-bar.comp{fill:#7b93c4}.graf-leg i.comp{background:#7b93c4}
+.ad-comps{display:grid;gap:.6rem;margin:.75rem 0}
+.ad-comp{border:1px solid var(--line);border-radius:1rem;padding:.8rem .95rem;background:#fff}
+.ad-comp .cp-cab{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.ad-comp .cp-cab .st-ad{margin-left:auto}
+.ad-comp .vals{display:flex;gap:1rem;flex-wrap:wrap;margin-top:.45rem;font-size:.85rem;color:rgba(17,17,17,.65)}.ad-comp .vals b{color:var(--fg);font-weight:600;margin-left:.2rem}
+.ad-comp .mot{font-size:.85rem;margin-top:.4rem}.ad-comp .mot.rec{color:var(--vermelho)}.ad-comp .mot.aj{color:#8a6a00}
+.ad-comp .acoes{margin-top:.6rem}.ad-cexc{font-size:.8rem;color:var(--vermelho);margin-top:.4rem;padding:0}
+.ad-andamento{margin:1.25rem 0 .5rem;border-radius:1.25rem;padding:1rem 1.1rem;background:#fff;box-shadow:0 0 0 1px var(--line);display:grid;gap:.6rem}
+.ad-andamento .t b{display:block;font-size:1.05rem;font-weight:600}.ad-andamento .t small{color:rgba(17,17,17,.6);font-size:.85rem}
+.ad-andamento>.pilula{justify-self:start}.ad-andamento .ad-comps{margin:0}
+.ad-pcomp{margin-top:.25rem}
+.ad-onfly-forte{margin:.9rem 0;border-radius:1rem;padding:.9rem 1rem;background:rgba(245,197,24,.16);border:1px solid rgba(217,173,0,.45)}
+.ad-onfly-forte b{display:block}.ad-onfly-forte p{font-size:.88rem;margin-top:.2rem}
+.tag-comp{display:inline-block;margin-left:.35rem;font-size:.72rem;padding:.15rem .5rem;border-radius:9999px;background:#e8edf7;color:var(--ink);white-space:nowrap}
+.tag-comp.pend{background:var(--amarelo);color:#111;font-weight:600}
+.ad-comp-out{grid-column:1/-1;font-size:.85rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;color:rgba(17,17,17,.7)}
+.pdir-comp{display:block;font-size:.82rem;color:var(--amarelo);margin:-.35rem 0 .5rem}
+@media (min-width:1101px){.ad-kp:has(.ad-k[data-f="comp"]){grid-template-columns:repeat(7,1fr) 1.5fr}}

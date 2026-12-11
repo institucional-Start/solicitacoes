@@ -524,13 +524,15 @@ async function telaAdiantTec(editar) {
     <span class="sobr" style="margin-top:1.25rem">Adiantamento Onfly</span>
     <h1 class="h2" style="margin:.35rem 0 .3rem">Semana de ${diaMes(M.semana)}</h1>
     <p class="sub">Segunda ${diaMes(M.semana)} a sexta ${diaMes(somaDiasISO(M.semana, 4))} · ${!a || a.status === 'devolvido' ? (d > 0 ? `enviar até <b>quarta, ${pz}</b>` : d === 0 ? `<b class="urgente">o prazo é hoje (quarta, ${pz})</b>` : `<b class="urgente">o prazo foi quarta, ${pz}: vai como fora do prazo</b>`) : `prazo: quarta, ${pz}`}</p>
+    ${compAndamentoHTML(M)}
     <div id="ad-corpo"></div>
     ${M.semanas.length ? `<span class="rot-campo" style="margin-top:2.25rem">Suas últimas semanas</span><div class="ad-sems">${M.semanas.map((x, i) => `
       <details class="ad-semana"><summary><span class="d">Semana de ${diaMes(x.semana)}</span><span class="s">${stAdHTML(x)}</span><b>${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}</b></summary>
-        ${x.cidades.length ? `<p class="sub" style="margin:.5rem 0 0">${esc(x.cidades.join(', '))}</p>` : ''}${x.status !== 'nao_precisa' ? rdvHTML(x) : ''}${x.dir_obs && x.status === 'recusado' ? `<p class="sub"><b>Motivo:</b> ${esc(x.dir_obs)}</p>` : ''}</details>`).join('')}</div>` : ''}
+        ${x.cidades.length ? `<p class="sub" style="margin:.5rem 0 0">${esc(x.cidades.join(', '))}</p>` : ''}${x.status !== 'nao_precisa' ? rdvHTML(x) : ''}${x.dir_obs && x.status === 'recusado' ? `<p class="sub"><b>Motivo:</b> ${esc(x.dir_obs)}</p>` : ''}${compsHTML(x.comps)}</details>`).join('')}</div>` : ''}
   </div>`;
   finalizar('adiant');
   $('#ad-volta').onclick = telaInicio;
+  $$('[data-pcomp]').forEach((b) => (b.onclick = () => pedirComplemento([M.atual, ...M.semanas].find((x) => x && x.id === +b.dataset.pcomp))));
   const corpo = $('#ad-corpo');
   if (formAberto) return formAdiantTec(corpo, a);
   // pedido já enviado: mostra a situação
@@ -542,9 +544,44 @@ async function telaAdiantTec(editar) {
     ${a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
     ${st !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
     ${['enviado', 'conferido', 'aprovado'].includes(st) ? '<p class="sub ad-onfly">Lembre de solicitar também na <b>Onfly</b>.</p>' : ''}
+    ${st === 'aprovado' ? compsHTML(a.comps) + (a.pode_comp ? `<button class="pilula clara peq ad-pcomp" data-pcomp="${a.id}">+ Pedir complemento desta semana</button>` : '') : ''}
     <div class="acoes">${st === 'enviado' ? pilula('Alterar pedido', { id: 'ad-alt', cls: 'escura' }) + '<button class="pilula contorno" id="ad-nao">Não vou precisar nesta semana</button>' : st === 'nao_precisa' ? pilula('Vou precisar: preencher agora', { id: 'ad-alt', cls: 'escura' }) : ''}</div>`;
   const alt = $('#ad-alt'); if (alt) alt.onclick = () => telaAdiantTec(true);
   const nao = $('#ad-nao'); if (nao) nao.onclick = naoVouPrecisar;
+}
+// semana em andamento já aprovada: mostra os complementos e o botão de pedir mais
+function compAndamentoHTML(M) {
+  const x = M.semanas.find((s2) => s2.semana === somaDiasISO(M.semana, -7) && s2.status === 'aprovado');
+  if (!x) return '';
+  return `<div class="ad-andamento"><div class="t"><span class="sobr">Semana em andamento</span><b>Semana de ${diaMes(x.semana)}</b>
+      <small>Aprovado: ${reais(x.valor_final)}${compsAprovados(x.comps) ? ` + complemento ${reais(compsAprovados(x.comps))}` : ''}</small></div>
+    ${x.pode_comp ? `<button class="pilula amarela peq" data-pcomp="${x.id}">+ Pedir complemento</button>` : ''}
+    ${compsHTML(x.comps)}</div>`;
+}
+// pedido de complemento: só depois do adiantamento aprovado, com motivo obrigatório; vai direto para o Neidson
+function pedirComplemento(a) {
+  if (!a) return;
+  const c = abrirModal('Pedir complemento', `<p class="sub">Semana de ${diaMes(a.semana)} · adiantamento aprovado de ${reais(a.valor_final)}. Use quando precisar de mais dinheiro nesta semana. O pedido vai direto para o <b>Neidson</b> aprovar.</p>
+    <div class="ad-lin"><span>RDV</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="cp-rdv" placeholder="0,00" autocomplete="off"></div></div>
+    <div class="ad-lin"><span>Combustível</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="cp-comb" placeholder="0,00" autocomplete="off"></div></div>
+    <div class="ad-lin tot"><span>Total do complemento</span><b id="cp-tot">R$ 0,00</b></div>
+    <label for="cp-mot">Motivo *</label><textarea id="cp-mot" rows="3" maxlength="400" placeholder="Ex.: retorno a Imperatriz, a quantidade pedida não foi suficiente"></textarea>
+    <div class="acoes">${pilula('Enviar para o Neidson', { id: 'cp-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  const tot = () => (lerReais($('#cp-rdv', c).value) || 0) + (lerReais($('#cp-comb', c).value) || 0);
+  ['#cp-rdv', '#cp-comb'].forEach((q) => ($(q, c).oninput = () => { $('#cp-tot', c).textContent = reais(tot()); }));
+  $('#cp-ok', c).onclick = async (e) => {
+    const bt = e.currentTarget;
+    if (!(tot() > 0)) return toast('Informe o valor do RDV ou do combustível.', 'erro');
+    if ($('#cp-mot', c).value.trim().length < 5) return toast('Conte o motivo do complemento.', 'erro');
+    bt.disabled = true;
+    try {
+      await api(`adiant/${a.id}/complemento`, { metodo: 'POST', token, corpo: { rdv: $('#cp-rdv', c).value, comb: $('#cp-comb', c).value, motivo: $('#cp-mot', c).value } });
+      const c2 = abrirModal('Complemento enviado', `<div class="ad-status s-conf"><b>Enviado para o Neidson</b><p>Você recebe o aviso quando ele aprovar, ajustar ou recusar.</p></div>
+        <div class="ad-onfly-forte"><b>Agora solicite também na Onfly</b><p>O complemento de ${reais(tot())} precisa ser lançado lá também.</p></div>
+        <div class="acoes">${pilula('Entendi', { id: 'cp-fim', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+      $('#cp-fim', c2).onclick = () => { fecharModal(); telaAdiantTec(); };
+    } catch (er) { bt.disabled = false; tratarErro(er); }
+  };
 }
 function formAdiantTec(corpo, a) {
   const M = ADM;

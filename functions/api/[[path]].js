@@ -251,6 +251,9 @@ async function garantirEsquema(db) {
       cidades TEXT, alim REAL, hotel REAL, outros REAL, outros_just TEXT, comb REAL, total REAL, obs TEXT, nao_motivo TEXT, nao_txt TEXT, fora_prazo INTEGER DEFAULT 0,
       enviado_em TEXT, sup_valor REAL, sup_obs TEXT, sup_por TEXT, sup_em TEXT, dev_obs TEXT, dir_valor REAL, dir_obs TEXT, dir_por TEXT, dir_em TEXT,
       criado_em TEXT NOT NULL DEFAULT (datetime('now')), atualizado_em TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (tecnico_id, semana) )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS adiant_comp ( id INTEGER PRIMARY KEY AUTOINCREMENT, adiant_id INTEGER NOT NULL, tecnico_id INTEGER NOT NULL, semana TEXT NOT NULL,
+      rdv REAL NOT NULL DEFAULT 0, comb REAL NOT NULL DEFAULT 0, total REAL NOT NULL, motivo TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'enviado',
+      dir_valor REAL, dir_obs TEXT, dir_por TEXT, dir_em TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )`),
     db.prepare(`CREATE TABLE IF NOT EXISTS adiant_hist ( id INTEGER PRIMARY KEY AUTOINCREMENT, adiant_id INTEGER NOT NULL, quem TEXT NOT NULL, acao TEXT NOT NULL, detalhe TEXT, quando TEXT NOT NULL DEFAULT (datetime('now')) )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_adiant_sem ON adiant(semana)'),
   ]);
@@ -516,7 +519,7 @@ async function enviarPush(db, v, sub, msg) {
 // tipos de aviso que o administrador pode ligar/desligar
 const PUSH_TIPOS = { tec_adiant: 'Técnico: adiantamento aprovado, ajustado, devolvido ou recusado', tec_lembrete: 'Técnico: lembrete do prazo do adiantamento (segunda, terça e quarta)',
   tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', sup_conferir: 'Supervisor: adiantamentos para conferir', dir_aprovar: 'Neidson: adiantamentos para aprovar',
-  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)' };
+  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento' };
 async function pushLigados(db) {
   const r = await db.prepare("SELECT valor FROM config WHERE chave='push_tipos'").first();
   const v = r ? lerJson(r.valor) || {} : {};
@@ -599,6 +602,14 @@ function dinheiro(v, rot) {
 const valorFinal = (a) => (a.dir_valor != null ? a.dir_valor : a.sup_valor != null ? a.sup_valor : a.total);
 const NAO_MOTIVOS = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
 const lerAdiant = (a) => (a ? { ...a, cidades: lerJson(a.cidades) || [], valor_final: a.status === 'nao_precisa' ? 0 : valorFinal(a) } : null);
+// complemento: pedido extra depois do adiantamento aprovado; só o Neidson aprova (não passa pelo supervisor)
+const valorComp = (c) => (c.status === 'aprovado' ? c.dir_valor ?? c.total : 0);
+const lerComp = (c) => ({ ...c, valor_final: c.dir_valor ?? c.total });
+const podeComplemento = (a) => a && a.status === 'aprovado' && a.semana >= somaDias(semanaAlvo(), -7); // semana em andamento ou a próxima
+async function compsDe(db, adiantIds) {
+  if (!adiantIds.length) return [];
+  return (await db.prepare(`SELECT * FROM adiant_comp WHERE adiant_id IN (${adiantIds.map(() => '?').join(',')}) ORDER BY id`).bind(...adiantIds).all()).results.map(lerComp);
+}
 const histAdiant = (db, id, quem, acao, detalhe = '') => db.prepare('INSERT INTO adiant_hist (adiant_id, quem, acao, detalhe) VALUES (?,?,?,?)').bind(id, quem, acao, detalhe || null);
 const ehNeidson = (user) => user && user.papel === 'diretor' && user.quem === 'Neidson';
 const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -889,7 +900,8 @@ async function rota(req, env, partes) {
     const rows = (await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? ORDER BY semana DESC LIMIT 40').bind(user.id).all()).results.map(lerAdiant);
     const ids = rows.map((r) => r.id);
     const hist = ids.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).bind(...ids).all()).results : [];
-    rows.forEach((r) => { r.hist = hist.filter((h) => h.adiant_id === r.id); });
+    const comps = await compsDe(db, ids);
+    rows.forEach((r) => { r.hist = hist.filter((h) => h.adiant_id === r.id); r.comps = comps.filter((c) => c.adiant_id === r.id); r.pode_comp = podeComplemento(r); });
     const freq = new Map();
     rows.forEach((r, i) => r.cidades.forEach((c) => { const k = c.trim(); if (k) freq.set(k, (freq.get(k) || 0) + 1 + (rows.length - i) / 1000); }));
     const ultima = rows.find((r) => r.semana < semana && r.cidades.length);
@@ -944,9 +956,11 @@ async function rota(req, env, partes) {
       db.prepare("SELECT tecnico_id, semana, status, total, sup_valor, dir_valor FROM adiant WHERE semana < ? AND semana >= ? AND status IN ('aprovado','nao_precisa')").bind(semana, somaDias(semana, -28)),
     ]);
     const hs = ad.results.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ad.results.map(() => '?').join(',')}) ORDER BY id`).bind(...ad.results.map((a) => a.id)).all()).results : [];
+    const cps = papel === 'supervisor' ? [] : await compsDe(db, ad.results.map((a) => a.id)); // o supervisor não vê complementos
+    if (papel === 'supervisor') for (let i = hs.length - 1; i >= 0; i--) if (/complemento/i.test(hs[i].acao)) hs.splice(i, 1);
     const linhas = tc.results.map((t) => {
       const a = lerAdiant(ad.results.find((x) => x.tecnico_id === t.id));
-      if (a) a.hist = hs.filter((h) => h.adiant_id === a.id);
+      if (a) { a.hist = hs.filter((h) => h.adiant_id === a.id); a.comps = cps.filter((c) => c.adiant_id === a.id); }
       const ants = an.results.filter((x) => x.tecnico_id === t.id && x.status === 'aprovado');
       const pass = an.results.find((x) => x.tecnico_id === t.id && x.semana === somaDias(semana, -7));
       return { tecnico: t, adiant: a, anterior: pass ? (pass.status === 'nao_precisa' ? 0 : valorFinal(pass)) : null,
@@ -957,7 +971,8 @@ async function rota(req, env, partes) {
       const t = await db.prepare('SELECT id, cod, nome, cidade, regiao, eh_supervisor FROM tecnicos WHERE id=?').bind(a.tecnico_id).first();
       if (t) linhas.push({ tecnico: t, adiant: { ...lerAdiant(a), hist: hs.filter((h) => h.adiant_id === a.id) }, anterior: null, media4: null });
     }
-    return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas,
+    const compPend = papel === 'supervisor' ? [] : (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
+    return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
       pode: { conferir: papel === 'supervisor', aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' } });
   }
   // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
@@ -967,22 +982,74 @@ async function rota(req, env, partes) {
     const sem = semanaAlvo();
     const w = await db.prepare("SELECT SUM(status='aprovado') aprovados, SUM(CASE WHEN status='aprovado' THEN COALESCE(dir_valor, sup_valor, total) ELSE 0 END) valor_aprovado, COUNT(*) respostas FROM adiant WHERE semana=?").bind(sem).first();
     const nt = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM'").first();
-    return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem,
+    const cp = papelDe(user) === 'supervisor' ? { n: 0, v: 0 } : await db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM adiant_comp WHERE status='enviado'").first();
+    return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem, comp_aprovar: cp.n || 0, comp_valor: cp.v || 0,
       aprovados: w.aprovados || 0, valor_aprovado: w.valor_aprovado || 0, faltam: Math.max(0, (nt.n || 0) - (w.respostas || 0)) });
+  }
+  // ---- complemento do adiantamento ----
+  if (r0 === 'adiant' && r1 && r2 === 'complemento' && m === 'POST') {
+    exigir(user, 'tecnico');
+    const a = await db.prepare('SELECT * FROM adiant WHERE id=? AND tecnico_id=?').bind(parseInt(r1, 10) || 0, user.id).first();
+    if (!a) falha('Adiantamento não encontrado.', 404);
+    if (a.status !== 'aprovado') falha('O complemento só pode ser pedido depois que o adiantamento da semana for aprovado.');
+    if (!podeComplemento(a)) falha('O complemento só pode ser pedido para a semana em andamento ou a próxima.');
+    const rdv = dinheiro(corpo.rdv, 'RDV'), comb = dinheiro(corpo.comb, 'Combustível'), motivo = txt(corpo.motivo, 400);
+    if (!(rdv + comb > 0)) falha('Informe o valor do RDV ou do combustível.');
+    if (!motivo || motivo.length < 5) falha('Conte o motivo do complemento.');
+    const total = Math.round((rdv + comb) * 100) / 100, quem = `Téc. ${user.nome}`;
+    const r = await db.prepare('INSERT INTO adiant_comp (adiant_id, tecnico_id, semana, rdv, comb, total, motivo) VALUES (?,?,?,?,?,?,?)').bind(a.id, user.id, a.semana, rdv, comb, total, motivo).run();
+    await histAdiant(db, a.id, quem, 'Pediu complemento', `${brl(total)} — ${motivo}`).run();
+    const tec = await db.prepare('SELECT nome FROM tecnicos WHERE id=?').bind(user.id).first();
+    await notificar(env, 'dir_complemento', ['dir:Neidson'], { titulo: `Complemento: ${(tec ? tec.nome : 'técnico').split(' ')[0]} pediu ${brl(total)}`, corpo: motivo, url: '/painel.html?ir=adiant' });
+    return json({ ok: true, id: r.meta.last_row_id });
+  }
+  if (r0 === 'complemento' && r1 && r2 === 'acao' && m === 'POST') {
+    exigir(user, 'diretor');
+    if (!ehNeidson(user)) falha('Só o Neidson aprova os complementos.', 403);
+    const c = await db.prepare('SELECT * FROM adiant_comp WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!c) falha('Complemento não encontrado.', 404);
+    if (c.status !== 'enviado') falha('Este complemento já foi decidido.');
+    const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
+    let sql, args, det, msg;
+    if (acao === 'aprovar') { sql = "status='aprovado'"; args = []; det = brl(c.total); msg = ['Seu complemento foi aprovado', `${brl(c.total)} — ${c.motivo}`]; }
+    else if (acao === 'ajustar') {
+      const v = dinheiro(corpo.valor, 'valor');
+      if (!(v > 0)) falha('Informe o novo valor.');
+      if (!obs) falha('Conte o motivo do ajuste.');
+      sql = "status='aprovado', dir_valor=?, dir_obs=?"; args = [v, obs]; det = `${brl(c.total)} → ${brl(v)} — ${obs}`; msg = ['Seu complemento foi aprovado com ajuste', `${brl(v)} — ${obs}`];
+    } else if (acao === 'recusar') {
+      if (!obs) falha('Conte o motivo da recusa.');
+      sql = "status='recusado', dir_obs=?"; args = [obs]; det = obs; msg = ['Seu complemento foi recusado', obs];
+    } else falha('Ação desconhecida.');
+    await db.batch([db.prepare(`UPDATE adiant_comp SET ${sql}, dir_por=?, dir_em=datetime('now') WHERE id=?`).bind(...args, quem, c.id),
+      histAdiant(db, c.adiant_id, quem, { aprovar: 'Aprovou o complemento', ajustar: 'Aprovou o complemento com ajuste', recusar: 'Recusou o complemento' }[acao], det)]);
+    await notificar(env, 'tec_adiant', [alvoTec(c.tecnico_id)], { titulo: msg[0], corpo: msg[1], url: '/?ir=adiant' });
+    return json({ ok: true });
+  }
+  if (r0 === 'complemento' && r1 && !r2 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const c = await db.prepare('SELECT * FROM adiant_comp WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!c) falha('Complemento não encontrado.', 404);
+    await db.batch([db.prepare('DELETE FROM adiant_comp WHERE id=?').bind(c.id), histAdiant(db, c.adiant_id, nomeDeQuem(user), 'Excluiu um complemento', `${brl(c.total)} — ${c.motivo}`)]);
+    return json({ ok: true });
   }
   // gráfico: valor aprovado por semana, com a linha do mês anterior (4 semanas antes) para comparar
   if (r0 === 'adiant' && r1 === 'grafico' && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const papelG = exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
     const n = Math.max(4, Math.min(26, parseInt(url.searchParams.get('semanas'), 10) || 8)), fim = semanaAlvo();
     const semanas = Array.from({ length: n + 4 }, (_, i) => somaDias(fim, -7 * (n + 3 - i)));
     const rs = (await db.prepare(`SELECT semana, COUNT(*) q, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? GROUP BY semana`).bind(semanas[0]).all()).results;
     const por = Object.fromEntries(rs.map((r) => [r.semana, r]));
-    const lin = semanas.slice(4).map((sem, i) => ({ semana: sem, valor: Math.round((por[sem] ? por[sem].v : 0) * 100) / 100, qtd: por[sem] ? por[sem].q : 0, antes: Math.round((por[semanas[i]] ? por[semanas[i]].v : 0) * 100) / 100, semana_antes: semanas[i] }));
-    return json({ semanas: lin, atual: fim });
+    // complementos aprovados entram somados (o supervisor não vê complementos)
+    const cs = papelG === 'supervisor' ? [] : (await db.prepare("SELECT semana, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? GROUP BY semana").bind(semanas[0]).all()).results;
+    const cpor = Object.fromEntries(cs.map((r) => [r.semana, r.v]));
+    const r2 = (x) => Math.round(x * 100) / 100, val = (sem) => (por[sem] ? por[sem].v : 0) + (cpor[sem] || 0);
+    const lin = semanas.slice(4).map((sem, i) => ({ semana: sem, valor: r2(val(sem)), comp: r2(cpor[sem] || 0), qtd: por[sem] ? por[sem].q : 0, antes: r2(val(semanas[i])), semana_antes: semanas[i] }));
+    return json({ semanas: lin, atual: fim, com_comp: papelG !== 'supervisor' });
   }
   // resumo do mês por técnico: adiantamento (R$) e quantidades pedidas, com a média da equipe
   if (r0 === 'equipe' && r1 === 'resumo' && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const papelR = exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
     let mes = String(url.searchParams.get('mes') || '');
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) mes = hojeBR().slice(0, 7);
     const ini = mes + '-01', prox = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 1)).toISOString().slice(0, 10);
@@ -994,15 +1061,18 @@ async function rota(req, env, partes) {
       db.prepare(`SELECT tecnico_id t, COUNT(*) n FROM solicitacoes WHERE status NOT IN ('recusado','cancelado') AND criado_em >= ? AND criado_em < ? GROUP BY t`).bind(ini, prox),
       db.prepare(`SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t`).bind(ini, prox),
     ]);
-    const lin = new Map(tecs.results.map((t) => [t.id, { id: t.id, nome: t.nome, cod: t.cod, adiant: 0, semanas: 0, pedidos: 0, amostra: 0, ferramenta: 0, brinde: 0, peca: 0, material: 0, divulgacao: 0 }]));
+    const cps = papelR === 'supervisor' ? [] : (await db.prepare("SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t").bind(ini, prox).all()).results;
+    const lin = new Map(tecs.results.map((t) => [t.id, { id: t.id, nome: t.nome, cod: t.cod, adiant: 0, comp: 0, comp_n: 0, adiant_total: 0, semanas: 0, pedidos: 0, amostra: 0, ferramenta: 0, brinde: 0, peca: 0, material: 0, divulgacao: 0 }]));
     for (const r of its.results) { const l = lin.get(r.t); if (l && r.g in l) l[r.g] = Math.round(Number(r.q) * 100) / 100; }
     for (const r of peds.results) { const l = lin.get(r.t); if (l) l.pedidos = r.n; }
     for (const r of ads.results) { const l = lin.get(r.t); if (l) { l.adiant = Math.round(Number(r.v) * 100) / 100; l.semanas = r.n; } }
-    const linhas = [...lin.values()], campos = ['adiant', 'semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'];
+    for (const r of cps) { const l = lin.get(r.t); if (l) { l.comp = Math.round(Number(r.v) * 100) / 100; l.comp_n = r.n; } }
+    for (const l of lin.values()) l.adiant_total = Math.round((l.adiant + l.comp) * 100) / 100;
+    const linhas = [...lin.values()], campos = ['adiant', 'comp', 'comp_n', 'adiant_total', 'semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'];
     const media = Object.fromEntries(campos.map((k) => [k, linhas.length ? Math.round((linhas.reduce((a, l) => a + l[k], 0) / linhas.length) * 10) / 10 : 0]));
     const total = Object.fromEntries(campos.map((k) => [k, Math.round(linhas.reduce((a, l) => a + l[k], 0) * 100) / 100]));
     const pm = (await db.prepare("SELECT MIN(d) d FROM (SELECT MIN(criado_em) d FROM solicitacoes UNION ALL SELECT MIN(semana) d FROM adiant)").first()).d;
-    return json({ mes, linhas, media, total, primeiro_mes: (pm || hojeBR()).slice(0, 7), mes_atual: hojeBR().slice(0, 7) });
+    return json({ mes, linhas, media, total, com_comp: papelR !== 'supervisor', primeiro_mes: (pm || hojeBR()).slice(0, 7), mes_atual: hojeBR().slice(0, 7) });
   }
   // equipe marca férias/atestado/folga para quem avisou por fora
   if (r0 === 'adiant' && r1 === 'nao-precisa' && m === 'POST') {
@@ -1049,7 +1119,7 @@ async function rota(req, env, partes) {
     exigir(user, 'admin');
     const a = await db.prepare('SELECT id FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
     if (!a) falha('Pedido não encontrado.', 404);
-    await db.batch([db.prepare('DELETE FROM adiant_hist WHERE adiant_id=?').bind(a.id), db.prepare('DELETE FROM adiant WHERE id=?').bind(a.id)]);
+    await db.batch([db.prepare('DELETE FROM adiant_hist WHERE adiant_id=?').bind(a.id), db.prepare('DELETE FROM adiant_comp WHERE adiant_id=?').bind(a.id), db.prepare('DELETE FROM adiant WHERE id=?').bind(a.id)]);
     return json({ ok: true });
   }
   // ações num pedido: supervisor confere/ajusta/devolve; Neidson aprova/ajusta/recusa
@@ -1124,6 +1194,7 @@ async function rota(req, env, partes) {
     for (const g of Object.keys(medias)) medias[g] = n ? Math.round((medias[g] / n) * 10) / 10 : 0;
     its.results.forEach((x) => { x.repetido = lerJson(x.repetido); });
     const adi = (await db.prepare(`SELECT * FROM adiant WHERE tecnico_id=? ${dias ? 'AND semana >= ?' : ''} ORDER BY semana DESC LIMIT 60`).bind(...(dias ? [tid, somaDias(hojeBR(), -dias)] : [tid])).all()).results.map(lerAdiant);
+    if (papel !== 'supervisor') { const cps = await compsDe(db, adi.map((a) => a.id)); adi.forEach((a) => { a.comps = cps.filter((c) => c.adiant_id === a.id); }); }
     return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO, adiant: adi });
   }
   // produtos/peças que o técnico mais pede (sugestões na busca)
