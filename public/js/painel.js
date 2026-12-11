@@ -1010,12 +1010,12 @@ function desenharAdiant() {
     ['aprovado', 'Aprovados', n('aprovado'), 'vd'],
     ['nao_precisa', 'Não vão precisar', n('nao_precisa'), ''],
   ].map(([f, r, v, c]) => `<button type="button" class="ad-k ${c} ${filtroAd === f ? 'ativo' : ''}" data-f="${f}"><span>${r}</span><b>${v}</b></button>`).join('')
-    + (ehSup() ? '' : `<button type="button" class="ad-k ${ehNeidson() && L.some(cpPend) ? 'dest' : ''} ${filtroAd === 'comp' ? 'ativo' : ''}" data-f="comp"><span>Complementos${L.some(cpPend) ? ' · para aprovar' : ''}</span><b>${L.reduce((t, l) => t + cps(l).length, 0)}</b></button>`)
+    + (`<button type="button" class="ad-k ${ehNeidson() && L.some(cpPend) ? 'dest' : ''} ${filtroAd === 'comp' ? 'ativo' : ''}" data-f="comp"><span>Complementos${L.some(cpPend) ? (ehNeidson() ? ' · para aprovar' : ' · com o Neidson') : ''}</span><b>${L.reduce((t, l) => t + cps(l).length, 0)}</b></button>`)
     + `<div class="ad-k tot"><span>Total aprovado · ${esc(prazoTxt)}</span><b>${reais(soma((l) => st(l) === 'aprovado'))}</b><small>Pedido em análise: ${reais(soma((l) => ['enviado', 'conferido', 'devolvido'].includes(st(l))))}${L.some((l) => compsAprovados(cps(l))) ? ` · complementos aprovados: ${reais(L.reduce((t, l) => t + compsAprovados(cps(l)), 0))}` : ''}</small></div>`
     + (() => { const out = (d.comp_pendentes || []).filter((x) => x.semana !== d.semana); return out.length ? `<div class="ad-comp-out">Complementos esperando o Neidson em outras semanas: ${out.map((x) => `<button class="chip" data-s="${x.semana}">${x.n} na semana de ${diaMes(x.semana)}</button>`).join(' ')}</div>` : ''; })();
   $$('#ad-kp [data-s]').forEach((b) => (b.onclick = () => { semAdiant = b.dataset.s; filtroAd = 'comp'; recarregarAdiant(); }));
   $$('#ad-kp [data-f]').forEach((b) => (b.onclick = () => { filtroAd = filtroAd === b.dataset.f ? '' : b.dataset.f; desenharAdiant(); }));
-  $('#ad-filtros').innerHTML = FILTROS_AD.filter(([f]) => f !== 'comp' || !ehSup()).map(([f, r]) => `<button class="chip ${filtroAd === f ? 'ativo' : ''}" data-f="${f}">${r}${f ? ` <span class="n">${n(f)}</span>` : ''}</button>`).join('');
+  $('#ad-filtros').innerHTML = FILTROS_AD.map(([f, r]) => `<button class="chip ${filtroAd === f ? 'ativo' : ''}" data-f="${f}">${r}${f ? ` <span class="n">${n(f)}</span>` : ''}</button>`).join('');
   $$('#ad-filtros [data-f]').forEach((b) => (b.onclick = () => { filtroAd = b.dataset.f; desenharAdiant(); }));
   const q = norm($('#ad-busca').value);
   const lista = L.filter((l) => (!filtroAd || bate(l, filtroAd)) && (!q || norm([l.tecnico.nome, l.tecnico.cidade, ...((l.adiant && l.adiant.cidades) || [])].join(' ')).includes(q)));
@@ -1090,7 +1090,7 @@ function abrirAdiant(tid, foco) {
     ${a && a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
     ${a && a.obs ? `<p class="sub" style="margin-top:.75rem"><b>Observação do técnico:</b> ${esc(a.obs)}</p>` : ''}
     ${a && a.status !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
-    ${a && a.comps && a.comps.length ? `<span class="rot-campo">Complementos <small class="sub">(só o Neidson aprova; o supervisor não vê)</small></span>${compsHTML(a.comps, { acoes: d.pode.aprovar, excluir: papel() === 'admin' })}` : ''}
+    ${a && a.comps && a.comps.length ? `<span class="rot-campo">Complementos <small class="sub">(só o Neidson aprova)</small></span>${compsHTML(a.comps, { acoes: d.pode.aprovar, excluir: papel() === 'admin' })}` : ''}
     <div class="ad-cmp"><div><span>Semana passada</span><b>${l.anterior != null ? reais(l.anterior) : '—'}</b></div><div><span>Média das últimas 4 aprovadas</span><b>${l.media4 != null ? reais(l.media4) : '—'}</b></div></div>
     ${podeSup || podeDir ? `<div class="ad-acao">
       <div class="tabs-mini" id="ad-modo">${podeSup ? '<button type="button" data-m="ok" class="ativo">✓ Conferido</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="dev">Devolver</button>'

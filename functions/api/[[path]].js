@@ -956,8 +956,7 @@ async function rota(req, env, partes) {
       db.prepare("SELECT tecnico_id, semana, status, total, sup_valor, dir_valor FROM adiant WHERE semana < ? AND semana >= ? AND status IN ('aprovado','nao_precisa')").bind(semana, somaDias(semana, -28)),
     ]);
     const hs = ad.results.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ad.results.map(() => '?').join(',')}) ORDER BY id`).bind(...ad.results.map((a) => a.id)).all()).results : [];
-    const cps = papel === 'supervisor' ? [] : await compsDe(db, ad.results.map((a) => a.id)); // o supervisor não vê complementos
-    if (papel === 'supervisor') for (let i = hs.length - 1; i >= 0; i--) if (/complemento/i.test(hs[i].acao)) hs.splice(i, 1);
+    const cps = await compsDe(db, ad.results.map((a) => a.id)); // todos veem os complementos; só o Neidson aprova
     const linhas = tc.results.map((t) => {
       const a = lerAdiant(ad.results.find((x) => x.tecnico_id === t.id));
       if (a) { a.hist = hs.filter((h) => h.adiant_id === a.id); a.comps = cps.filter((c) => c.adiant_id === a.id); }
@@ -971,7 +970,7 @@ async function rota(req, env, partes) {
       const t = await db.prepare('SELECT id, cod, nome, cidade, regiao, eh_supervisor FROM tecnicos WHERE id=?').bind(a.tecnico_id).first();
       if (t) linhas.push({ tecnico: t, adiant: { ...lerAdiant(a), hist: hs.filter((h) => h.adiant_id === a.id) }, anterior: null, media4: null });
     }
-    const compPend = papel === 'supervisor' ? [] : (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
+    const compPend = (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
     return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
       pode: { conferir: papel === 'supervisor', aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' } });
   }
@@ -982,7 +981,7 @@ async function rota(req, env, partes) {
     const sem = semanaAlvo();
     const w = await db.prepare("SELECT SUM(status='aprovado') aprovados, SUM(CASE WHEN status='aprovado' THEN COALESCE(dir_valor, sup_valor, total) ELSE 0 END) valor_aprovado, COUNT(*) respostas FROM adiant WHERE semana=?").bind(sem).first();
     const nt = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM'").first();
-    const cp = papelDe(user) === 'supervisor' ? { n: 0, v: 0 } : await db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM adiant_comp WHERE status='enviado'").first();
+    const cp = await db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM adiant_comp WHERE status='enviado'").first();
     return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem, comp_aprovar: cp.n || 0, comp_valor: cp.v || 0,
       aprovados: w.aprovados || 0, valor_aprovado: w.valor_aprovado || 0, faltam: Math.max(0, (nt.n || 0) - (w.respostas || 0)) });
   }
@@ -1040,12 +1039,12 @@ async function rota(req, env, partes) {
     const semanas = Array.from({ length: n + 4 }, (_, i) => somaDias(fim, -7 * (n + 3 - i)));
     const rs = (await db.prepare(`SELECT semana, COUNT(*) q, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? GROUP BY semana`).bind(semanas[0]).all()).results;
     const por = Object.fromEntries(rs.map((r) => [r.semana, r]));
-    // complementos aprovados entram somados (o supervisor não vê complementos)
-    const cs = papelG === 'supervisor' ? [] : (await db.prepare("SELECT semana, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? GROUP BY semana").bind(semanas[0]).all()).results;
+    // complementos aprovados entram somados
+    const cs = (await db.prepare("SELECT semana, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? GROUP BY semana").bind(semanas[0]).all()).results;
     const cpor = Object.fromEntries(cs.map((r) => [r.semana, r.v]));
     const r2 = (x) => Math.round(x * 100) / 100, val = (sem) => (por[sem] ? por[sem].v : 0) + (cpor[sem] || 0);
     const lin = semanas.slice(4).map((sem, i) => ({ semana: sem, valor: r2(val(sem)), comp: r2(cpor[sem] || 0), qtd: por[sem] ? por[sem].q : 0, antes: r2(val(semanas[i])), semana_antes: semanas[i] }));
-    return json({ semanas: lin, atual: fim, com_comp: papelG !== 'supervisor' });
+    return json({ semanas: lin, atual: fim, com_comp: true });
   }
   // resumo do mês por técnico: adiantamento (R$) e quantidades pedidas, com a média da equipe
   if (r0 === 'equipe' && r1 === 'resumo' && m === 'GET') {
@@ -1061,7 +1060,7 @@ async function rota(req, env, partes) {
       db.prepare(`SELECT tecnico_id t, COUNT(*) n FROM solicitacoes WHERE status NOT IN ('recusado','cancelado') AND criado_em >= ? AND criado_em < ? GROUP BY t`).bind(ini, prox),
       db.prepare(`SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t`).bind(ini, prox),
     ]);
-    const cps = papelR === 'supervisor' ? [] : (await db.prepare("SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t").bind(ini, prox).all()).results;
+    const cps = (await db.prepare("SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t").bind(ini, prox).all()).results;
     const lin = new Map(tecs.results.map((t) => [t.id, { id: t.id, nome: t.nome, cod: t.cod, adiant: 0, comp: 0, comp_n: 0, adiant_total: 0, semanas: 0, pedidos: 0, amostra: 0, ferramenta: 0, brinde: 0, peca: 0, material: 0, divulgacao: 0 }]));
     for (const r of its.results) { const l = lin.get(r.t); if (l && r.g in l) l[r.g] = Math.round(Number(r.q) * 100) / 100; }
     for (const r of peds.results) { const l = lin.get(r.t); if (l) l.pedidos = r.n; }
@@ -1072,7 +1071,7 @@ async function rota(req, env, partes) {
     const media = Object.fromEntries(campos.map((k) => [k, linhas.length ? Math.round((linhas.reduce((a, l) => a + l[k], 0) / linhas.length) * 10) / 10 : 0]));
     const total = Object.fromEntries(campos.map((k) => [k, Math.round(linhas.reduce((a, l) => a + l[k], 0) * 100) / 100]));
     const pm = (await db.prepare("SELECT MIN(d) d FROM (SELECT MIN(criado_em) d FROM solicitacoes UNION ALL SELECT MIN(semana) d FROM adiant)").first()).d;
-    return json({ mes, linhas, media, total, com_comp: papelR !== 'supervisor', primeiro_mes: (pm || hojeBR()).slice(0, 7), mes_atual: hojeBR().slice(0, 7) });
+    return json({ mes, linhas, media, total, com_comp: true, primeiro_mes: (pm || hojeBR()).slice(0, 7), mes_atual: hojeBR().slice(0, 7) });
   }
   // equipe marca férias/atestado/folga para quem avisou por fora
   if (r0 === 'adiant' && r1 === 'nao-precisa' && m === 'POST') {
@@ -1194,7 +1193,7 @@ async function rota(req, env, partes) {
     for (const g of Object.keys(medias)) medias[g] = n ? Math.round((medias[g] / n) * 10) / 10 : 0;
     its.results.forEach((x) => { x.repetido = lerJson(x.repetido); });
     const adi = (await db.prepare(`SELECT * FROM adiant WHERE tecnico_id=? ${dias ? 'AND semana >= ?' : ''} ORDER BY semana DESC LIMIT 60`).bind(...(dias ? [tid, somaDias(hojeBR(), -dias)] : [tid])).all()).results.map(lerAdiant);
-    if (papel !== 'supervisor') { const cps = await compsDe(db, adi.map((a) => a.id)); adi.forEach((a) => { a.comps = cps.filter((c) => c.adiant_id === a.id); }); }
+    { const cps = await compsDe(db, adi.map((a) => a.id)); adi.forEach((a) => { a.comps = cps.filter((c) => c.adiant_id === a.id); }); }
     return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO, adiant: adi });
   }
   // produtos/peças que o técnico mais pede (sugestões na busca)
