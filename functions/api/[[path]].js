@@ -468,18 +468,59 @@ const escH = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&':
 async function emailLigado(env) {
   try { const r = await env.DB.prepare("SELECT valor FROM config WHERE chave='email_ativo'").first(); return !!r && r.valor === '1'; } catch { return false; }
 }
-function avisarEmail(env, assunto, linhas, link, forcar = false) {
+function avisarEmail(env, assunto, conteudo, link, forcar = false) {
   if (!env.RESEND_API_KEY) return Promise.resolve({ ok: false, erro: 'sem chave' });
-  const p = (forcar ? Promise.resolve(true) : emailLigado(env)).then((ligado) => (ligado ? enviarEmail(env, assunto, linhas, link) : { ok: false, erro: 'desligado' }));
+  const p = (forcar ? Promise.resolve(true) : emailLigado(env)).then((ligado) => (ligado ? enviarEmail(env, assunto, conteudo, link) : { ok: false, erro: 'desligado' }));
   if (env.ctx && !forcar) env.ctx.esperar(p);
   return p;
 }
-function enviarEmail(env, assunto, linhas, link) {
-  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0b1633;max-width:560px">
-    <p style="font-size:16px;font-weight:bold;margin:0 0 12px">${escH(assunto)}</p>
-    ${linhas.map((l) => `<p style="margin:4px 0">${l}</p>`).join('')}
-    ${link ? `<p style="margin:18px 0"><a href="${link}" style="background:#0b1633;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">Abrir no painel</a></p>` : ''}
-    <p style="color:#888;font-size:12px;margin-top:24px">Aviso automático do site de Amostras · Start Química · Equipe Institucional</p></div>`;
+// visual do e-mail: faixa azul com a logo, quadro de informações, cliente, itens em tabela e botão (só tabelas e estilos na linha, como os clientes de e-mail exigem)
+const COR_ETQ = { amarelo: ['#f6c343', '#0b1633'], verde: ['#2fb36b', '#ffffff'], vermelho: ['#e0524a', '#ffffff'], laranja: ['#f39a3d', '#0b1633'], azul: ['#c9d3ea', '#0b1633'] };
+const ROT_E = 'padding:12px 16px;color:#6b7690;font-size:12px;text-transform:uppercase;letter-spacing:.05em;width:120px;vertical-align:top';
+const secaoE = (rot, html) => `<tr><td style="padding:16px 28px 6px">${rot ? `<div style="color:#6b7690;font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">${rot}</div>` : ''}${html}</td></tr>`;
+// código em destaque (técnico e cliente): etiqueta azul-escura com o número em negrito
+const codEmail = (cod, margem = 6) => `<span style="display:inline-block;background:#e4ebfa;color:#0b1633;border:1px solid #c9d3ea;font-size:13px;font-weight:bold;padding:3px 10px;border-radius:999px;margin-left:${margem}px;vertical-align:middle;white-space:nowrap">Cód. ${escH(cod)}</span>`;
+// cliente e itens de um pedido (e-mail de nova solicitação)
+function clienteEmailHTML(c) {
+  const cab = c.proprio ? '<div style="font-size:15px;font-weight:bold">Para uso do próprio técnico</div>'
+    : `<div style="font-size:15px;font-weight:bold">${escH(c.nome_cliente)}</div><div style="margin-top:6px">${c.sem_cadastro ? '<span style="font-size:13px;color:#6b7690">Cliente sem cadastro</span>' : codEmail(c.cod_cliente, 0)}</div>`
+      + (c.motivo ? `<div style="font-size:14px;margin-top:8px"><b>Motivo:</b> ${escH(c.motivo)}</div>` : '')
+      + (c.finalidade === 'brinde' ? `<div style="font-size:14px;margin-top:4px"><b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas</div>` : '');
+  const td = 'padding:10px 14px;border-top:1px solid #e3e8f2';
+  const itens = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e3e8f2;border-radius:12px;font-size:14px;margin-top:10px">
+    <tr style="background:#f6f8fc"><td style="padding:10px 14px;font-size:12px;color:#6b7690;width:64px">Qtd.</td><td style="padding:10px 14px;font-size:12px;color:#6b7690;width:64px">Código</td><td style="padding:10px 14px;font-size:12px;color:#6b7690">Produto</td></tr>
+    ${c.itens.map((it) => `<tr><td style="${td};font-weight:bold;white-space:nowrap">${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'}</td><td style="${td};color:#6b7690">${it.cod_produto ? escH(it.cod_produto) : '—'}</td><td style="${td}">${escH(it.descricao)}${it.repetido ? `<div style="color:#c0392b;font-size:12px;font-weight:bold;margin-top:3px">Pedido repetido${it.motivo_rep ? ': ' + escH(it.motivo_rep) : ''}</div>` : ''}</td></tr>`).join('')}</table>`;
+  return `<div style="background:#f6f8fc;border-radius:12px;padding:14px 16px">${cab}</div>${itens}`;
+}
+// conteudo: lista de linhas (formato antigo) ou { etiqueta, cor, titulo, campos: [[rótulo, html]], secoes: [[rótulo, html]], mensagens: [html], obs }
+function emailHTML(assunto, conteudo, link) {
+  const c = Array.isArray(conteudo) ? { titulo: assunto, mensagens: conteudo } : conteudo;
+  const origem = link ? new URL(link).origin : '';
+  const [fundo, letra] = COR_ETQ[c.cor] || COR_ETQ.amarelo;
+  const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(', ', ' às ');
+  const campos = (c.campos || []).filter((x) => x && x[1]);
+  return `<!doctype html><html><body style="margin:0;padding:24px 0;background:#eef1f6">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1f6"><tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:100%;background:#ffffff;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#0b1633">
+  <tr><td style="background:#0b1633;padding:20px 28px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="vertical-align:middle">${origem ? `<img src="${origem}/img/logo-start.png" alt="Start Química" height="36" style="height:36px;width:auto;display:inline-block;vertical-align:middle;border:0">` : ''}<span style="color:#f6c343;font-size:12px;font-weight:bold;letter-spacing:.08em;text-transform:uppercase;vertical-align:middle;margin-left:${origem ? '12px' : '0'}">Solicitações</span></td>
+      ${c.etiqueta ? `<td align="right" style="vertical-align:middle"><span style="display:inline-block;background:${fundo};color:${letra};font-size:12px;font-weight:bold;padding:5px 12px;border-radius:999px">${escH(c.etiqueta)}</span></td>` : ''}
+    </tr></table>
+    <div style="color:#ffffff;font-size:23px;font-weight:bold;margin-top:16px">${escH(c.titulo || assunto)}</div>
+    <div style="color:#c9d3ea;font-size:14px;margin-top:4px">${quando}</div>
+  </td></tr>
+  ${campos.length ? `<tr><td style="padding:22px 28px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e3e8f2;border-radius:12px">
+    ${campos.map(([r, v], i) => `<tr><td style="${ROT_E}${i < campos.length - 1 ? ';border-bottom:1px solid #e3e8f2' : ''}">${r}</td><td style="padding:12px 16px;font-size:15px${i < campos.length - 1 ? ';border-bottom:1px solid #e3e8f2' : ''}">${v}</td></tr>`).join('')}</table></td></tr>` : ''}
+  ${(c.mensagens || []).length ? secaoE('', `<div style="font-size:15px;line-height:1.55">${c.mensagens.map((l) => `<p style="margin:6px 0">${l}</p>`).join('')}</div>`) : ''}
+  ${(c.secoes || []).map(([r, h]) => secaoE(r, h)).join('')}
+  ${c.obs ? secaoE('', `<div style="background:#fff7e0;border:1px solid #f3dc9a;border-radius:12px;padding:12px 16px;font-size:14px;color:#5c4710">${c.obs}</div>`) : ''}
+  ${link ? `<tr><td style="padding:22px 28px 26px"><a href="${link}" style="display:inline-block;background:#0b1633;color:#ffffff;font-size:15px;font-weight:bold;padding:13px 26px;border-radius:999px;text-decoration:none">Abrir no painel →</a></td></tr>` : '<tr><td style="padding:10px"></td></tr>'}
+  <tr><td style="background:#f6f8fc;padding:14px 28px;font-size:12px;color:#8a93a8">Aviso automático do site de Solicitações · Start Química · Equipe Institucional</td></tr>
+</table></td></tr></table></body></html>`;
+}
+function enviarEmail(env, assunto, conteudo, link) {
+  const html = emailHTML(assunto, conteudo, link);
   const envio = fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ from: env.EMAIL_DE || 'Amostras Start <onboarding@resend.dev>', to: [env.EMAIL_PARA || EMAIL_PARA], subject: assunto, html }),
@@ -953,7 +994,7 @@ async function rota(req, env, partes) {
   if (r0 === 'config' && r1 === 'email' && r2 === 'teste' && m === 'POST') {
     exigir(user, 'admin');
     if (!env.RESEND_API_KEY) falha('Falta a chave RESEND_API_KEY no Cloudflare (veja o passo a passo).');
-    const r = await avisarEmail(env, 'Teste de aviso · site de Amostras', [`E-mail de teste enviado por ${escH(user.nome)}.`, 'Se chegou, os avisos estão funcionando.'], new URL(req.url).origin + '/painel.html', true);
+    const r = await avisarEmail(env, 'Teste de aviso · site de Solicitações', { etiqueta: 'Teste', cor: 'azul', titulo: 'Teste de aviso por e-mail', mensagens: [`E-mail de teste enviado por <b>${escH(user.nome)}</b>.`, 'Se chegou, os avisos estão funcionando.'] }, new URL(req.url).origin + '/painel.html', true);
     if (!r.ok) falha('O Resend não aceitou o envio: ' + String(r.erro || '').slice(0, 200));
     return json({ ok: true });
   }
@@ -1570,14 +1611,13 @@ async function rota(req, env, partes) {
       }
       {
         const link = new URL(req.url).origin + '/painel.html';
-        const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, ...(lancadoPor ? [`<b>Lançado por:</b> ${escH(lancadoPor)}`] : []), `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
-        for (const c of clientes) {
-          linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
-          if (c.finalidade === 'brinde') linhas.push(`<b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas`);
-          for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}${it.repetido ? ` <b style="color:#c0392b">(pedido repetido${it.motivo_rep ? ': ' + escH(it.motivo_rep) : ''})</b>` : ''}`);
-        }
-        if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
-        avisarEmail(env, `Nova solicitação #${id} · ${grupo.arte ? 'Adesivos' : ROT_TIPO_PED[tipo] || tipo} · ${tec.nome}`, linhas, link);
+        const rotT = grupo.arte ? 'Adesivos' : ROT_TIPO_PED[tipo] || tipo;
+        avisarEmail(env, `Nova solicitação #${id} · ${rotT} · ${tec.nome}`, {
+          etiqueta: 'Nova solicitação', cor: 'amarelo', titulo: `Pedido #${id} · ${rotT}`,
+          campos: [['Técnico', `<b>${escH(tec.nome)}</b>${tec.cod ? ` ${codEmail(tec.cod)}` : ''}`], ['Lançado por', lancadoPor ? escH(lancadoPor) : ''], ['Tipo', escH(rotT)]],
+          secoes: clientes.map((c, i) => [c.proprio ? 'Itens' : clientes.length > 1 ? `Cliente ${i + 1}` : 'Cliente e itens', clienteEmailHTML(c)]),
+          obs: txt(corpo.observacao) ? `<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}` : '',
+        }, link);
       }
       ids.push(id);
     }
@@ -1814,12 +1854,16 @@ async function rota(req, env, partes) {
     if (acao === 'aprovar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} foi aprovado`, corpo: `${ROT_TIPO_PED[s.tipo] || 'Pedido'} aprovado pela diretoria.`, url: '/?ir=pedido&id=' + id });
     if (acao === 'carregar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} saiu para entrega`, corpo: parte && s.st_cif && s.st_folder ? `A parte ${ROT_PARTE[parte]} foi liberada para o carregamento.` : 'Liberado para o carregamento.', url: '/?ir=pedido&id=' + id });
     // avisos por e-mail para a equipe Institucional
-    const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
-    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${quem}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
-    if (acao === 'recusar_modelo') avisarEmail(env, `Pedido #${id}: ajuste no modelo do adesivo`, [...base, `<b>${escH(quem)} pediu:</b> ${escH(obs)}`], link);
-    if (acao === 'recusar') avisarEmail(env, `Pedido #${id} recusado por ${quem}`, [...base, `<b>Motivo:</b> ${escH(obs)}`], link);
-    if (acao === 'contestar') avisarEmail(env, `Espelho contestado · pedido #${id}`, [...base, `<b>O técnico escreveu:</b> ${escH(obs)}`], link);
-    if (acao === 'entregar' && !corpo.completo) avisarEmail(env, `Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, [...base, corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : ''].filter(Boolean), link);
+    const link = new URL(req.url).origin + '/painel.html';
+    const camposE = [['Técnico', `<b>${escH(s.tecnico_nome)}</b>${s.tecnico_cod ? ` ${codEmail(s.tecnico_cod)}` : ''}`], ['Tipo', escH(ROT_TIPO_PED[s.tipo] || s.tipo)]];
+    const aviso = (assunto, etiqueta, cor, titulo, mensagens, extra = []) => avisarEmail(env, assunto, { etiqueta, cor, titulo, campos: [...camposE, ...extra], mensagens: mensagens.filter(Boolean) }, link);
+    if (acao === 'aprovar') aviso(`Pedido #${id} aprovado por ${quem}`, 'Aprovado', 'verde', `Pedido #${id} aprovado`,
+      [s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? '<b>Pediu o espelho impresso na mesa dele.</b>' : ''], [['Aprovado por', escH(quem)]]);
+    if (acao === 'recusar_modelo') aviso(`Pedido #${id}: ajuste no modelo do adesivo`, 'Ajuste no modelo', 'laranja', `Pedido #${id} · ajuste no modelo do adesivo`, [`<b>${escH(quem)} pediu:</b> ${escH(obs)}`]);
+    if (acao === 'recusar') aviso(`Pedido #${id} recusado por ${quem}`, 'Recusado', 'vermelho', `Pedido #${id} recusado`, [`<b>Motivo:</b> ${escH(obs)}`], [['Recusado por', escH(quem)]]);
+    if (acao === 'contestar') aviso(`Espelho contestado · pedido #${id}`, 'Espelho contestado', 'laranja', `Pedido #${id} · espelho contestado`, [`<b>O técnico escreveu:</b> ${escH(obs)}`]);
+    if (acao === 'entregar' && !corpo.completo) aviso(`Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, 'Entrega com problema', 'vermelho', `Pedido #${id} · entrega com problema (${ROT_PARTE[parte]})`,
+      [corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : '']);
     return json({ ok: true, status: novo });
   }
 
