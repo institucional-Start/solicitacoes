@@ -207,6 +207,8 @@ async function garantirEsquema(db) {
   if (!sc.includes('folder_caixas')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN folder_caixas INTEGER'));
   const migrarEtapas = !sc.includes('st_cif');
   for (const c of ['st_cif', 'st_folder', 'entrega_cif', 'entrega_folder', 'contestacao', 'fob', 'arte', 'arte_prev', 'imprimir', 'trava']) if (!sc.includes(c)) alt.push(db.prepare(`ALTER TABLE solicitacoes ADD COLUMN ${c} TEXT`));
+  if (!sc.includes('lancado_por')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN lancado_por TEXT'));
+  if (!sc.includes('lancado_por_tec')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN lancado_por_tec INTEGER'));
   if (!sc.includes('estoque_baixado')) alt.push(db.prepare('ALTER TABLE solicitacoes ADD COLUMN estoque_baixado INTEGER DEFAULT 0'));
   const cc = (await db.prepare('PRAGMA table_info(sol_clientes)').all()).results.map((c) => c.name);
   for (const c of ['cnpj', 'contato', 'telefone', 'feedback', 'brinde_ocasiao', 'brinde_porte']) if (!cc.includes(c)) alt.push(db.prepare(`ALTER TABLE sol_clientes ADD COLUMN ${c} TEXT`));
@@ -631,6 +633,8 @@ function lerCliente(c, rot) {
   return { cod: cod || null, nome };
 }
 const KM_POR_LITRO = 9; // média pedida pelo Neidson para estimar o combustível
+const MARGEM_COMB = 0.15; // margem de 15% sobre o combustível calculado (valor sugerido)
+const combSugerido = (km, preco) => Math.round((km / KM_POR_LITRO) * preco * (1 + MARGEM_COMB) * 100) / 100;
 const ORS = 'https://api.openrouteservice.org';
 async function orsResp(r) {
   if (r.status === 401 || r.status === 403) falha('A chave do serviço de mapas está inválida. Fale com o administrador.');
@@ -1023,10 +1027,10 @@ async function rota(req, env, partes) {
     const freq = new Map();
     rows.forEach((r, i) => r.cidades.forEach((c) => { const k = c.trim(); if (k) freq.set(k, (freq.get(k) || 0) + 1 + (rows.length - i) / 1000); }));
     const ultima = rows.find((r) => r.semana < semana && r.cidades.length);
-    const pt = await db.prepare('SELECT partida FROM tecnicos WHERE id=?').bind(user.id).first();
+    const pt = await db.prepare('SELECT cidade FROM tecnicos WHERE id=?').bind(user.id).first();
     const ultPreco = rows.find((r) => r.preco_litro > 0);
     return json({ semana, prazo: prazoSemana(semana), hoje: hojeBR(), fora: hojeBR() > prazoSemana(semana), gm: !tec || tec.papel === 'GM', direto: !!(tec && tec.eh_supervisor),
-      rota_ativa: !!env.ORS_KEY, km_por_litro: KM_POR_LITRO, partida: pt ? lerJson(pt.partida) : null, ultimo_preco: ultPreco ? ultPreco.preco_litro : null,
+      rota_ativa: !!env.ORS_KEY, km_por_litro: KM_POR_LITRO, margem: MARGEM_COMB, cidade_cadastro: pt ? pt.cidade || '' : '', ultimo_preco: ultPreco ? ultPreco.preco_litro : null,
       atual: rows.find((r) => r.semana === semana) || null, semanas: rows.filter((r) => r.semana !== semana).slice(0, 12),
       cidades: [...freq].sort((x, y) => y[1] - x[1]).map((x) => x[0]).slice(0, 40), ultimas_cidades: ultima ? ultima.cidades : [] });
   }
@@ -1057,14 +1061,23 @@ async function rota(req, env, partes) {
     const rota = corpo.rota && Number(corpo.rota.km) > 0 ? { km: Math.round(Number(corpo.rota.km) * 10) / 10, minutos: Math.round(Number(corpo.rota.minutos) || 0), partida: txt(corpo.rota.partida, 160),
       ordem: (Array.isArray(corpo.rota.ordem) ? corpo.rota.ordem : []).map((c) => txt(c, 60)).filter(Boolean).slice(0, 30),
       linha: Array.isArray(corpo.rota.linha) ? corpo.rota.linha.slice(0, 600).map((p) => [Math.round(Number(p[0]) * 1e5) / 1e5, Math.round(Number(p[1]) * 1e5) / 1e5]).filter((p) => isFinite(p[0]) && isFinite(p[1])) : [],
-      pontos: Array.isArray(corpo.rota.pontos) ? corpo.rota.pontos.slice(0, 32).map((p) => ({ nome: txt(p.nome, 80), lat: Number(p.lat), lng: Number(p.lng) })) : [] } : null;
+      pontos: Array.isArray(corpo.rota.pontos) ? corpo.rota.pontos.slice(0, 32).map((p) => ({ nome: txt(p.nome, 80), lat: Number(p.lat), lng: Number(p.lng) })) : [],
+      sugerida: corpo.rota.sugerida && Array.isArray(corpo.rota.sugerida.ordem) ? { ordem: corpo.rota.sugerida.ordem.map((c) => txt(c, 60)).filter(Boolean).slice(0, 30), km: Math.round(Number(corpo.rota.sugerida.km) * 10) / 10 || null } : null } : null;
+    // o técnico mudou a ordem sugerida (ex.: urgência de um cliente): precisa contar o motivo
+    if (rota) {
+      rota.alterada = !!(rota.sugerida && rota.sugerida.ordem.join('|').toUpperCase() !== rota.ordem.join('|').toUpperCase());
+      rota.ordem_just = rota.alterada ? txt(corpo.rota.ordem_just, 300) : null;
+      if (rota.alterada && !rota.ordem_just) falha('Você mudou a ordem da rota sugerida: conte o motivo (ex.: urgência no cliente X).');
+      if (!rota.alterada) delete rota.sugerida;
+      rota.margem = MARGEM_COMB; // o combustível sugerido desta rota já tem a margem
+    }
     const preco = corpo.preco_litro !== undefined && corpo.preco_litro !== '' ? dinheiro(corpo.preco_litro, 'Preço do litro') : null;
     if (rota && comb > 0 && !(preco > 0)) falha('Informe o preço do litro do combustível.');
     if (preco != null && (preco < 2 || preco > 20)) falha('Confira o preço do litro do combustível.');
-    const combCalc = rota && preco > 0 ? Math.round((rota.km / KM_POR_LITRO) * preco * 100) / 100 : null;
+    const combCalc = rota && preco > 0 ? combSugerido(rota.km, preco) : null;
     const combJust = txt(corpo.comb_just, 300);
     if (env.ORS_KEY && comb > 0 && (combCalc == null || Math.abs(comb - combCalc) >= 1) && !combJust)
-      falha(combCalc == null ? 'Calcule a rota para estimar o combustível, ou explique como chegou no valor.' : `O combustível calculado pela rota é ${brl(combCalc)}. Como você mudou o valor, conte o motivo.`);
+      falha(combCalc == null ? 'Calcule a rota para estimar o combustível, ou explique como chegou no valor.' : `O combustível sugerido pela rota é ${brl(combCalc)}. Como você mudou o valor, conte o motivo.`);
     const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
     if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
     const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
@@ -1076,7 +1089,7 @@ async function rota(req, env, partes) {
         sup_valor=NULL, sup_obs=NULL, sup_por=NULL, sup_em=NULL, enviado_em=COALESCE(enviado_em, datetime('now')), atualizado_em=datetime('now') WHERE id=?`).bind(...vals, ja.id).run();
     else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, outros_cli, rota, preco_litro, comb_calc, comb_just, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
     const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
-    await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}`).run();
+    await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}${rota && rota.alterada ? ' · rota alterada: ' + rota.ordem_just : ''}`).run();
     await avisoPendentes(env, status === 'enviado' ? 'sup' : 'dir');
     return json({ ok: true, status });
   }
@@ -1132,8 +1145,8 @@ async function rota(req, env, partes) {
   if (r0 === 'rota' && r1 === 'calcular' && m === 'POST') {
     exigir(user, 'tecnico');
     if (!env.ORS_KEY) falha('O cálculo de rota ainda não foi configurado.');
-    const p0 = corpo.partida || {};
-    if (!isFinite(Number(p0.lat)) || !isFinite(Number(p0.lng)) || !txt(p0.nome, 160)) falha('Escolha o ponto de partida.');
+    const partNome = txt(typeof corpo.partida === 'string' ? corpo.partida : corpo.partida && corpo.partida.nome, 80);
+    if (!partNome) falha('Informe a cidade de partida.');
     const cids = (Array.isArray(corpo.cidades) ? corpo.cidades : []).map((c) => txt(c, 60)).filter(Boolean).slice(0, 12);
     if (!cids.length) falha('Marque as cidades da semana.');
     if ((Array.isArray(corpo.cidades) ? corpo.cidades.length : 0) > 12) falha('A rota calcula até 12 cidades por semana.');
@@ -1141,21 +1154,33 @@ async function rota(req, env, partes) {
     for (const c of cids) pts.push({ nome: c, ...(await coordCidade(env, c)) });
     const falhou = pts.filter((x) => x.lat == null);
     if (falhou.length) falha(`Não encontrei no mapa: ${falhou.map((x) => x.nome).join(', ')}. Confira o nome (ex.: "Londrina - PR").`);
-    const partida = { nome: txt(p0.nome, 160), lat: Number(p0.lat), lng: Number(p0.lng) };
-    await db.prepare('UPDATE tecnicos SET partida=? WHERE id=?').bind(JSON.stringify(partida), user.id).run(); // fica salvo para as próximas semanas
+    // partida: a cidade do cadastro do técnico, ou outra cidade só nesta semana (não fica salva)
+    const pc = await coordCidade(env, partNome);
+    if (pc.lat == null) falha(`Não encontrei a cidade de partida no mapa: ${partNome}. Confira o nome (ex.: "Campestre - MG").`);
+    const partida = { nome: partNome, lat: pc.lat, lng: pc.lng };
     // menor rota: matriz de distâncias e a melhor ordem saindo e voltando para a partida
     const locs = [partida, ...pts].map((x) => [x.lng, x.lat]);
     const mtx = await orsPost(env, '/v2/matrix/driving-car', { locations: locs, metrics: ['distance'], units: 'km' });
     const D = mtx.distances;
     if (!Array.isArray(D) || D.some((l) => l.some((v) => v == null))) falha('Não encontrei estrada entre alguma das cidades. Confira as cidades.');
-    const ordem = melhorOrdem(D);
+    const melhor = melhorOrdem(D);
+    const kmDe = (o) => Math.round((o.reduce((t, v, i) => t + D[i ? o[i - 1] : 0][v], 0) + D[o[o.length - 1]][0]) * 10) / 10;
+    // ordem escolhida pelo técnico (urgência): precisa ter as mesmas cidades
+    let ordem = melhor;
+    if (Array.isArray(corpo.ordem) && corpo.ordem.length) {
+      const nomes = corpo.ordem.map((c) => String(c || '').toUpperCase());
+      const esc = nomes.map((n) => pts.findIndex((x) => x.nome.toUpperCase() === n) + 1);
+      if (esc.length !== pts.length || esc.some((i) => i < 1) || new Set(esc).size !== pts.length) falha('A ordem escolhida não bate com as cidades marcadas. Calcule a rota de novo.');
+      ordem = esc;
+    }
     const seq = [partida, ...ordem.map((i) => pts[i - 1]), partida];
     const dir = await orsPost(env, '/v2/directions/driving-car/geojson', { coordinates: seq.map((x) => [x.lng, x.lat]), radiuses: seq.map(() => -1) });
     const f = dir.features && dir.features[0];
     if (!f) falha('Não consegui calcular a rota agora. Tente de novo.');
     const linha = simplificar(f.geometry.coordinates.map((c) => [c[1], c[0]]), 500);
     return json({ km: Math.round(f.properties.summary.distance / 100) / 10, minutos: Math.round(f.properties.summary.duration / 60),
-      ordem: ordem.map((i) => pts[i - 1].nome), pontos: seq.slice(0, -1), partida: partida.nome, linha, km_por_litro: KM_POR_LITRO });
+      ordem: ordem.map((i) => pts[i - 1].nome), pontos: seq.slice(0, -1), partida: partida.nome, linha, km_por_litro: KM_POR_LITRO, margem: MARGEM_COMB,
+      sugerida: { ordem: melhor.map((i) => pts[i - 1].nome), km: kmDe(melhor) } });
   }
   // ---- complemento do adiantamento ----
   if (r0 === 'adiant' && r1 && r2 === 'complemento' && m === 'POST') {
@@ -1402,10 +1427,19 @@ async function rota(req, env, partes) {
   // --- solicitações ---
   if (r0 === 'solicitacoes' && !r1 && m === 'POST') {
     const papel = exigir(user, 'tecnico', 'equipe', 'admin');
-    let tec;
-    if (papel === 'tecnico') tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
-    else tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(parseInt(corpo.tecnico_id, 10) || 0).first();
+    let tec, gm = null;
+    if (papel === 'tecnico') {
+      tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
+      // GM pode lançar o pedido no código de qualquer técnico (segue a mesma aprovação de sempre)
+      const para = parseInt(corpo.para_tecnico_id, 10) || 0;
+      if (para && tec && para !== tec.id) {
+        if (tec.papel !== 'GM') falha('Só o GM pode lançar pedido para outro técnico.', 403);
+        gm = tec;
+        tec = await db.prepare("SELECT * FROM tecnicos WHERE id=? AND ativo=1 AND COALESCE(papel,'')<>'GM'").bind(para).first();
+      }
+    } else tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(parseInt(corpo.tecnico_id, 10) || 0).first();
     if (!tec) falha('Técnico não encontrado.');
+    const lancadoPor = gm ? `GM ${gm.nome}` : papel === 'tecnico' ? null : user.nome;
     const tipo = TIPOS_PED[corpo.tipo] ? corpo.tipo : 'amostra';
     let clientes = Array.isArray(corpo.clientes) ? corpo.clientes.slice(0, 20) : [];
     if (SEM_CLIENTE.includes(tipo)) { // EPI's, camisetas e ferramentas são do próprio técnico: sem cliente
@@ -1454,7 +1488,7 @@ async function rota(req, env, partes) {
       });
       c.itens = dividirEmCaixas(itens);
     });
-    const quem = papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
+    const quem = gm ? `GM ${gm.nome} (em nome de ${tec.nome})` : papel === 'tecnico' ? `Téc. ${tec.nome}` : `${user.nome} (em nome de ${tec.nome})`;
     // banners e adesivos escolhidos da lista do estoque da sala: confere se o item existe
     for (const c of clientes) for (const it of c.itens) {
       if (!['banner', 'adesivo'].includes(it.categoria) || !it.estoque_chave) { delete it.estoque_chave; continue; }
@@ -1478,7 +1512,7 @@ async function rota(req, env, partes) {
           if (iguais.length) {
             it.repetido = JSON.stringify(iguais.slice(0, 6).map((a) => ({ id: a.sid, em: a.criado_em, qtd: Number(a.qtd), un: a.unidade })));
             // o técnico precisa contar por que está pedindo de novo (a equipe, lançando em nome dele, não)
-            if (papel === 'tecnico' && !txt(it.motivo_rep)) {
+            if (papel === 'tecnico' && !gm && !txt(it.motivo_rep)) {
               const d = String(iguais[0].criado_em).slice(0, 10).split('-').reverse().join('/');
               falha(`"${txt(it.descricao, 50)}": você já pediu em ${d} (pedido #${iguais[0].sid}). Conte por que está pedindo de novo.`);
             }
@@ -1502,8 +1536,8 @@ async function rota(req, env, partes) {
         .bind(tec.id, tec.cod || 0, tec.nome, null, tipo, null, txt(corpo.observacao, 1000)).run(); // "precisa receber até" saiu do pedido
       const envios = clientes.flatMap((c) => c.itens.map((it) => envioDoItem(it.unidade, it.descricao, it.categoria || 'amostra', it.cod_produto)));
       const id = ins.meta.last_row_id;
-      await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, arte=?, status='aguardando_lancamento' WHERE id=?")
-        .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, grupo.arte, id).run();
+      await db.prepare("UPDATE solicitacoes SET st_cif=?, st_folder=?, arte=?, status='aguardando_lancamento', lancado_por=?, lancado_por_tec=? WHERE id=?")
+        .bind(envios.includes('CIF') ? 'pedido' : null, envios.includes('FOLDER') ? 'pedido' : null, grupo.arte, lancadoPor, gm ? gm.id : null, id).run();
       try {
         for (const c of clientes) {
           const br = c.finalidade === 'brinde';
@@ -1535,7 +1569,7 @@ async function rota(req, env, partes) {
       }
       {
         const link = new URL(req.url).origin + '/painel.html';
-        const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
+        const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, ...(lancadoPor ? [`<b>Lançado por:</b> ${escH(lancadoPor)}`] : []), `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
         for (const c of clientes) {
           linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
           if (c.finalidade === 'brinde') linhas.push(`<b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas`);
@@ -1985,6 +2019,38 @@ async function rota(req, env, partes) {
     }
     return json({ ok: true });
   }
+  // ajuste de inventário de vários itens de uma vez: um tipo (retirada ou contagem) e um motivo para todos
+  if (r0 === 'estoque' && r1 === 'ajuste-lote' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const modo = corpo.modo === 'contagem' ? 'contagem' : 'retirada', obs = txt(corpo.obs, 300);
+    const linhas = Array.isArray(corpo.linhas) ? corpo.linhas.slice(0, 80) : [];
+    if (!linhas.length) falha('Adicione pelo menos um item.');
+    if (!obs) falha(modo === 'retirada' ? 'Conte o motivo da retirada.' : 'Conte o motivo do ajuste.');
+    const ids = linhas.map((l) => parseInt(l.item_id, 10) || 0);
+    if (ids.some((x) => !x)) falha('Escolha o item de todas as linhas (ou tire a linha vazia).');
+    if (new Set(ids).size !== ids.length) falha('O mesmo item está em duas linhas. Junte numa linha só.');
+    const itens = (await db.prepare(`SELECT *, ${reservadoSQL} r FROM estoque_itens WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results;
+    const ops = [];
+    for (const [k, l] of linhas.entries()) {
+      const e = itens.find((x) => x.id === ids[k]);
+      if (!e) falha('Item não encontrado. Recarregue a página.');
+      const q = parseInt(l.qtd, 10), n = `"${e.nome}": `;
+      if (modo === 'retirada') {
+        if (!(q >= 1 && q <= 99999)) falha(n + 'informe quantas unidades saíram.');
+        const res = e.r || 0;
+        if (q > e.qtd_sala) falha(n + `na sala só tem ${e.qtd_sala} un.`);
+        if (q > e.qtd_sala - res) falha(n + `só ${Math.max(0, e.qtd_sala - res)} un. estão disponíveis (${res} reservadas para pedidos aprovados).`);
+        ops.push(db.prepare('UPDATE estoque_itens SET qtd_sala=qtd_sala-? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'ajuste', -q, e.qtd_sala - q, null, 'Retirada', obs, user.nome));
+      } else {
+        if (!(q >= 0 && q <= 99999) || l.qtd === '' || l.qtd == null) falha(n + 'informe a quantidade contada na sala.');
+        if (q === e.qtd_sala) continue; // contagem igual ao site: nada a ajustar
+        ops.push(db.prepare('UPDATE estoque_itens SET qtd_sala=? WHERE id=?').bind(q, e.id), movSQL(db, e.id, 'ajuste', q - e.qtd_sala, q, null, 'Ajuste de inventário', obs, user.nome));
+      }
+    }
+    if (!ops.length) falha('As quantidades contadas são iguais às que já estão no site: nada para ajustar.');
+    await db.batch(ops);
+    return json({ ok: true, itens: ops.length / 2 });
+  }
   // retirada de kits inteiros (ex.: saíram 2 Kits Indy Studio): desconta 1 unidade de cada item por kit, tudo de uma vez
   if (r0 === 'estoque' && r1 === 'retirar-kit' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
@@ -2122,6 +2188,12 @@ async function rota(req, env, partes) {
   }
 
   // --- técnicos (cadastro) ---
+  if (r0 === 'tecnicos' && r1 === 'para-gm' && m === 'GET') {
+    exigir(user, 'tecnico');
+    const eu = await db.prepare('SELECT papel FROM tecnicos WHERE id=?').bind(user.id).first();
+    if (!eu || eu.papel !== 'GM') falha('Só o GM lança pedido para outro técnico.', 403);
+    return json((await db.prepare("SELECT id, cod, nome, cidade FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' AND id<>? ORDER BY nome").bind(user.id).all()).results);
+  }
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin');
     const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, (pin_hash IS NOT NULL) tem_pin,

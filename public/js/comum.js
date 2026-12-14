@@ -747,9 +747,11 @@ async function desenharMapa(el, rota) {
   setTimeout(() => mapa.invalidateSize(), 200);
 }
 const tempoTxt = (min) => (min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${min} min`);
-function rotaResumoHTML(r) {
+function rotaResumoHTML(r, { semAviso = false } = {}) {
   if (!r) return '';
-  return `<div class="rota-res"><div class="km"><b>${String(r.km).replace('.', ',')} km</b><small>ida e volta · ~${tempoTxt(r.minutos || 0)} de estrada</small></div>
+  const alt = !semAviso && r.alterada && r.sugerida ? `<div class="rota-alt-aviso"><b>⚠ Rota alterada pelo técnico</b>${r.ordem_just ? ` — ${esc(r.ordem_just)}` : ''}
+    <small>Sugerida pelo site: ${esc(r.sugerida.ordem.join(' → '))}${r.sugerida.km ? ` (~${String(r.sugerida.km).replace('.', ',')} km)` : ''}</small></div>` : '';
+  return `${alt}<div class="rota-res"><div class="km"><b>${String(r.km).replace('.', ',')} km</b><small>ida e volta · ~${tempoTxt(r.minutos || 0)} de estrada</small></div>
     <ol class="rota-seq"><li class="casa">${esc(r.partida || 'Partida')}</li>${(r.ordem || []).map((c) => `<li>${esc(c)}</li>`).join('')}<li class="casa">volta para a partida</li></ol></div>`;
 }
 // complementos do adiantamento (pedido extra depois de aprovado; só o Neidson aprova)
@@ -770,8 +772,9 @@ function rdvHTML(a) {
   return `<div class="ad-rdv"><div><span>Alimentação</span><b>${reais(a.alim)}</b></div><div><span>Hotel</span><b>${reais(a.hotel)}</b></div>
     <div><span>Outros</span><b>${reais(a.outros)}</b></div>${a.outros_just || a.outros_cli ? `<div class="just">${a.outros_cli ? `<span>Cliente de "Outros"</span>${esc(cliTxt(a.outros_cli))}<br>` : ''}<span>Motivo de "Outros"</span>${esc(a.outros_just || '')}</div>` : ''}
     <div class="sub-t"><span>RDV</span><b>${reais((a.alim || 0) + (a.hotel || 0) + (a.outros || 0))}</b></div><div><span>Combustível</span><b>${reais(a.comb)}</b></div>
-    ${a.comb_calc != null ? `<div class="calc"><span>Estimado pela rota: ${String(a.rota && a.rota.km || '').replace('.', ',')} km ÷ ${KM_L} km/L × ${reais(a.preco_litro)}/L</span><b>${reais(a.comb_calc)}</b></div>` : ''}
-    ${a.comb_just ? `<div class="just"><span>${a.comb_calc != null ? 'Por que o combustível é diferente do estimado' : 'Como chegou no valor do combustível'}</span>${esc(a.comb_just)}</div>` : ''}
+    ${a.comb_calc != null ? `<div class="calc"><span>${a.rota && a.rota.margem ? 'Sugerido' : 'Estimado'} pela rota: ${String(a.rota && a.rota.km || '').replace('.', ',')} km ÷ ${KM_L} km/L × ${reais(a.preco_litro)}/L${a.rota && a.rota.margem ? ` + ${Math.round(a.rota.margem * 100)}%` : ''}</span><b>${reais(a.comb_calc)}</b></div>` : ''}
+    ${a.comb_just ? `<div class="just"><span>${a.comb_calc != null ? 'Por que o combustível é diferente do sugerido' : 'Como chegou no valor do combustível'}</span>${esc(a.comb_just)}</div>` : ''}
+    ${a.rota && a.rota.alterada ? `<div class="just"><span>Rota alterada pelo técnico</span>${esc(a.rota.ordem_just || '')}</div>` : ''}
     <div class="tot"><span>Total pedido</span><b>${reais(a.total)}</b></div>
     ${a.sup_valor != null ? `<div class="aj"><span>Ajuste do supervisor${a.sup_obs ? ' — ' + esc(a.sup_obs) : ''}</span><b>${reais(a.sup_valor)}</b></div>` : ''}
     ${a.dir_valor != null ? `<div class="aj"><span>Ajuste do Neidson${a.dir_obs ? ' — ' + esc(a.dir_obs) : ''}</span><b>${reais(a.dir_valor)}</b></div>` : ''}

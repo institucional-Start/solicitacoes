@@ -38,7 +38,10 @@ function carteiraDe(nome) {
   const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
   return k ? CARTEIRAS[k] : [];
 }
-const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : eu?.nome);
+// GM lançando no código de outro técnico: a carteira de clientes e os avisos passam a ser os do técnico escolhido
+let TECS_GM = [];
+const gmParaOutro = () => !MODO_EQUIPE && ehGM() && !!form && +form.para_tecnico_id > 0;
+const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : gmParaOutro() ? (TECS_GM.find((t) => t.id == form.para_tecnico_id) || {}).nome : eu?.nome);
 
 async function sair() {
   if (token && !MODO_EQUIPE) await desligarAppPush((c, o = {}) => api(c, { ...o, token }));
@@ -207,6 +210,7 @@ async function telaInicio() {
           <button class="pilula contorno" id="meu-hist-topo">Meu histórico</button>
         </div>` : `<h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que você', '<em>precisa hoje?</em>'], 250)}</h1>
         <div id="aviso-ad"></div>
+        ${avisoTanqueHTML()}
         <div class="portas" data-r style="--d:650ms">
           <button class="porta" id="nova"><span class="ic">${ICONE_TIPO.amostra}</span><span class="tx"><b>Amostras e materiais</b><small>Amostras, peças, banners, EPI, camisetas e ferramentas</small></span><span class="seta">${ICONES.seta}</span></button>
           <button class="porta ad" id="ir-adiant"><span class="ic">${ICONE_ADIANT}</span><span class="tx"><b>Adiantamento Onfly</b><small id="porta-ad-sub">RDV e combustível da semana</small></span><span class="seta">${ICONES.seta}</span></button>
@@ -309,7 +313,7 @@ function linhaSol(s, k) {
   return `<li data-r style="--y:24px;--d:${Math.min(k, 8) * 80}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
     <div class="corpo"><div class="tit">${s.tipo === 'material' ? "EPI's e camisetas para você" : s.tipo === 'ferramenta' ? 'Ferramentas para você' : esc(s.clientes || '')}</div>
-      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || s.tipo === 'ferramenta' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span></div>
+      <div class="meta"><span class="so-cel">#${s.id}</span><span><b>${ROT_TIPO(s.tipo)}</b></span><span>Itens <b>${s.n_itens}</b></span>${s.tipo === 'material' || s.tipo === 'ferramenta' || !s.primeira_data_teste ? '' : `<span>Data <b>${fmtData(s.primeira_data_teste)}</b></span>`}<span>Pedido <b>${fmtData(s.criado_em)}</b></span>${s.lancado_por ? `<span class="tag-lanc">Lançado por ${esc(s.lancado_por)}</span>` : ''}</div>
       ${passosHTML(s)}${s.fb_faltam > 0 && s.tipo === 'amostra' && (s.st_cif === 'entregue' || s.st_folder === 'entregue') ? '<div class="meta"><span class="tag-fb">⭐ Conte como foi o teste</span></div>' : ''}</div>
     <div class="lado">${badge(s.status)}</div>
     <span class="bola-seta">${ICONES.diag}</span>
@@ -438,7 +442,7 @@ async function verSolicitacao(id) {
     const s = await api('solicitacoes/' + id, { token });
     const ag = $('#modal'); if (meu !== verPedido || !ag || +ag.dataset.sol !== id) return;
     const corpo = colocarNoModal(s.id, `Solicitação #${s.id}`, `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">${badge(s.status)}<span class="sub">Feita em ${fmtDataHora(s.criado_em)}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap">${badge(s.status)}<span class="sub">Feita em ${fmtDataHora(s.criado_em)}${s.lancado_por ? ` · lançada por <b>${esc(s.lancado_por)}</b>` : ''}</span></div>
       ${passosHTML(s)}
       ${s.status === 'recusado' ? `<div class="aviso" style="margin-top:1rem"><b>Motivo da recusa:</b> ${esc(s.motivo_recusa)}</div>` : ''}
       ${s.aprovado_por || s.responsavel_nome || s.data_necessaria ? `<div class="grade">
@@ -526,6 +530,7 @@ async function telaAdiantTec(editar) {
     <span class="sobr" style="margin-top:1.25rem">Adiantamento Onfly</span>
     <h1 class="h2" style="margin:.35rem 0 .3rem">Semana de ${diaMes(M.semana)}</h1>
     <p class="sub">Segunda ${diaMes(M.semana)} a sexta ${diaMes(somaDiasISO(M.semana, 4))} · ${!a || a.status === 'devolvido' ? (d > 0 ? `enviar até <b>quarta, ${pz}</b>` : d === 0 ? `<b class="urgente">o prazo é hoje (quarta, ${pz})</b>` : `<b class="urgente">o prazo foi quarta, ${pz}: vai como fora do prazo</b>`) : `prazo: quarta, ${pz}`}</p>
+    ${avisoTanqueHTML()}
     ${compAndamentoHTML(M)}
     <div id="ad-corpo"></div>
     ${M.semanas.length ? `<span class="rot-campo" style="margin-top:2.25rem">Suas últimas semanas</span><div class="ad-sems">${M.semanas.map((x, i) => `
@@ -620,12 +625,15 @@ function pedirComplemento(a) {
     } catch (er) { bt.disabled = false; tratarErro(er); }
   };
 }
+// lembrete fixo para o técnico: tanque cheio toda sexta-feira
+const ICONE_BOMBA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16"/><path d="M3 21h13"/><path d="M6.5 7h6v4h-6z"/><path d="M15 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/></svg>';
+const avisoTanqueHTML = () => `<div class="aviso-tanque"><span class="ic">${ICONE_BOMBA}</span><span><b>Deixe o tanque cheio toda sexta-feira.</b> É o recomendado para começar a semana sem parar no caminho.</span></div>`;
 function formAdiantTec(corpo, a) {
   const M = ADM;
   const ini = a && a.status !== 'nao_precisa' ? a : null;
   const F = { cids: [...(ini ? ini.cidades : [])], alim: ini ? ini.alim : '', hotel: ini ? ini.hotel : '', outros: ini ? ini.outros : '', just: ini ? ini.outros_just || '' : '', comb: ini ? ini.comb : '', obs: ini ? ini.obs || '' : '',
     cli: ini ? ini.outros_cli : null, rota: ini ? ini.rota : null, rotaCids: ini && ini.rota ? [...ini.cidades] : null, preco: ini && ini.preco_litro ? ini.preco_litro : M.ultimo_preco || '', combJust: ini ? ini.comb_just || '' : '',
-    partida: M.partida };
+    partida: ini && ini.rota && ini.rota.partida ? ini.rota.partida : M.cidade_cadastro || '', ordemEdit: null, ordemJust: ini && ini.rota ? ini.rota.ordem_just || '' : '' };
   const todas = () => { const l = [...M.cidades]; F.cids.forEach((c) => { if (!l.some((x) => x.toUpperCase() === c.toUpperCase())) l.push(c); }); return l; };
   const tem = (c) => F.cids.some((x) => x.toUpperCase() === c.toUpperCase());
   const fmt = (v) => (v === '' || v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -642,8 +650,9 @@ function formAdiantTec(corpo, a) {
         <label>Motivo de "Outros" <span class="obrig">*</span></label><textarea id="ad-just-t" rows="2" maxlength="300" placeholder="Ex.: mangueira para a instalação do dosador no cliente">${esc(F.just)}</textarea></div>
       <div class="ad-subt"><span>Total do RDV</span><b id="ad-rdv">R$ 0,00</b></div></div>
     <div class="ad-bl"><h3><span class="n">3</span>Combustível</h3>
-      ${M.rota_ativa ? `<p class="sub">O site calcula a rota da semana (ida e volta, na menor ordem) e estima o combustível com média de ${M.km_por_litro} km/L.</p>
-        <label>Ponto de partida <span class="obrig">*</span></label><div class="ad-busca-cid"><input type="text" id="ad-part" maxlength="120" placeholder="Rua, número e cidade de onde você sai" autocomplete="off" value="${esc(F.partida ? F.partida.nome : '')}"><div class="ad-sug oculto" id="ad-part-sug"></div></div>
+      ${M.rota_ativa ? `<p class="sub">O site calcula a rota da semana (ida e volta, na menor ordem) e sugere o combustível com média de ${M.km_por_litro} km/L + ${Math.round((M.margem || 0) * 100)}% de margem.</p>
+        <label>Cidade de partida <span class="obrig">*</span></label><div class="ad-busca-cid"><input type="text" id="ad-part" maxlength="80" placeholder="Digite a cidade…" autocomplete="off" value="${esc(F.partida)}"><div class="ad-sug oculto" id="ad-part-sug"></div></div>
+        <p class="sub" style="font-size:.82rem;margin-top:.3rem">${M.cidade_cadastro ? `A cidade do seu cadastro é <b>${esc(M.cidade_cadastro)}</b>. Se nesta semana você sair de outra cidade, troque aqui (vale só para esta semana).` : 'Digite a cidade de onde você sai nesta semana.'}</p>
         <div class="ad-lin"><span>Preço do litro<small>o que você está pagando</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
         <button type="button" class="pilula escura peq" id="ad-calc">Calcular rota</button>
         <div id="ad-rota"></div>` : ''}
@@ -670,22 +679,58 @@ function formAdiantTec(corpo, a) {
     if (M.rota_ativa) {
       const calc = combCalc(), dif = v('comb') > 0 && (calc == null || Math.abs(v('comb') - calc) >= 1);
       $('#ad-cj', corpo).classList.toggle('oculto', !dif);
-      $('#ad-cj-l', corpo).innerHTML = (calc == null ? 'Sem a rota calculada: como chegou no valor do combustível?' : `O estimado é ${reais(calc)}. Por que o seu valor é diferente?`) + ' <span class="obrig">*</span>';
+      $('#ad-cj-l', corpo).innerHTML = (calc == null ? 'Sem a rota calculada: como chegou no valor do combustível?' : `O sugerido é ${reais(calc)}. Por que o seu valor é diferente?`) + ' <span class="obrig">*</span>';
     }
   };
   // combustível estimado: km da rota ÷ 9 km/L × preço do litro
   const rotaOk = () => F.rota && F.rotaCids && F.rotaCids.length === F.cids.length && F.cids.every((c) => F.rotaCids.some((x) => x.toUpperCase() === c.toUpperCase()));
-  const combCalc = () => { const p = lerReais(F.preco); return rotaOk() && p > 0 ? Math.round((F.rota.km / M.km_por_litro) * p * 100) / 100 : null; };
+  const combBase = () => { const p = lerReais(F.preco); return rotaOk() && p > 0 ? Math.round((F.rota.km / M.km_por_litro) * p * 100) / 100 : null; };
+  const combCalc = () => { const p = lerReais(F.preco); return rotaOk() && p > 0 ? Math.round((F.rota.km / M.km_por_litro) * p * (1 + (M.margem || 0)) * 100) / 100 : null; };
+  const alterada = () => !!(F.rota && F.rota.sugerida && F.rota.sugerida.ordem.join('|').toUpperCase() !== (F.rota.ordem || []).join('|').toUpperCase());
+  // calcula (ou recalcula com a ordem escolhida pelo técnico); se o combustível estava no valor sugerido, acompanha o novo valor
+  const calcular = async (ordem, b) => {
+    if (!F.cids.length) return toast('Marque as cidades da semana primeiro.', 'erro');
+    if (!String(F.partida || '').trim()) { $('#ad-part', corpo).focus(); return toast('Informe a cidade de partida.', 'erro'); }
+    const t0 = b ? b.textContent : ''; if (b) { b.disabled = true; b.textContent = 'Calculando…'; }
+    try {
+      const antes = combCalc();
+      const r = await api('rota/calcular', { metodo: 'POST', token, corpo: { partida: F.partida, cidades: F.cids, ...(ordem ? { ordem } : {}) } });
+      F.rota = r; F.rotaCids = [...F.cids]; F.ordemEdit = null;
+      if (!alterada()) F.ordemJust = '';
+      const calc = combCalc();
+      if (calc != null && (!(lerReais(F.comb) > 0) || (antes != null && Math.abs(lerReais(F.comb) - antes) < 1))) { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); }
+      desenharRota(); somar();
+    } catch (er) { tratarErro(er); }
+    if (b && b.isConnected) { b.disabled = false; b.textContent = t0; }
+  };
   const desenharRota = () => {
     const box = $('#ad-rota', corpo); if (!box) return;
     if (!F.rota) { box.innerHTML = ''; return; }
-    const calc = combCalc(), p = lerReais(F.preco);
-    box.innerHTML = `${!rotaOk() ? '<div class="aviso">As cidades mudaram: toque em <b>Calcular rota</b> de novo.</div>' : ''}${rotaResumoHTML(F.rota)}
+    const calc = combCalc(), base = combBase(), p = lerReais(F.preco), oe = F.ordemEdit, n = oe ? oe.length : 0;
+    const kmTxt = (k) => String(k).replace('.', ',');
+    box.innerHTML = `${!rotaOk() ? '<div class="aviso">As cidades mudaram: toque em <b>Calcular rota</b> de novo.</div>' : ''}${rotaResumoHTML(F.rota, { semAviso: true })}
+      <div class="rota-ordem">
+        ${oe ? `<p class="sub" style="margin:.25rem 0 .5rem">Siga a rota sugerida sempre que puder. Mude a ordem só se precisar atender um cliente com urgência.</p>
+          <ol class="ordem-ed">${oe.map((c, i) => `<li><span class="n">${i + 1}</span><span class="c">${esc(c)}</span><button type="button" data-up="${i}" ${i ? '' : 'disabled'} aria-label="Subir">↑</button><button type="button" data-dn="${i}" ${i < n - 1 ? '' : 'disabled'} aria-label="Descer">↓</button></li>`).join('')}</ol>
+          <div class="ordem-bts"><button type="button" class="pilula escura peq" id="ad-recalc">Recalcular com esta ordem</button><button type="button" class="link-sub" id="ad-ord-canc">Cancelar</button></div>`
+        : rotaOk() && (F.rota.ordem || []).length > 1 ? `<button type="button" class="link-sub" id="ad-ord" style="padding:0">Mudar a ordem da rota (urgência de cliente)</button>${alterada() ? ' · <button type="button" class="link-sub" id="ad-ord-sug" style="padding:0">Voltar para a rota sugerida</button>' : ''}` : ''}
+        ${alterada() && !oe ? `<div class="aviso rota-alt"><b>Você mudou a ordem sugerida.</b> A rota sugerida pelo site era ${esc(F.rota.sugerida.ordem.join(' → '))} (~${kmTxt(F.rota.sugerida.km)} km). O supervisor e o Neidson vão ver essa mudança.
+          <label>Por que mudou a ordem? <span class="obrig">*</span></label><textarea id="ad-oj" rows="2" maxlength="300" placeholder="Ex.: urgência no cliente X em Varginha na segunda">${esc(F.ordemJust)}</textarea></div>` : ''}
+      </div>
       <div class="mapa-rota" id="ad-mapa"></div>
-      ${calc != null ? `<div class="rota-calc"><span>${String(F.rota.km).replace('.', ',')} km ÷ ${M.km_por_litro} km/L = ${(F.rota.km / M.km_por_litro).toFixed(1).replace('.', ',')} L × ${reais(p)}</span><b>${reais(calc)}</b>
-        <button type="button" class="link-sub" id="ad-usar">Usar este valor</button></div>` : '<p class="sub">Informe o preço do litro para estimar o combustível.</p>'}`;
+      ${calc != null ? `<div class="rota-calc"><span>${kmTxt(F.rota.km)} km ÷ ${M.km_por_litro} km/L = ${(F.rota.km / M.km_por_litro).toFixed(1).replace('.', ',')} L × ${reais(p)} = ${reais(base)} + ${Math.round((M.margem || 0) * 100)}% de margem</span><b>${reais(calc)}</b>
+        <button type="button" class="link-sub" id="ad-usar">Usar o valor sugerido</button></div>` : '<p class="sub">Informe o preço do litro para calcular o combustível sugerido.</p>'}`;
     desenharMapa($('#ad-mapa', box), F.rota);
     const u = $('#ad-usar', box); if (u) u.onclick = () => { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); somar(); };
+    const bo = $('#ad-ord', box); if (bo) bo.onclick = () => { F.ordemEdit = [...F.rota.ordem]; desenharRota(); };
+    const bs = $('#ad-ord-sug', box); if (bs) bs.onclick = (e) => calcular(null, e.currentTarget);
+    const bc = $('#ad-ord-canc', box); if (bc) bc.onclick = () => { F.ordemEdit = null; desenharRota(); };
+    const br = $('#ad-recalc', box); if (br) br.onclick = (e) => calcular(F.ordemEdit, e.currentTarget);
+    $$('[data-up],[data-dn]', box).forEach((b) => (b.onclick = () => {
+      const i = +(b.dataset.up ?? b.dataset.dn), j = b.dataset.up != null ? i - 1 : i + 1;
+      [F.ordemEdit[i], F.ordemEdit[j]] = [F.ordemEdit[j], F.ordemEdit[i]]; desenharRota();
+    }));
+    const oj = $('#ad-oj', box); if (oj) oj.oninput = (e) => { F.ordemJust = e.target.value; e.target.classList.remove('erro'); };
   };
   const add = (valor) => { const i = $('#ad-nova', corpo), c = String(valor || i.value).trim().replace(/\s+/g, ' '); if (!c) return i.focus(); if (!tem(c)) F.cids.push(c); i.value = ''; sugCid(''); cids(); i.focus(); };
   // sugestões: municípios do IBGE (nome + estado) que começam com o que ele digitou
@@ -719,32 +764,18 @@ function formAdiantTec(corpo, a) {
     $('#ad-cj-t', corpo).oninput = (e) => { F.combJust = e.target.value; e.target.classList.remove('erro'); };
     $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; desenharRotaCalc(); };
     $('#ad-preco', corpo).onblur = (e) => { const n = lerReais(e.target.value); if (e.target.value && Number.isFinite(n)) e.target.value = fmt(n); };
-    // ponto de partida: endereço com sugestões do mapa
-    let tm = null, achados = [];
+    // cidade de partida: a do cadastro já vem preenchida; pode trocar só nesta semana (sugestões do IBGE)
     const pSug = $('#ad-part-sug', corpo), pIn = $('#ad-part', corpo);
+    let pl = [];
     pIn.oninput = () => {
-      F.partida = null; clearTimeout(tm);
-      const q = pIn.value.trim(); if (q.length < 3) { pSug.classList.add('oculto'); return; }
-      tm = setTimeout(async () => {
-        try { achados = await api('rota/buscar?q=' + encodeURIComponent(q), { token }); } catch (er) { achados = []; }
-        pSug.innerHTML = achados.map((x, k) => `<button type="button" data-pk="${k}">${esc(x.nome)}</button>`).join('');
-        pSug.classList.toggle('oculto', !achados.length);
-        $$('[data-pk]', pSug).forEach((b) => (b.onmousedown = (ev) => { ev.preventDefault(); F.partida = achados[+b.dataset.pk]; pIn.value = F.partida.nome; pSug.classList.add('oculto'); }));
-      }, 350);
+      F.partida = pIn.value.trim();
+      const t = norm(pIn.value); pl = t.length < 2 ? [] : buscarCidades(t);
+      pSug.innerHTML = pl.map((c) => `<button type="button" data-pc="${esc(c)}">${esc(c.replace(/ - ([A-Z]{2})$/, ''))}<span>${c.slice(-2)}</span></button>`).join('');
+      pSug.classList.toggle('oculto', !pl.length);
+      $$('[data-pc]', pSug).forEach((b) => (b.onmousedown = (ev) => { ev.preventDefault(); F.partida = b.dataset.pc; pIn.value = F.partida; pSug.classList.add('oculto'); }));
     };
     pIn.onblur = () => setTimeout(() => pSug.classList.add('oculto'), 150);
-    $('#ad-calc', corpo).onclick = async (e) => {
-      if (!F.cids.length) return toast('Marque as cidades da semana primeiro.', 'erro');
-      if (!F.partida) { pIn.focus(); return toast('Escolha o ponto de partida na lista que aparece.', 'erro'); }
-      const b = e.currentTarget; b.disabled = true; const t0 = b.textContent; b.textContent = 'Calculando…';
-      try {
-        const r = await api('rota/calcular', { metodo: 'POST', token, corpo: { partida: F.partida, cidades: F.cids } });
-        F.rota = r; F.rotaCids = [...F.cids]; M.partida = F.partida;
-        const calc = combCalc(); if (calc != null && !(lerReais(F.comb) > 0)) { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); }
-        desenharRota(); somar();
-      } catch (er) { tratarErro(er); }
-      b.disabled = false; b.textContent = t0;
-    };
+    $('#ad-calc', corpo).onclick = (e) => calcular(null, e.currentTarget);
     desenharRota();
   }
   $('#ad-obs', corpo).oninput = (e) => { F.obs = e.target.value; };
@@ -758,10 +789,13 @@ function formAdiantTec(corpo, a) {
     if (M.rota_ativa && F.rota && !rotaOk() && n.comb > 0) return toast('As cidades mudaram: calcule a rota de novo.', 'erro');
     if (M.rota_ativa && F.rota && n.comb > 0 && !(lerReais(F.preco) > 0)) { $('#ad-preco', corpo).focus(); return toast('Informe o preço do litro.', 'erro'); }
     if (M.rota_ativa && n.comb > 0 && (calc == null || Math.abs(n.comb - calc) >= 1) && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
+    if (M.rota_ativa && F.ordemEdit) return toast('Toque em "Recalcular com esta ordem" (ou em Cancelar) antes de enviar.', 'erro');
+    if (M.rota_ativa && rotaOk() && alterada() && !F.ordemJust.trim()) { const t = $('#ad-oj', corpo); if (t) { t.classList.add('erro'); t.focus(); } return toast('Você mudou a ordem da rota: conte o motivo.', 'erro'); }
     if (!(n.alim + n.hotel + n.outros + n.comb > 0)) return toast('Preencha os valores (ou toque em "Não vou precisar nesta semana").', 'erro');
     const b = e.currentTarget; b.disabled = true;
     try {
-      const rotaEnv = M.rota_ativa && rotaOk() ? { km: F.rota.km, minutos: F.rota.minutos, partida: F.rota.partida, ordem: F.rota.ordem, linha: F.rota.linha, pontos: F.rota.pontos } : null;
+      const rotaEnv = M.rota_ativa && rotaOk() ? { km: F.rota.km, minutos: F.rota.minutos, partida: F.rota.partida, ordem: F.rota.ordem, linha: F.rota.linha, pontos: F.rota.pontos,
+        sugerida: F.rota.sugerida || null, ordem_just: alterada() ? F.ordemJust : '' } : null;
       await api('adiant/meu', { metodo: 'POST', token, corpo: { cidades: F.cids, ...n, outros_just: F.just, outros_cli: n.outros > 0 ? F.cli : null, obs: F.obs,
         rota: rotaEnv, preco_litro: rotaEnv ? F.preco : '', comb_just: F.combJust } });
       toast('Adiantamento enviado! Lembre de solicitar também na Onfly.', 'ok'); telaAdiantTec();
@@ -822,7 +856,7 @@ function atualizarRep() {
   carregarRep(true).then(() => { if (!form) return; $$('#clientes .cliente').forEach((el) => { const c = form.clientes[+el.dataset.i]; if (c && c.itens.length) redesenharItens(el, c); else if (c) atualizarAvisoBrinde(el, c); }); });
 }
 function repetidosDe(it, c) {
-  if (!HIST_REP) return [];
+  if (!HIST_REP || gmParaOutro()) return []; // o histórico carregado é o do GM, não o do técnico escolhido
   const dias = HIST_REP.regras[it.categoria || 'amostra'] || 0;
   if (!dias) return [];
   const k = chaveRep(it, c), vistos = new Set(), agora = Date.now();
@@ -879,6 +913,7 @@ async function novaSolicitacao(continuar, base, tipo) {
   form = base || (rasc && TIPOS[rasc.tipo] ? rasc : null) || (tipo ? formVazio(tipo) : null);
   if (MODO_EQUIPE && !tecnicos.length) { try { tecnicos = await api('tecnicos', { token }); } catch (e) { return tratarErro(e); } }
   if (!MODO_EQUIPE) api('clientes-recentes', { token }).then((r) => { clientesRecentes = r; atualizarListasClientes(); }).catch(() => {});
+  if (!MODO_EQUIPE && ehGM() && !TECS_GM.length) { try { TECS_GM = await api('tecnicos/para-gm', { token }); } catch (e) { TECS_GM = []; } }
   if (!form) return telaTipo();
   await carregarMaisPedidos();
   atualizarRep();
@@ -944,6 +979,10 @@ function desenharForm() {
       <label for="tec">Nome do técnico</label>
       <select id="tec"><option value="">Selecione o técnico</option>${tecnicos.filter((t) => t.ativo).map((t) => `<option value="${t.id}" ${t.id == form.tecnico_id ? 'selected' : ''}>${esc(t.nome)}${t.cod ? ' · ' + t.cod : ''}</option>`).join('')}</select>
       ${!tecnicos.length ? '<p class="ajuda">Nenhum técnico cadastrado ainda. Cadastre no painel, aba Técnicos.</p>' : ''}</div>` : ''}
+    ${!MODO_EQUIPE && ehGM() && TECS_GM.length ? `<div class="bloco"><div class="topo-b"><h3><span class="num">${ICONES.ponto}</span>Para quem é o pedido?</h3></div>
+      <label for="para-tec">Lançar no código de</label>
+      <select id="para-tec"><option value="">Para mim (${esc(nomeCurto(eu.nome))})</option>${TECS_GM.map((t) => `<option value="${t.id}" ${t.id == form.para_tecnico_id ? 'selected' : ''}>${esc(t.nome)}${t.cod ? ' · ' + t.cod : ''}</option>`).join('')}</select>
+      <p class="ajuda">Escolha um técnico para lançar o pedido no código dele. O pedido aparece na lista do técnico como <b>lançado por você</b> e segue a aprovação de sempre.</p></div>` : ''}
     <div id="clientes"></div>
     ${TIPOS[form.tipo].cliente ? `<button class="pilula contorno cheia" id="add-cli" style="justify-content:center;margin-bottom:1rem">${ICONES.mais} Adicionar outro cliente</button>` : ''}
     <div class="bloco"><div class="topo-b"><h3>Entrega e observações</h3></div>
@@ -964,6 +1003,10 @@ function desenharForm() {
   };
   if ($('#add-cli')) $('#add-cli').onclick = () => { form.clientes.push(clienteVazio()); salvarRascunho(); desenharClientes(); rolarPara($$('.cliente').at(-1)); };
   $('#obs').oninput = (e) => { form.observacao = e.target.value; salvarRascunho(); };
+  if ($('#para-tec')) {
+    $('#para-tec').onchange = (e) => { form.para_tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); desenharClientes(); };
+    escolhaComBusca($('#para-tec'), { busca: 'Digite o nome ou o código do técnico…' });
+  }
   if (MODO_EQUIPE) {
     $('#tec').onchange = (e) => { form.tecnico_id = parseInt(e.target.value, 10) || ''; salvarRascunho(); carregarMaisPedidos(); desenharClientes(); };
     escolhaComBusca($('#tec'), { busca: 'Digite o nome ou o código do técnico…' });
@@ -1502,7 +1545,7 @@ function validar() {
 function revisar() {
   const msg = validar();
   if (msg) { toast(msg, 'erro'); return; }
-  const tec = MODO_EQUIPE ? tecnicos.find((t) => t.id == form.tecnico_id) : null;
+  const tec = MODO_EQUIPE ? tecnicos.find((t) => t.id == form.tecnico_id) : gmParaOutro() ? TECS_GM.find((t) => t.id == form.para_tecnico_id) : null;
   const corpo = abrirModal('Confira antes de enviar', `
     <div class="grade">
       ${tec ? `<div class="campo"><div class="rot">Técnico</div><div class="val">${esc(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}</div></div>` : ''}
@@ -1518,7 +1561,7 @@ function revisar() {
     try {
       form.clientes.forEach((c) => { c.cliente_novo = !c.sem_cadastro && !!String(c.cod_cliente || '').trim() && !CLIENTES.mapa.has(String(c.cod_cliente).trim()); });
       const r = await api('solicitacoes', { metodo: 'POST', token, corpo: form });
-      guardar(chRasc(), null); fecharModal(); telaOk(r.id, r.ids);
+      guardar(chRasc(), null); fecharModal(); telaOk(r.id, r.ids, gmParaOutro() && tec ? tec.nome : null);
     } catch (er) {
       tratarErro(er); b.disabled = false; $('span', b).textContent = 'Enviar solicitação';
       // o servidor achou um pedido repetido que a tela ainda não mostrava: atualiza e abre o campo do motivo
@@ -1526,7 +1569,7 @@ function revisar() {
     }
   };
 }
-function telaOk(id, ids) {
+function telaOk(id, ids, paraOutro) {
   const dois = Array.isArray(ids) && ids.length > 1; // banners e adesivos juntos viram dois pedidos
   app.innerHTML = `${montarCab('nova', true)}
   <div class="shell" style="max-width:34rem;padding-block:4rem;text-align:center">
@@ -1535,6 +1578,7 @@ function telaOk(id, ids) {
     <div class="resumo-num h2 rev" style="font-size:${dois ? '3.5rem' : '4.5rem'};margin:.5rem 0">${linhas([dois ? ids.map((x) => '#' + x).join(' e ') : `#${id}`], 150)}</div>
     <h2 class="h2" data-r style="--d:250ms;font-size:1.75rem">${dois ? 'Pedidos recebidos!' : 'Pedido recebido!'}</h2>
     ${dois ? `<p class="sub" data-r style="--d:300ms;margin:.75rem auto 0;max-width:36ch">Seu pedido virou dois: <b>#${ids[0]}</b> com os banners, que seguem direto, e <b>#${ids[1]}</b> com os adesivos, que antes passam pela aprovação do modelo e pela gráfica.</p>` : ''}
+    ${paraOutro ? `<p class="aviso" data-r style="--d:320ms;margin:.9rem auto 0;max-width:36ch">Lançado no código de <b>${esc(paraOutro)}</b>. O pedido aparece na lista dele, com o seu nome como quem lançou.</p>` : ''}
     <p class="sub" data-r style="--d:350ms;margin:.75rem auto 0;max-width:34ch">A equipe vai lançar e separar os itens e, depois, a diretoria aprova. Você acompanha cada etapa aqui no site e, quando chegar, confirma a entrega. Precisa de outro tipo de item? Toque em <b>Fazer outro pedido</b>.</p>
     <div class="acoes" data-r style="--d:450ms;justify-content:center">
       ${MODO_EQUIPE ? `<a class="pilula escura seta" href="/painel.html"><span>Ir para o painel</span><span class="bola">${ICONES.seta}</span></a><button class="pilula contorno" id="outra">Lançar outra</button>`
