@@ -86,6 +86,132 @@ async function api(caminho, { metodo = 'GET', corpo, token } = {}) {
   return dados;
 }
 
+// ---------- aplicativo no celular e notificações ----------
+// O site vira "instalável" (ícone na tela do celular) e recebe avisos. Tudo sem loja de aplicativos.
+const APP = { prompt: null };
+// aberto dentro do app Painel Start (num quadro): quem cuida de instalar e das notificações é o app
+const EM_APP = (() => { try { return window.top !== window.self; } catch { return true; } })();
+// endereços do app Painel Start (Cloudflare da empresa) que podem conversar com este site
+const origemAppOk = (o) => /^https:\/\/[a-z0-9-]+\.institucional-a91\.workers\.dev$/.test(o || '') || /^http:\/\/localhost(:\d+)?$/.test(o || '');
+const origemDoApp = () => { try { return (location.ancestorOrigins && location.ancestorOrigins[0]) || (document.referrer ? new URL(document.referrer).origin : ''); } catch { return ''; } };
+let ponteApp = null;
+function avisarApp(msg) { const o = origemDoApp(); if (EM_APP && origemAppOk(o)) window.parent.postMessage(msg, o); }
+// depois do login: conta ao app quem está usando e a chave pública das notificações (o token não sai daqui)
+function ligarApp(chamarFn, nome) {
+  if (!EM_APP) return;
+  ponteApp = chamarFn;
+  chamarFn('push/chave').then((r) => avisarApp({ tipo: 'start:pronto', chave: r.chave, nome })).catch(() => {});
+}
+// o app manda a inscrição do celular; este site a registra para a pessoa logada
+window.addEventListener('message', async (e) => {
+  if (!EM_APP || !origemAppOk(e.origin) || !e.data || e.data.tipo !== 'start:inscrever' || !ponteApp) return;
+  try {
+    await ponteApp('push/inscrever', { metodo: 'POST', corpo: { sub: e.data.sub, aparelho: ('App Painel Start · ' + navigator.userAgent).slice(0, 120) } });
+    try { localStorage.setItem('app_push_ep', e.data.sub.endpoint); } catch {}
+    if (e.data.teste) await ponteApp('push/teste', { metodo: 'POST', corpo: {} });
+    avisarApp({ tipo: 'start:inscrito', ok: true, teste: !!e.data.teste });
+  } catch (er) { avisarApp({ tipo: 'start:inscrito', ok: false, erro: er.message }); }
+});
+// login único do app Painel Start: o app manda usuário e senha, este site faz o login e abre a tela certa
+window.addEventListener('message', async (e) => {
+  if (!EM_APP || !origemAppOk(e.origin) || !e.data || typeof e.data !== 'object') return;
+  const d = e.data;
+  if (d.tipo === 'painel:login') {
+    try {
+      const r = await api('login/app', { metodo: 'POST', corpo: { usuario: d.usuario, senha: d.senha } });
+      const painel = r.tipo === 'painel';
+      try {
+        localStorage.removeItem(painel ? 'tok_tec' : 'tok_painel'); localStorage.removeItem(painel ? 'tok_tec_user' : 'tok_painel_user');
+        localStorage.setItem(painel ? 'tok_painel' : 'tok_tec', JSON.stringify(r.token)); localStorage.setItem(painel ? 'tok_painel_user' : 'tok_tec_user', JSON.stringify(r.usuario));
+      } catch {}
+      avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: true, nome: r.usuario.quem || r.usuario.nome, entrada: painel ? 'painel' : 'tecnico', perfil: painel ? r.usuario.papel : 'tecnico' });
+      location.replace(painel ? '/painel.html' : '/');
+    } catch (er) { avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: false, erro: er.message }); }
+  }
+  if (d.tipo === 'painel:sair') {
+    let tk = null; try { tk = JSON.parse(localStorage.getItem('tok_tec')) || JSON.parse(localStorage.getItem('tok_painel')); } catch {}
+    if (tk) await desligarAppPush((c, o = {}) => api(c, { ...o, token: tk }));
+    ['tok_tec', 'tok_tec_user', 'tok_painel', 'tok_painel_user'].forEach((k) => { try { localStorage.removeItem(k); } catch {} });
+    location.replace(location.pathname.startsWith('/painel') ? '/painel.html' : '/');
+  }
+});
+// ao sair da conta dentro do app, este celular para de receber os avisos dessa pessoa
+async function desligarAppPush(chamarFn) {
+  let ep = null; try { ep = localStorage.getItem('app_push_ep'); } catch {}
+  if (!EM_APP || !ep || !chamarFn) return;
+  try { await chamarFn('push/sair', { metodo: 'POST', corpo: { endpoint: ep } }); localStorage.removeItem('app_push_ep'); } catch {}
+  avisarApp({ tipo: 'start:saiu' });
+}
+// conta ao app que esta página está pronta para receber o login único
+if (EM_APP) setTimeout(() => avisarApp({ tipo: 'painel:site-pronto', site: 'solicitacoes' }), 0);
+(function iniciarApp() {
+  if (EM_APP) return; // dentro do app Painel Start: sem manifesto nem service worker próprios
+  const painel = location.pathname.startsWith('/painel');
+  const add = (tag, at) => { const e = document.createElement(tag); Object.entries(at).forEach(([k, v]) => e.setAttribute(k, v)); document.head.appendChild(e); };
+  if (!document.querySelector('link[rel="manifest"]')) add('link', { rel: 'manifest', href: painel ? '/painel.webmanifest' : '/manifest.webmanifest' });
+  add('meta', { name: 'apple-mobile-web-app-capable', content: 'yes' });
+  add('meta', { name: 'mobile-web-app-capable', content: 'yes' });
+  add('meta', { name: 'apple-mobile-web-app-title', content: painel ? 'Painel Start' : 'Start' });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); APP.prompt = e; document.dispatchEvent(new Event('app-mudou')); });
+  window.addEventListener('appinstalled', () => { APP.prompt = null; document.dispatchEvent(new Event('app-mudou')); });
+})();
+const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ehCelular = () => ehIOS() || /android|mobile/i.test(navigator.userAgent);
+const appInstalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSuportado = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const chaveBytes = (b) => Uint8Array.from(atob(b.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b.length + 3) % 4)), (c) => c.charCodeAt(0));
+async function estadoPush() {
+  if (!pushSuportado()) return ehIOS() && !appInstalado() ? 'instalar' : 'sem';
+  if (Notification.permission === 'denied') return 'negado';
+  try { const reg = await navigator.serviceWorker.ready; const s = await reg.pushManager.getSubscription(); return s && Notification.permission === 'granted' ? 'ativo' : 'inativo'; } catch { return 'inativo'; }
+}
+// pede a permissão, inscreve o aparelho e manda um aviso de teste; "chamarFn(caminho, opcoes)" é o api() com o token do acesso
+async function ativarPush(chamarFn) {
+  if (!pushSuportado()) throw new Error(ehIOS() && !appInstalado() ? 'No iPhone, primeiro adicione o site à Tela de Início (veja "Como instalar") e abra pelo ícone.' : 'Este navegador não aceita notificações. No Android, use o Chrome.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('As notificações não foram permitidas. Dá para liberar nas configurações do navegador, em Notificações.');
+  const reg = await navigator.serviceWorker.ready;
+  const { chave } = await chamarFn('push/chave');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveBytes(chave) });
+  await chamarFn('push/inscrever', { metodo: 'POST', corpo: { sub: sub.toJSON(), aparelho: navigator.userAgent.slice(0, 120) } });
+  await chamarFn('push/teste', { metodo: 'POST', corpo: {} });
+}
+function comoInstalar() {
+  const ios = ehIOS();
+  abrirModal('Instalar no celular', ios ? `<ol class="passos-app">
+      <li>Abra este site no <b>Safari</b>.</li><li>Toque no botão <b>Compartilhar</b> (o quadrado com a seta para cima, embaixo da tela).</li>
+      <li>Role e toque em <b>"Adicionar à Tela de Início"</b>, depois em <b>Adicionar</b>.</li><li>Abra o site pelo <b>ícone da Start</b> e toque em <b>"Ativar notificações"</b>.</li></ol>
+      <p class="sub">No iPhone, as notificações só funcionam com o site aberto pelo ícone da tela de início (iOS 16.4 ou mais novo).</p>`
+    : `<ol class="passos-app"><li>Abra este site no <b>Chrome</b>.</li><li>Toque nos <b>três pontinhos</b> no canto de cima.</li>
+      <li>Toque em <b>"Instalar app"</b> (ou "Adicionar à tela inicial").</li><li>Pronto: o ícone da Start aparece na tela do celular.</li></ol>`, { peq: true, sobr: 'Aplicativo' });
+}
+// cartão "Instale o app e ative as notificações" (some quando os dois estiverem feitos)
+async function montarCartaoApp(box, chamarFn) {
+  if (!box || EM_APP) return; // dentro do app Painel Start as notificações são ativadas pelo próprio app
+  const desenhar = async () => {
+    const est = await estadoPush(), inst = appInstalado();
+    if (est === 'ativo' && (inst || !ehCelular())) { box.innerHTML = ''; return; }
+    const pInst = !inst && ehCelular(), pNot = est !== 'ativo';
+    box.innerHTML = `<div class="cartao-app"><span class="ic">${ICONE_SINO}</span><div class="tx"><b>${pInst ? 'Instale o app e ative os avisos' : 'Ative as notificações'}</b>
+      <small>${est === 'negado' ? 'As notificações estão bloqueadas neste aparelho. Libere nas configurações do navegador, em Notificações.' : est === 'sem' ? 'Este navegador não aceita notificações. No Android, use o Chrome.' : 'Receba no celular quando seu pedido for aprovado, quando sair para entrega e o lembrete do adiantamento.'}</small>
+      <div class="bts">${pInst ? `<button type="button" class="pilula clara peq" id="app-inst">${APP.prompt ? 'Instalar app' : 'Como instalar'}</button>` : ''}
+      ${pNot && ['inativo', 'instalar'].includes(est) ? `<button type="button" class="pilula escura peq" id="app-not">Ativar notificações</button>` : ''}</div></div></div>`;
+    const bi = $('#app-inst', box);
+    if (bi) bi.onclick = async () => { if (APP.prompt) { APP.prompt.prompt(); await APP.prompt.userChoice.catch(() => {}); APP.prompt = null; desenhar(); } else comoInstalar(); };
+    const bn = $('#app-not', box);
+    if (bn) bn.onclick = async () => {
+      bn.disabled = true;
+      try { await ativarPush(chamarFn); toast('Notificações ativadas. Chegou um aviso de teste.', 'ok'); } catch (e) { toast(e.message, 'erro'); }
+      desenhar();
+    };
+  };
+  document.addEventListener('app-mudou', desenhar);
+  desenhar();
+}
+const ICONE_SINO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>';
+
 // ---------- ícones (traço, 1em, currentColor) ----------
 const SVG = (d, extra = '') => `<svg class="i ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONES = {
@@ -570,6 +696,89 @@ function blocoCliente(c) {
 function linhaItem(i, extra = '') {
   return `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
 }
+// ---------- adiantamento Onfly (técnico e painel) ----------
+const ST_AD = { enviado: ['Com o supervisor', 's-env'], devolvido: ['Devolvido para corrigir', 's-dev'], conferido: ['Com o Neidson', 's-conf'],
+  aprovado: ['Aprovado', 's-apr'], recusado: ['Recusado', 's-rec'], nao_precisa: ['Não vai precisar', 's-nao'], falta: ['Falta responder', 's-falta'] };
+const NAO_AD = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
+const diaMes = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');
+const somaDiasISO = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const reais = (n) => 'R$ ' + Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const reaisCurto = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+// "1.200,50" / "1200.5" / "150" -> número (NaN se não for número)
+function lerReais(v) {
+  const t = String(v ?? '').replace(/[^\d,.-]/g, '');
+  if (!t) return 0;
+  const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /\.\d{3}$/.test(t) ? t.replace(/\./g, '') : t);
+  return Number.isFinite(n) ? n : NaN;
+}
+const ajustado = (a) => a && a.status !== 'nao_precisa' && a.valor_final != null && Math.abs(a.valor_final - a.total) > 0.004;
+function stAdHTML(a, fora) {
+  const [r, c] = ST_AD[a ? a.status : 'falta'];
+  const aj = a && a.status === 'aprovado' && ajustado(a) ? ' com ajuste' : a && a.status === 'conferido' && a.sup_valor != null ? ' · ajustado' : '';
+  return `<span class="st-ad ${c}">${r}${aj}</span>${a && a.status === 'nao_precisa' ? ` <span class="sub">${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}</span>` : ''}${a && a.fora_prazo ? ' <span class="st-ad s-fora">Fora do prazo</span>' : ''}`;
+}
+const KM_L = 9; // média de consumo usada na estimativa do combustível
+const cliTxt = (c) => (c ? (c.cod ? `${c.cod} · ` : '') + c.nome + (c.cod ? '' : ' (sem cadastro)') : '');
+// ---------- mapa da rota (Leaflet + OpenStreetMap, carregado só quando precisa) ----------
+let leafletCarregando = null;
+function carregarLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletCarregando) return leafletCarregando;
+  leafletCarregando = new Promise((ok, erro) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+    const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js'; js.onload = ok; js.onerror = () => { leafletCarregando = null; erro(new Error('Não consegui carregar o mapa.')); }; document.head.appendChild(js);
+  });
+  return leafletCarregando;
+}
+async function desenharMapa(el, rota) {
+  if (!el || !rota || !rota.linha || !rota.linha.length) return;
+  try { await carregarLeaflet(); } catch (e) { el.innerHTML = '<p class="sub" style="padding:1rem">Não consegui carregar o mapa agora.</p>'; return; }
+  if (el._mapa) el._mapa.remove();
+  const mapa = L.map(el, { scrollWheelZoom: false, attributionControl: true });
+  el._mapa = mapa;
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(mapa);
+  const linha = L.polyline(rota.linha, { color: '#0b1633', weight: 4, opacity: .85 }).addTo(mapa);
+  (rota.pontos || []).forEach((p, i) => {
+    if (!isFinite(p.lat)) return;
+    const ic = L.divIcon({ className: 'mapa-pin' + (i ? '' : ' casa'), html: i ? String(i) : '⌂', iconSize: [26, 26], iconAnchor: [13, 13] });
+    L.marker([p.lat, p.lng], { icon: ic, title: p.nome }).addTo(mapa).bindTooltip((i ? `${i}. ` : 'Partida e volta: ') + p.nome);
+  });
+  mapa.fitBounds(linha.getBounds(), { padding: [24, 24] });
+  setTimeout(() => mapa.invalidateSize(), 200);
+}
+const tempoTxt = (min) => (min >= 60 ? `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}` : `${min} min`);
+function rotaResumoHTML(r) {
+  if (!r) return '';
+  return `<div class="rota-res"><div class="km"><b>${String(r.km).replace('.', ',')} km</b><small>ida e volta · ~${tempoTxt(r.minutos || 0)} de estrada</small></div>
+    <ol class="rota-seq"><li class="casa">${esc(r.partida || 'Partida')}</li>${(r.ordem || []).map((c) => `<li>${esc(c)}</li>`).join('')}<li class="casa">volta para a partida</li></ol></div>`;
+}
+// complementos do adiantamento (pedido extra depois de aprovado; só o Neidson aprova)
+const ST_COMP = { enviado: ['Com o Neidson', 's-conf'], aprovado: ['Aprovado', 's-apr'], recusado: ['Recusado', 's-rec'] };
+function compsHTML(comps, { acoes = false, excluir = false } = {}) {
+  if (!comps || !comps.length) return '';
+  return `<div class="ad-comps">${comps.map((c) => `<div class="ad-comp" data-cid="${c.id}">
+      <div class="cp-cab"><b>Complemento</b><span class="sub">${esc(diaMes(String(c.criado_em).slice(0, 10)))}</span><span class="st-ad ${ST_COMP[c.status][1]}">${c.status === 'aprovado' && c.dir_valor != null ? 'Aprovado com ajuste' : ST_COMP[c.status][0]}</span></div>
+      <div class="vals"><span>RDV <b>${reais(c.rdv)}</b></span><span>Combustível <b>${reais(c.comb)}</b></span><span>Total <b>${reais(c.total)}</b></span></div>
+      ${c.cliente ? `<p class="mot"><b>Cliente:</b> ${esc(cliTxt(c.cliente))}</p>` : ''}<p class="mot"><b>Motivo:</b> ${esc(c.motivo)}</p>
+      ${c.dir_obs ? `<p class="mot ${c.status === 'recusado' ? 'rec' : 'aj'}"><b>${c.status === 'recusado' ? 'Motivo da recusa' : `Ajuste do Neidson: ${reais(c.dir_valor)}`}:</b> ${esc(c.dir_obs)}</p>` : ''}
+      ${acoes && c.status === 'enviado' ? `<div class="acoes"><button class="pilula verde peq" data-cac="aprovar" data-cid="${c.id}">✓ Aprovar ${reais(c.total)}</button><button class="pilula clara peq" data-cac="ajustar" data-cid="${c.id}">Ajustar</button><button class="pilula contorno peq" data-cac="recusar" data-cid="${c.id}">Recusar</button></div>` : ''}
+      ${excluir ? `<button class="link-sub ad-cexc" data-cexc="${c.id}">Excluir complemento</button>` : ''}</div>`).join('')}</div>`;
+}
+const compsAprovados = (comps) => (comps || []).filter((c) => c.status === 'aprovado').reduce((t, c) => t + (c.valor_final || 0), 0);
+function rdvHTML(a) {
+  if (!a || a.status === 'nao_precisa' || a.total == null) return '';
+  return `<div class="ad-rdv"><div><span>Alimentação</span><b>${reais(a.alim)}</b></div><div><span>Hotel</span><b>${reais(a.hotel)}</b></div>
+    <div><span>Outros</span><b>${reais(a.outros)}</b></div>${a.outros_just || a.outros_cli ? `<div class="just">${a.outros_cli ? `<span>Cliente de "Outros"</span>${esc(cliTxt(a.outros_cli))}<br>` : ''}<span>Motivo de "Outros"</span>${esc(a.outros_just || '')}</div>` : ''}
+    <div class="sub-t"><span>RDV</span><b>${reais((a.alim || 0) + (a.hotel || 0) + (a.outros || 0))}</b></div><div><span>Combustível</span><b>${reais(a.comb)}</b></div>
+    ${a.comb_calc != null ? `<div class="calc"><span>Estimado pela rota: ${String(a.rota && a.rota.km || '').replace('.', ',')} km ÷ ${KM_L} km/L × ${reais(a.preco_litro)}/L</span><b>${reais(a.comb_calc)}</b></div>` : ''}
+    ${a.comb_just ? `<div class="just"><span>${a.comb_calc != null ? 'Por que o combustível é diferente do estimado' : 'Como chegou no valor do combustível'}</span>${esc(a.comb_just)}</div>` : ''}
+    <div class="tot"><span>Total pedido</span><b>${reais(a.total)}</b></div>
+    ${a.sup_valor != null ? `<div class="aj"><span>Ajuste do supervisor${a.sup_obs ? ' — ' + esc(a.sup_obs) : ''}</span><b>${reais(a.sup_valor)}</b></div>` : ''}
+    ${a.dir_valor != null ? `<div class="aj"><span>Ajuste do Neidson${a.dir_obs ? ' — ' + esc(a.dir_obs) : ''}</span><b>${reais(a.dir_valor)}</b></div>` : ''}
+    ${a.status === 'aprovado' ? `<div class="fin"><span>Valor aprovado</span><b>${reais(a.valor_final)}</b></div>` : ''}</div>`;
+}
+const histAdHTML = (h) => (h && h.length ? `<ul class="hist">${h.map((x) => `<li><b style="font-weight:500">${esc(x.acao)}</b>${x.detalhe ? ' — ' + esc(x.detalhe) : ''}<br><span class="q">${esc(x.quem)} · ${fmtDataHora(x.quando)}</span></li>`).join('')}</ul>` : '');
+
 // ---------- histórico do técnico (painel, diretoria e o próprio técnico) ----------
 let REGRAS = null; // regras dos avisos, carregadas do servidor
 const GRUPOS_HIST = [['ferramenta', 'Ferramentas'], ['epi', "EPI's"], ['camiseta', 'Camisetas'], ['brinde', 'Brindes'], ['amostra', 'Amostras'], ['peca', 'Peças'], ['divulgacao', 'Banners e adesivos']];
@@ -579,6 +788,27 @@ function paraQueHist(x) {
   if (x.finalidade === 'uso_proprio') return 'Uso próprio';
   const b = x.finalidade === 'brinde' && x.brinde_ocasiao ? ` · ${BRINDE_OCASIAO[x.brinde_ocasiao] || ''} · ${x.brinde_pessoas} pessoas` : '';
   return `${ROT_FIN(x.finalidade)}${b}${x.nome_cliente ? ' · ' + x.nome_cliente : ''}`;
+}
+// cartão aberto: os itens do grupo juntados por item (quanto no total, em quantos pedidos e quais pedidos)
+function painelGrupoHist(d, g, fora) {
+  const rot = (GRUPOS_HIST.find((x) => x[0] === g) || [])[1] || '';
+  const its = d.itens.filter((x) => x.grupo === g);
+  const mapa = new Map();
+  for (const x of its) {
+    const k = nomeItemHist(x).toUpperCase();
+    if (!mapa.has(k)) mapa.set(k, { nome: nomeItemHist(x), cat: x.categoria, un: rotUnidade(x), qtd: 0, ped: [], rep: false });
+    const m = mapa.get(k);
+    if (!fora(x)) { m.qtd += Number(x.qtd) || 0; if (x.repetido) m.rep = true; }
+    m.ped.push(x);
+  }
+  const grupos = [...mapa.values()].sort((a, b) => b.qtd - a.qtd || b.ped.length - a.ped.length);
+  const nPed = new Set(its.filter((x) => !fora(x)).map((x) => x.sid)).size;
+  return `<div class="ht-exp"><div class="ht-exp-cab"><b>${esc(rot)}</b><span class="sub">${grupos.length} ${grupos.length === 1 ? 'item' : 'itens diferentes'} · ${nPed} ${nPed === 1 ? 'pedido' : 'pedidos'}</span><button type="button" class="link-sub" data-hg="${g}">Fechar</button></div>
+    ${grupos.map((m) => `<div class="ht-it ${m.rep ? 'rep' : ''}">
+      <div class="ht-it-cab"><span class="n">${esc(m.nome)}${m.rep ? ' <b class="urgente">⚠ repetido</b>' : ''}</span><span class="q"><b>${fmtNum(m.qtd)}</b> ${esc(m.un)} · ${m.ped.length} ${m.ped.length === 1 ? 'pedido' : 'pedidos'}</span></div>
+      <div class="ht-peds">${m.ped.map((x) => `<button type="button" class="ht-ped ${fora(x) ? 'fora' : ''} ${x.repetido && !fora(x) ? 'rep' : ''}" data-hp="${x.sid}" title="${esc(paraQueHist(x))}"><b>#${x.sid}</b> ${fmtData(x.criado_em).slice(0, 5)} · ${fmtQtd(x.qtd)} ${esc(rotUnidade(x))}${x.nome_cliente && x.finalidade !== 'uso_proprio' ? ' · ' + esc(x.nome_cliente) : ''} <i>${esc(STATUS[x.status] || x.status)}</i></button>`).join('')}</div>
+      ${m.ped.filter((x) => x.motivo_rep && !fora(x)).map((x) => `<div class="rep-mot">#${x.sid} pediu de novo: ${esc(x.motivo_rep)}</div>`).join('')}
+    </div>`).join('')}</div>`;
 }
 // monta o histórico em "box": carregar(dias) busca os dados; abrirPedido(id) abre um pedido da lista
 function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
@@ -592,11 +822,13 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
       ${proprio ? '' : `<div class="ht-cab"><h3>${esc(t.nome)}</h3><span class="sub">${[t.papel === 'GM' ? 'GM' : 'Técnico', t.cod, t.cidade, t.regiao ? 'Região ' + t.regiao : ''].filter(Boolean).map(esc).join(' · ')}</span></div>`}
       <div class="chips ht-f">${PERIODOS_HIST.map(([v, r]) => `<button type="button" class="chip ${f.dias === v ? 'ativo' : ''}" data-hd="${v}">${r}</button>`).join('')}</div>
       <div class="ht-kpis">${GRUPOS_HIST.map(([g, r]) => {
-        const v = d.totais[g] || 0, md = d.medias[g] || 0, alto = md > 0 && v >= 2 && v > md * 2;
-        return `<button type="button" class="ht-kpi ${alto ? 'alto' : ''} ${f.grupo === g ? 'ativo' : ''}" data-hg="${g}"><span class="c">${r}</span><span class="v">${fmtNum(v)}</span><span class="m">${alto ? fmtNum(v / md) + '× a média' : 'média'} (${fmtNum(md)})</span></button>`;
+        const v = d.totais[g] || 0, md = d.medias[g] || 0, alto = md > 0 && v >= 2 && v > md * 2, tem = d.itens.some((x) => x.grupo === g);
+        return `<button type="button" class="ht-kpi ${alto ? 'alto' : ''} ${f.grupo === g ? 'ativo' : ''} ${tem ? 'abre' : 'vazio'}" ${tem ? `data-hg="${g}"` : 'disabled'}><span class="c">${r}</span><span class="v">${fmtNum(v)}</span><span class="m">${alto ? fmtNum(v / md) + '× a média' : 'média'} (${fmtNum(md)})</span>${tem ? `<span class="abrir">${f.grupo === g ? 'Fechar ▴' : 'Ver itens ▾'}</span>` : ''}</button>`;
       }).join('')}</div>
+      ${f.grupo ? painelGrupoHist(d, f.grupo, fora) : ''}
       <p class="sub ht-nota">Quantidades somadas no período. A média é entre os ${d.n_tecnicos} técnicos que fizeram pedidos no período. Recusados e cancelados não entram nas contas.${nRep ? ` <b class="urgente">${nRep} ${nRep === 1 ? 'item repetido' : 'itens repetidos'}.</b>` : ''}${f.grupo ? ` <button type="button" class="link-sub" data-hg="">Ver tudo</button>` : ''}</p>
-      <div class="ht-lista">${lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
+      ${(d.adiant || []).length && !f.grupo ? `<div class="ht-ad"><h4>Adiantamentos Onfly</h4>${d.adiant.map((x) => `<div class="ht-ad-l"><span class="d">Semana ${diaMes(x.semana)}</span><span class="c">${esc((x.cidades || []).join(', ') || '—')}</span><span class="v">${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}${compsAprovados(x.comps) ? `<small class="sub" style="display:block">+ ${reais(compsAprovados(x.comps))} compl.</small>` : ''}</span><span class="s">${stAdHTML(x)}${(x.comps || []).some((c) => c.status === 'enviado') ? '<span class="tag-comp pend">complemento pendente</span>' : ''}</span></div>`).join('')}</div>` : ''}
+      <div class="ht-lista">${f.grupo ? '' : lista.length ? `<div class="ht-l ht-th"><span>Data</span><span>Pedido</span><span>Item</span><span>Qtd</span><span>Para quê</span><span>Situação</span></div>` + lista.map((x) => `
         <div class="ht-l ${x.repetido && !fora(x) ? 'rep' : ''} ${fora(x) ? 'fora' : ''}" data-hp="${x.sid}" role="button" tabindex="0">
           <span class="d">${fmtData(x.criado_em)}</span><span class="p tab">#${x.sid}</span>
           <span class="i">${tagCat(x.grupo === 'brinde' ? '' : x.categoria)}${esc(nomeItemHist(x))}${x.repetido && !fora(x) ? ' <b class="urgente">⚠ repetido</b>' : ''}${x.motivo_rep && !fora(x) ? `<small class="rep-mot">Motivo: ${esc(x.motivo_rep)}</small>` : ''}</span>
@@ -605,6 +837,7 @@ function montarHistTec(box, carregar, abrirPedido, { proprio = false } = {}) {
     $$('[data-hd]', box).forEach((b) => (b.onclick = () => { f.dias = +b.dataset.hd; buscar(); }));
     $$('[data-hg]', box).forEach((b) => (b.onclick = () => { f.grupo = f.grupo === b.dataset.hg ? '' : b.dataset.hg; desenhar(); }));
     $$('[data-hp]', box).forEach((el) => (el.onclick = () => abrirPedido(+el.dataset.hp)));
+    const pg = $('.ht-exp', box); if (pg) pg.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   const buscar = async () => {
     if (!d) box.innerHTML = '<p class="sub">Carregando o histórico…</p>';

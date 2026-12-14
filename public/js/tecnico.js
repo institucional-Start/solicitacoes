@@ -40,7 +40,8 @@ function carteiraDe(nome) {
 }
 const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : eu?.nome);
 
-function sair() {
+async function sair() {
+  if (token && !MODO_EQUIPE) await desligarAppPush((c, o = {}) => api(c, { ...o, token }));
   guardar(CH_TOKEN, null); guardar(CH_TOKEN + '_user', null); token = null; eu = null;
   if (MODO_EQUIPE) location.href = '/painel.html'; else telaLogin();
 }
@@ -52,13 +53,15 @@ function tratarErro(e) {
 // itens do menu / cabeçalho
 const ITENS = () => MODO_EQUIPE
   ? [{ id: 'nova', rot: 'Nova solicitação' }, { id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair', soMenu: true }]
-  : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, { id: 'pin', rot: 'Trocar senha', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
+  : [{ id: 'inicio', rot: 'Início' }, { id: 'nova', rot: 'Nova solicitação' }, { id: 'lista', rot: 'Minhas solicitações' }, ...(ehGM() ? [] : [{ id: 'adiant', rot: 'Adiantamento Onfly' }]), { id: 'pin', rot: 'Trocar senha', soMenu: true }, { id: 'sair', rot: 'Sair', soMenu: true }];
+const ehGM = () => !!(eu && eu.papel === 'GM'); // GM não pede adiantamento
 function ir(id) {
   if (id === '__inicio' || id === 'inicio') return MODO_EQUIPE ? novaSolicitacao(false) : telaInicio();
   if (id === 'nova') return novaSolicitacao(!!ler(chRasc()));
   if (id === 'lista') { if ($('#minhas')) return rolarPara($('#minhas')); telaInicio().then(() => rolarPara($('#minhas'))); return; }
   if (id === 'pin') return trocarPin();
   if (id === 'historico') return meuHistorico();
+  if (id === 'adiant') return telaAdiantTec();
   if (id === 'painel') return (location.href = '/painel.html');
   if (id === 'sair') return sair();
 }
@@ -66,7 +69,7 @@ function montarCab(ativo, fixo) {
   const usuario = !eu || !token ? null : MODO_EQUIPE
     ? { nome: eu.nome, papel: { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria' }[eu.papel] || '', acoes: [{ id: 'painel', rot: 'Voltar ao painel' }, { id: 'sair', rot: 'Sair' }] }
     : { nome: eu.nome, papel: eu.papel === 'GM' ? 'GM' : 'Técnico', acoes: [{ id: 'historico', rot: 'Meu histórico' }, { id: 'pin', rot: 'Trocar minha senha' }, { id: 'sair', rot: 'Sair' }] };
-  return cabecalhoHTML({ titulo: 'Amostras', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo, usuario });
+  return cabecalhoHTML({ titulo: 'Solicitações', sub: MODO_EQUIPE ? 'Lançamento pela equipe Institucional' : 'Área do técnico', itens: ITENS(), ativo, fixo, usuario });
 }
 function finalizar(ativo) {
   ligarCabecalho(app, ITENS(), ir);
@@ -196,13 +199,23 @@ async function telaInicio() {
     <div class="shell conteudo">
       <div class="esq">
         <span class="sobr" data-r style="--d:200ms">Área do técnico${eu.cod ? ' · ' + eu.cod : ''}</span>
-        <h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que vamos', '<em>testar hoje?</em>'], 250)}</h1>
+        ${ehGM() ? `<h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que vamos', '<em>testar hoje?</em>'], 250)}</h1>
         <p class="texto-hero" data-r style="--d:650ms" id="resumo-txt">Carregando suas solicitações…</p>
         <div class="acoes" data-r style="--d:750ms;margin-top:0">
           ${pilula('Nova solicitação', { id: 'nova', cls: 'escura' })}
           <button class="pilula contorno" id="ver-lista">Minhas solicitações em andamento</button>
           <button class="pilula contorno" id="meu-hist-topo">Meu histórico</button>
+        </div>` : `<h1 class="titulo-hero rev">${linhas([`Olá, ${esc(nomeBonito)}.`, 'O que você', '<em>precisa hoje?</em>'], 250)}</h1>
+        <div id="aviso-ad"></div>
+        <div class="portas" data-r style="--d:650ms">
+          <button class="porta" id="nova"><span class="ic">${ICONE_TIPO.amostra}</span><span class="tx"><b>Amostras e materiais</b><small>Amostras, peças, banners, EPI, camisetas e ferramentas</small></span><span class="seta">${ICONES.seta}</span></button>
+          <button class="porta ad" id="ir-adiant"><span class="ic">${ICONE_ADIANT}</span><span class="tx"><b>Adiantamento Onfly</b><small id="porta-ad-sub">RDV e combustível da semana</small></span><span class="seta">${ICONES.seta}</span></button>
         </div>
+        <div class="acoes" data-r style="--d:750ms;margin-top:1rem">
+          <button class="pilula contorno peq" id="ver-lista">Minhas solicitações em andamento</button>
+          <button class="pilula contorno peq" id="meu-hist-topo">Meu histórico</button>
+        </div>
+        <div id="cartao-app"></div>`}
         ${rasc ? `<div class="aviso" data-r style="--d:850ms;max-width:30rem">Você tem uma solicitação não enviada. <button class="link-sub" id="continuar">Continuar preenchendo</button> <button class="link-sub descartar" id="descartar">Excluir</button></div>` : ''}
       </div>
       <div class="dir">
@@ -233,6 +246,17 @@ async function telaInicio() {
   $('#trocar-pin').onclick = trocarPin;
   $('#meu-hist').onclick = meuHistorico;
   $('#meu-hist-topo').onclick = meuHistorico;
+  if (!ehGM()) { $('#ir-adiant').onclick = telaAdiantTec; avisoAdiantInicio(); }
+  montarCartaoApp($('#cartao-app'), (c, o = {}) => api(c, { ...o, token }));
+  ligarApp((c, o = {}) => api(c, { ...o, token }), eu && eu.nome);
+  // tocou numa notificação: abre a tela certa
+  const q = new URLSearchParams(location.search), irPara = q.get('ir');
+  if (irPara) {
+    history.replaceState(null, '', '/');
+    if (irPara === 'adiant' && !ehGM()) return telaAdiantTec();
+    if (irPara === 'pedido' && +q.get('id')) return verSolicitacao(+q.get('id'));
+    if (irPara === 'supervisor') return abrirPainelSupervisor();
+  }
   if (rasc) $('#continuar').onclick = () => novaSolicitacao(true);
   if (rasc) $('#descartar').onclick = descartarRascunho;
   try {
@@ -240,7 +264,7 @@ async function telaInicio() {
     const n = (f) => minhas.filter(f).length;
     const and = n((s) => !['concluido', 'recusado', 'cancelado'].includes(s.status));
     desenharResumoTec();
-    $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
+    if ($('#resumo-txt')) $('#resumo-txt').textContent = and ? `Você tem ${and} solicitaç${and === 1 ? 'ão' : 'ões'} em andamento. Peça novas amostras ou acompanhe as etapas abaixo.` : 'Peça amostras e peças para seus testes e prospecções. A diretoria aprova e a equipe envia.';
     $('#nums').innerHTML = [
       [n((s) => ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)), 'Em preparação', 'amarelo'],
       [n((s) => ['aprovado', 'confirmado', 'carregamento'].includes(s.status)), 'Aprovadas, a caminho', ''],
@@ -449,6 +473,331 @@ async function verSolicitacao(id) {
       });
     };
   } catch (e) { if (meu === verPedido && $('#modal .esqueleto-det')) fecharModal(); tratarErro(e); }
+}
+// ================= adiantamento Onfly (técnico) =================
+const ICONE_ADIANT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>';
+const ICONE_RELOGIO = '<svg class="rel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+let ADM = null; // dados do adiantamento do técnico (semana, pedido atual, últimas semanas, cidades salvas)
+const carregarAdm = async () => (ADM = await api('adiant/meu', { token }));
+const diasEntre = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+// cartão de aviso da tela inicial: falta enviar (amarelo; no dia do prazo ou depois, vermelho) ou devolvido para corrigir
+async function avisoAdiantInicio() {
+  try { await carregarAdm(); } catch (e) { return; }
+  const box = $('#aviso-ad'), sub = $('#porta-ad-sub'); if (!box) return;
+  const M = ADM, a = M.atual, sem = diaMes(M.semana), pz = diaMes(M.prazo);
+  if (sub) sub.textContent = !a ? `Semana de ${sem} · falta enviar` : a.status === 'nao_precisa' ? `Semana de ${sem} · não vai precisar` : `Semana de ${sem} · ${ST_AD[a.status][0].replace(/^\S+/, (w) => w.toLowerCase())}${a.status === 'aprovado' ? ' ' + reais(a.valor_final) : ''}`;
+  let h = '';
+  if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>O supervisor devolveu o seu adiantamento da semana de ${sem}</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
+  else if (!a) {
+    const d = diasEntre(M.hoje, M.prazo);
+    h = d > 0 ? `<div class="alerta-ad am">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`}</div><h3>Envie seu adiantamento da semana de ${sem}</h3><p>O prazo é <b>quarta, ${pz}</b>.</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`
+      : `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 0 ? 'Prazo é hoje' : 'Prazo encerrado'}</div><h3>Seu adiantamento da semana de ${sem} ainda não foi enviado</h3><p>${d === 0 ? `Envie até o fim do dia de hoje, <b>quarta ${pz}</b>. Depois disso o pedido entra como <b>fora do prazo</b>.` : `O prazo era <b>quarta, ${pz}</b>. Envie o quanto antes: o pedido entra como <b>fora do prazo</b>.`}</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`;
+  }
+  box.innerHTML = h;
+  const b = $('[data-ad-ir]', box); if (b) b.onclick = telaAdiantTec;
+  // supervisor: a terceira porta abre o painel do supervisor com o mesmo login
+  if (M.direto && !$('#ir-sup')) {
+    $('.portas').insertAdjacentHTML('beforeend', `<button class="porta sup" id="ir-sup"><span class="ic">${ICONE_EQUIPE}</span><span class="tx"><b>Painel do supervisor</b><small>Conferir os adiantamentos da equipe e acompanhar os técnicos</small></span><span class="seta">${ICONES.seta}</span></button>`);
+    $('#ir-sup').onclick = abrirPainelSupervisor;
+  }
+}
+const ICONE_EQUIPE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 14.6c2.3.2 4 1.7 4.5 4.4"/></svg>';
+async function abrirPainelSupervisor(e) {
+  const b = e && e.currentTarget; if (b) b.disabled = true;
+  try {
+    const r = await api('login/supervisor', { metodo: 'POST', token, corpo: {} });
+    guardar('tok_painel', r.token); guardar('tok_painel_user', r.usuario);
+    location.href = '/painel.html';
+  } catch (er) { if (b) b.disabled = false; tratarErro(er); }
+}
+async function telaAdiantTec(editar) {
+  if (ehGM()) return telaInicio();
+  if (!editar || !ADM) {
+    app.innerHTML = `${montarCab('adiant', true)}<div class="shell ad-tec"><p class="sub" style="padding:4rem 0">Carregando…</p></div>`; finalizar('adiant');
+    try { await carregarAdm(); } catch (e) { return tratarErro(e); }
+  }
+  const M = ADM, a = M.atual;
+  const podeEditar = !a || ['enviado', 'devolvido', 'nao_precisa'].includes(a.status);
+  const formAberto = podeEditar && (editar || !a || a.status === 'devolvido');
+  const pz = diaMes(M.prazo), d = diasEntre(M.hoje, M.prazo);
+  app.innerHTML = `${montarCab('adiant', true)}
+  <div class="shell ad-tec">
+    <button class="link-sub" id="ad-volta" style="padding:0">← Início</button>
+    <span class="sobr" style="margin-top:1.25rem">Adiantamento Onfly</span>
+    <h1 class="h2" style="margin:.35rem 0 .3rem">Semana de ${diaMes(M.semana)}</h1>
+    <p class="sub">Segunda ${diaMes(M.semana)} a sexta ${diaMes(somaDiasISO(M.semana, 4))} · ${!a || a.status === 'devolvido' ? (d > 0 ? `enviar até <b>quarta, ${pz}</b>` : d === 0 ? `<b class="urgente">o prazo é hoje (quarta, ${pz})</b>` : `<b class="urgente">o prazo foi quarta, ${pz}: vai como fora do prazo</b>`) : `prazo: quarta, ${pz}`}</p>
+    ${compAndamentoHTML(M)}
+    <div id="ad-corpo"></div>
+    ${M.semanas.length ? `<span class="rot-campo" style="margin-top:2.25rem">Suas últimas semanas</span><div class="ad-sems">${M.semanas.map((x, i) => `
+      <details class="ad-semana"><summary><span class="d">Semana de ${diaMes(x.semana)}</span><span class="s">${stAdHTML(x)}</span><b>${x.status === 'nao_precisa' ? '—' : reais(x.valor_final)}</b></summary>
+        ${x.cidades.length ? `<p class="sub" style="margin:.5rem 0 0">${esc(x.cidades.join(', '))}</p>` : ''}${x.status !== 'nao_precisa' ? rdvHTML(x) : ''}${x.dir_obs && x.status === 'recusado' ? `<p class="sub"><b>Motivo:</b> ${esc(x.dir_obs)}</p>` : ''}${compsHTML(x.comps)}</details>`).join('')}</div>` : ''}
+  </div>`;
+  finalizar('adiant');
+  $('#ad-volta').onclick = telaInicio;
+  $('.ad-tec').addEventListener('click', (e) => { const b = e.target.closest('[data-pcomp]'); if (b) pedirComplemento([M.atual, ...M.semanas].find((x) => x && x.id === +b.dataset.pcomp)); });
+  const corpo = $('#ad-corpo');
+  if (formAberto) return formAdiantTec(corpo, a);
+  // pedido já enviado: mostra a situação
+  const st = a.status;
+  const cab = { enviado: ['Enviado', 'Aguardando o supervisor: ele aprova ou manda para o Neidson. Você ainda pode alterar até lá.'], conferido: ['Conferido', 'Aguardando a aprovação do Neidson.'],
+    aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.`], recusado: ['Recusado', esc(a.dir_obs || '')],
+    nao_precisa: ['Você não vai precisar nesta semana', `${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}`] }[st];
+  corpo.innerHTML = `<div class="ad-status ${ST_AD[st][1]}"><b>${cab[0]}</b><p>${cab[1]}</p></div>
+    ${a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
+    ${st !== 'nao_precisa' ? `<span class="rot-campo">Valores</span>${rdvHTML(a)}` : ''}
+    ${['enviado', 'conferido', 'aprovado'].includes(st) ? '<p class="sub ad-onfly">Lembre de solicitar também na <b>Onfly</b>.</p>' : ''}
+    ${st === 'aprovado' ? compsHTML(a.comps) + (a.pode_comp ? `<button class="pilula clara peq ad-pcomp" data-pcomp="${a.id}">+ Pedir complemento desta semana</button>` : '') : ''}
+    <div class="acoes">${st === 'enviado' ? pilula('Alterar pedido', { id: 'ad-alt', cls: 'escura' }) + '<button class="pilula contorno" id="ad-nao">Não vou precisar nesta semana</button>' : st === 'nao_precisa' ? pilula('Vou precisar: preencher agora', { id: 'ad-alt', cls: 'escura' }) : ''}</div>`;
+  const alt = $('#ad-alt'); if (alt) alt.onclick = () => telaAdiantTec(true);
+  const nao = $('#ad-nao'); if (nao) nao.onclick = naoVouPrecisar;
+}
+// semana em andamento já aprovada: mostra os complementos e o botão de pedir mais
+function compAndamentoHTML(M) {
+  const x = M.semanas.find((s2) => s2.semana === somaDiasISO(M.semana, -7) && s2.status === 'aprovado');
+  if (!x) return '';
+  return `<div class="ad-andamento"><div class="t"><span class="sobr">Semana em andamento</span><b>Semana de ${diaMes(x.semana)}</b>
+      <small>Aprovado: ${reais(x.valor_final)}${compsAprovados(x.comps) ? ` + complemento ${reais(compsAprovados(x.comps))}` : ''}</small></div>
+    ${x.pode_comp ? `<button class="pilula amarela peq" data-pcomp="${x.id}">+ Pedir complemento</button>` : ''}
+    ${compsHTML(x.comps)}</div>`;
+}
+// escolher o cliente (base de clientes do site, por código ou nome; ou cliente sem cadastro)
+function campoCliente(box, ini, mudou) {
+  if (!box) return;
+  let sel = ini || null, semCad = !!(ini && !ini.cod), marc = 0, lista = [];
+  if (!CLIENTES.lista.length) carregarClientes();
+  const desenhar = () => {
+    box.innerHTML = sel && sel.cod && !semCad ? `<div class="cli-esc"><span><b>${esc(sel.cod)}</b> · ${esc(sel.nome)}</span><button type="button" class="link-sub" data-troca>Trocar</button></div>`
+      : `<div class="ad-busca-cid"><input type="text" data-cli maxlength="120" autocomplete="off" placeholder="${semCad ? 'Nome da empresa' : 'Digite o código ou o nome do cliente'}" value="${esc(semCad && sel ? sel.nome : '')}"><div class="ad-sug oculto" data-csug></div></div>
+        <label class="check" style="margin-top:.4rem"><input type="checkbox" data-semcad ${semCad ? 'checked' : ''}> Cliente ainda não tem cadastro</label>`;
+    const tr = $('[data-troca]', box); if (tr) tr.onclick = () => { sel = null; mudou(null); desenhar(); $('[data-cli]', box).focus(); };
+    const sc = $('[data-semcad]', box); if (sc) sc.onchange = () => { semCad = sc.checked; sel = null; mudou(null); desenhar(); $('[data-cli]', box).focus(); };
+    const i = $('[data-cli]', box), sg = $('[data-csug]', box);
+    if (!i) return;
+    const escolher = (k) => { const x = lista[k]; if (!x) return; sel = { cod: String(x[0]), nome: x[1] }; mudou(sel); desenhar(); };
+    i.oninput = () => {
+      if (semCad) { sel = i.value.trim() ? { cod: null, nome: i.value.trim() } : null; mudou(sel); return; }
+      sel = null; mudou(null);
+      const q = i.value.trim(); lista = q.length >= 2 ? sugerirClientes(q, /^\d+$/.test(q)) : []; marc = 0;
+      sg.innerHTML = lista.map((x, k) => `<button type="button" class="${k ? '' : 'marc'}" data-ck="${k}">${esc(x[1])}<span>${esc(x[0])}</span></button>`).join('');
+      sg.classList.toggle('oculto', !lista.length);
+      $$('[data-ck]', sg).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); escolher(+b.dataset.ck); }));
+    };
+    i.onkeydown = (e) => {
+      const bs = $$('[data-ck]', sg);
+      if (e.key === 'ArrowDown' && bs.length) { e.preventDefault(); marc = Math.min(marc + 1, bs.length - 1); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+      else if (e.key === 'ArrowUp' && bs.length) { e.preventDefault(); marc = Math.max(marc - 1, 0); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+      else if (e.key === 'Enter' && bs.length) { e.preventDefault(); escolher(marc); }
+    };
+    i.onblur = () => setTimeout(() => sg && sg.classList.add('oculto'), 150);
+  };
+  desenhar();
+}
+// pedido de complemento: só depois do adiantamento aprovado, com motivo obrigatório; vai direto para o Neidson
+function pedirComplemento(a) {
+  if (!a) return;
+  const c = abrirModal('Pedir complemento', `<p class="sub">Semana de ${diaMes(a.semana)} · adiantamento aprovado de ${reais(a.valor_final)}. Use quando precisar de mais dinheiro nesta semana. O pedido vai direto para o <b>Neidson</b> aprovar.</p>
+    <div class="ad-lin"><span>RDV</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="cp-rdv" placeholder="0,00" autocomplete="off"></div></div>
+    <div class="ad-lin"><span>Combustível</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="cp-comb" placeholder="0,00" autocomplete="off"></div></div>
+    <div class="ad-lin tot"><span>Total do complemento</span><b id="cp-tot">R$ 0,00</b></div>
+    <label>Qual cliente vai atender? *</label><div id="cp-cli"></div>
+    <label for="cp-mot">Motivo *</label><textarea id="cp-mot" rows="3" maxlength="400" placeholder="Ex.: comprar uma mangueira para a instalação do dosador; retorno a Imperatriz, a quantidade pedida não foi suficiente"></textarea>
+    <div class="acoes">${pilula('Enviar para o Neidson', { id: 'cp-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  let cli = null; campoCliente($('#cp-cli', c), null, (x) => { cli = x; });
+  const tot = () => (lerReais($('#cp-rdv', c).value) || 0) + (lerReais($('#cp-comb', c).value) || 0);
+  ['#cp-rdv', '#cp-comb'].forEach((q) => ($(q, c).oninput = () => { $('#cp-tot', c).textContent = reais(tot()); }));
+  $('#cp-ok', c).onclick = async (e) => {
+    const bt = e.currentTarget;
+    if (!(tot() > 0)) return toast('Informe o valor do RDV ou do combustível.', 'erro');
+    if (!(cli && cli.nome)) { $('#cp-cli input', c).focus(); return toast('Informe qual cliente vai atender.', 'erro'); }
+    if ($('#cp-mot', c).value.trim().length < 5) return toast('Conte o motivo do complemento.', 'erro');
+    bt.disabled = true;
+    try {
+      await api(`adiant/${a.id}/complemento`, { metodo: 'POST', token, corpo: { rdv: $('#cp-rdv', c).value, comb: $('#cp-comb', c).value, motivo: $('#cp-mot', c).value, cliente: cli } });
+      const c2 = abrirModal('Complemento enviado', `<div class="ad-status s-conf"><b>Enviado para o Neidson</b><p>Você recebe o aviso quando ele aprovar, ajustar ou recusar.</p></div>
+        <div class="ad-onfly-forte"><b>Agora solicite também na Onfly</b><p>O complemento de ${reais(tot())} precisa ser lançado lá também.</p></div>
+        <div class="acoes">${pilula('Entendi', { id: 'cp-fim', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+      $('#cp-fim', c2).onclick = () => { fecharModal(); telaAdiantTec(); };
+    } catch (er) { bt.disabled = false; tratarErro(er); }
+  };
+}
+function formAdiantTec(corpo, a) {
+  const M = ADM;
+  const ini = a && a.status !== 'nao_precisa' ? a : null;
+  const F = { cids: [...(ini ? ini.cidades : [])], alim: ini ? ini.alim : '', hotel: ini ? ini.hotel : '', outros: ini ? ini.outros : '', just: ini ? ini.outros_just || '' : '', comb: ini ? ini.comb : '', obs: ini ? ini.obs || '' : '',
+    cli: ini ? ini.outros_cli : null, rota: ini ? ini.rota : null, rotaCids: ini && ini.rota ? [...ini.cidades] : null, preco: ini && ini.preco_litro ? ini.preco_litro : M.ultimo_preco || '', combJust: ini ? ini.comb_just || '' : '',
+    partida: M.partida };
+  const todas = () => { const l = [...M.cidades]; F.cids.forEach((c) => { if (!l.some((x) => x.toUpperCase() === c.toUpperCase())) l.push(c); }); return l; };
+  const tem = (c) => F.cids.some((x) => x.toUpperCase() === c.toUpperCase());
+  const fmt = (v) => (v === '' || v == null ? '' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const linhaV = (k, rot, sub2 = '') => `<div class="ad-lin"><span>${rot}${sub2 ? `<small>${sub2}</small>` : ''}</span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" data-v="${k}" value="${fmt(F[k])}" placeholder="0,00" autocomplete="off"></div></div>`;
+  corpo.innerHTML = `
+    ${a && a.status === 'devolvido' ? `<div class="ad-status s-dev"><b>O supervisor pediu para corrigir</b><p>${esc(a.dev_obs || '')}</p></div>` : ''}
+    <div class="ad-bl"><h3><span class="n">1</span>Cidades da semana</h3><p class="sub">Toque para marcar. As cidades que você usar ficam salvas para as próximas semanas.</p>
+      <div class="chips ad-cids" id="ad-cids"></div>
+      <div class="ad-add"><div class="ad-busca-cid"><input type="text" id="ad-nova" maxlength="60" placeholder="Digite a cidade…" autocomplete="off"><div class="ad-sug oculto" id="ad-sug"></div></div><button type="button" class="pilula clara peq" id="ad-add">Adicionar</button></div>
+      ${M.ultimas_cidades.length ? '<button type="button" class="link-sub" id="ad-rep" style="padding:0;margin-top:.6rem">↺ Repetir as cidades da semana passada</button>' : ''}</div>
+    <div class="ad-bl"><h3><span class="n">2</span>RDV</h3>
+      ${linhaV('alim', 'Alimentação')}${linhaV('hotel', 'Hotel')}${linhaV('outros', 'Outros', 'cliente e motivo obrigatórios')}
+      <div class="ad-just ${Number(lerReais(F.outros)) > 0 ? '' : 'oculto'}" id="ad-just"><label>Para qual cliente? <span class="obrig">*</span></label><div id="ad-cli"></div>
+        <label>Motivo de "Outros" <span class="obrig">*</span></label><textarea id="ad-just-t" rows="2" maxlength="300" placeholder="Ex.: mangueira para a instalação do dosador no cliente">${esc(F.just)}</textarea></div>
+      <div class="ad-subt"><span>Total do RDV</span><b id="ad-rdv">R$ 0,00</b></div></div>
+    <div class="ad-bl"><h3><span class="n">3</span>Combustível</h3>
+      ${M.rota_ativa ? `<p class="sub">O site calcula a rota da semana (ida e volta, na menor ordem) e estima o combustível com média de ${M.km_por_litro} km/L.</p>
+        <label>Ponto de partida <span class="obrig">*</span></label><div class="ad-busca-cid"><input type="text" id="ad-part" maxlength="120" placeholder="Rua, número e cidade de onde você sai" autocomplete="off" value="${esc(F.partida ? F.partida.nome : '')}"><div class="ad-sug oculto" id="ad-part-sug"></div></div>
+        <div class="ad-lin"><span>Preço do litro<small>o que você está pagando</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
+        <button type="button" class="pilula escura peq" id="ad-calc">Calcular rota</button>
+        <div id="ad-rota"></div>` : ''}
+      ${linhaV('comb', 'Combustível da semana')}
+      <div class="ad-just oculto" id="ad-cj"><label id="ad-cj-l">Por que o valor é diferente do estimado? <span class="obrig">*</span></label><textarea id="ad-cj-t" rows="2" maxlength="300" placeholder="Ex.: vou ficar rodando dentro de Londrina nos dias de visita">${esc(F.combJust)}</textarea></div></div>
+    <label>Observação (opcional)</label><textarea id="ad-obs" rows="2" maxlength="300" placeholder="Ex.: treinamento no cliente X na quinta">${esc(F.obs)}</textarea>
+    <div class="ad-tot"><span><small>Total do adiantamento</small><span id="ad-tot-d"></span></span><b id="ad-tot">R$ 0,00</b></div>
+    <div class="acoes ad-bts">${pilula(a && a.status === 'devolvido' ? 'Corrigir e reenviar' : a && a.status === 'enviado' ? 'Salvar alteração' : 'Enviar para conferência', { id: 'ad-env', cls: 'escura cheia' })}
+      <button type="button" class="pilula contorno cheia" id="ad-nao">Não vou precisar nesta semana</button></div>
+    <p class="sub ad-onfly">Depois de enviar, solicite também na <b>Onfly</b>.</p>`;
+  const desenharRotaCalc = () => { desenharRota(); somar(); };
+  const cids = () => {
+    const l = todas();
+    if (M.rota_ativa && F.rota) setTimeout(desenharRota);
+    $('#ad-cids', corpo).innerHTML = l.length ? l.map((c) => `<button type="button" class="chip ad-cid ${tem(c) ? 'sel' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('') : '<span class="sub">Escreva abaixo a primeira cidade da semana.</span>';
+    $$('[data-c]', corpo).forEach((b) => (b.onclick = () => { const c = b.dataset.c; if (tem(c)) F.cids = F.cids.filter((x) => x.toUpperCase() !== c.toUpperCase()); else F.cids.push(c); cids(); }));
+  };
+  const somar = () => {
+    const v = (k) => { const n = lerReais(F[k]); return Number.isFinite(n) ? n : 0; };
+    const rdv = v('alim') + v('hotel') + v('outros'), tot = rdv + v('comb');
+    $('#ad-rdv', corpo).textContent = reais(rdv); $('#ad-tot', corpo).textContent = reais(tot);
+    $('#ad-tot-d', corpo).textContent = `RDV ${reais(rdv)} + combustível ${reais(v('comb'))}`;
+    $('#ad-just', corpo).classList.toggle('oculto', !(v('outros') > 0));
+    if (M.rota_ativa) {
+      const calc = combCalc(), dif = v('comb') > 0 && (calc == null || Math.abs(v('comb') - calc) >= 1);
+      $('#ad-cj', corpo).classList.toggle('oculto', !dif);
+      $('#ad-cj-l', corpo).innerHTML = (calc == null ? 'Sem a rota calculada: como chegou no valor do combustível?' : `O estimado é ${reais(calc)}. Por que o seu valor é diferente?`) + ' <span class="obrig">*</span>';
+    }
+  };
+  // combustível estimado: km da rota ÷ 9 km/L × preço do litro
+  const rotaOk = () => F.rota && F.rotaCids && F.rotaCids.length === F.cids.length && F.cids.every((c) => F.rotaCids.some((x) => x.toUpperCase() === c.toUpperCase()));
+  const combCalc = () => { const p = lerReais(F.preco); return rotaOk() && p > 0 ? Math.round((F.rota.km / M.km_por_litro) * p * 100) / 100 : null; };
+  const desenharRota = () => {
+    const box = $('#ad-rota', corpo); if (!box) return;
+    if (!F.rota) { box.innerHTML = ''; return; }
+    const calc = combCalc(), p = lerReais(F.preco);
+    box.innerHTML = `${!rotaOk() ? '<div class="aviso">As cidades mudaram: toque em <b>Calcular rota</b> de novo.</div>' : ''}${rotaResumoHTML(F.rota)}
+      <div class="mapa-rota" id="ad-mapa"></div>
+      ${calc != null ? `<div class="rota-calc"><span>${String(F.rota.km).replace('.', ',')} km ÷ ${M.km_por_litro} km/L = ${(F.rota.km / M.km_por_litro).toFixed(1).replace('.', ',')} L × ${reais(p)}</span><b>${reais(calc)}</b>
+        <button type="button" class="link-sub" id="ad-usar">Usar este valor</button></div>` : '<p class="sub">Informe o preço do litro para estimar o combustível.</p>'}`;
+    desenharMapa($('#ad-mapa', box), F.rota);
+    const u = $('#ad-usar', box); if (u) u.onclick = () => { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); somar(); };
+  };
+  const add = (valor) => { const i = $('#ad-nova', corpo), c = String(valor || i.value).trim().replace(/\s+/g, ' '); if (!c) return i.focus(); if (!tem(c)) F.cids.push(c); i.value = ''; sugCid(''); cids(); i.focus(); };
+  // sugestões: municípios do IBGE (nome + estado) que começam com o que ele digitou
+  let marc = 0, lista = [];
+  const sugCid = (q) => {
+    const box = $('#ad-sug', corpo), t = norm(q);
+    lista = t.length < 2 ? [] : buscarCidades(t);
+    marc = 0;
+    box.classList.toggle('oculto', !lista.length);
+    box.innerHTML = lista.map((c, k) => `<button type="button" class="${k === marc ? 'marc' : ''}" data-cs="${esc(c)}">${esc(c.replace(/ - ([A-Z]{2})$/, ''))}<span>${c.slice(-2)}</span></button>`).join('');
+    $$('[data-cs]', box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); add(b.dataset.cs); }));
+  };
+  carregarCidadesBR();
+  $('#ad-add', corpo).onclick = () => add(lista[marc]);
+  $('#ad-nova', corpo).oninput = (e) => sugCid(e.target.value);
+  $('#ad-nova', corpo).onblur = () => setTimeout(() => $('#ad-sug', corpo).classList.add('oculto'), 150);
+  $('#ad-nova', corpo).onkeydown = (e) => {
+    const bs = $$('[data-cs]', corpo);
+    if (e.key === 'ArrowDown' && bs.length) { e.preventDefault(); marc = Math.min(marc + 1, bs.length - 1); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+    else if (e.key === 'ArrowUp' && bs.length) { e.preventDefault(); marc = Math.max(marc - 1, 0); bs.forEach((b, k) => b.classList.toggle('marc', k === marc)); }
+    else if (e.key === 'Enter') { e.preventDefault(); add(lista[marc]); }
+  };
+  const rep = $('#ad-rep', corpo); if (rep) rep.onclick = () => { M.ultimas_cidades.forEach((c) => { if (!tem(c)) F.cids.push(c); }); cids(); toast('Cidades da semana passada marcadas.', 'ok'); };
+  $$('[data-v]', corpo).forEach((i) => {
+    i.oninput = () => { i.value = i.value.replace(/[^\d.,]/g, ''); F[i.dataset.v] = i.value; i.classList.remove('erro'); somar(); };
+    i.onblur = () => { const n = lerReais(i.value); if (i.value && Number.isFinite(n)) i.value = fmt(n); };
+  });
+  $('#ad-just-t', corpo).oninput = (e) => { F.just = e.target.value; e.target.classList.remove('erro'); };
+  campoCliente($('#ad-cli', corpo), F.cli, (c) => { F.cli = c; });
+  if (M.rota_ativa) {
+    $('#ad-cj-t', corpo).oninput = (e) => { F.combJust = e.target.value; e.target.classList.remove('erro'); };
+    $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; desenharRotaCalc(); };
+    $('#ad-preco', corpo).onblur = (e) => { const n = lerReais(e.target.value); if (e.target.value && Number.isFinite(n)) e.target.value = fmt(n); };
+    // ponto de partida: endereço com sugestões do mapa
+    let tm = null, achados = [];
+    const pSug = $('#ad-part-sug', corpo), pIn = $('#ad-part', corpo);
+    pIn.oninput = () => {
+      F.partida = null; clearTimeout(tm);
+      const q = pIn.value.trim(); if (q.length < 3) { pSug.classList.add('oculto'); return; }
+      tm = setTimeout(async () => {
+        try { achados = await api('rota/buscar?q=' + encodeURIComponent(q), { token }); } catch (er) { achados = []; }
+        pSug.innerHTML = achados.map((x, k) => `<button type="button" data-pk="${k}">${esc(x.nome)}</button>`).join('');
+        pSug.classList.toggle('oculto', !achados.length);
+        $$('[data-pk]', pSug).forEach((b) => (b.onmousedown = (ev) => { ev.preventDefault(); F.partida = achados[+b.dataset.pk]; pIn.value = F.partida.nome; pSug.classList.add('oculto'); }));
+      }, 350);
+    };
+    pIn.onblur = () => setTimeout(() => pSug.classList.add('oculto'), 150);
+    $('#ad-calc', corpo).onclick = async (e) => {
+      if (!F.cids.length) return toast('Marque as cidades da semana primeiro.', 'erro');
+      if (!F.partida) { pIn.focus(); return toast('Escolha o ponto de partida na lista que aparece.', 'erro'); }
+      const b = e.currentTarget; b.disabled = true; const t0 = b.textContent; b.textContent = 'Calculando…';
+      try {
+        const r = await api('rota/calcular', { metodo: 'POST', token, corpo: { partida: F.partida, cidades: F.cids } });
+        F.rota = r; F.rotaCids = [...F.cids]; M.partida = F.partida;
+        const calc = combCalc(); if (calc != null && !(lerReais(F.comb) > 0)) { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); }
+        desenharRota(); somar();
+      } catch (er) { tratarErro(er); }
+      b.disabled = false; b.textContent = t0;
+    };
+    desenharRota();
+  }
+  $('#ad-obs', corpo).oninput = (e) => { F.obs = e.target.value; };
+  $('#ad-nao', corpo).onclick = naoVouPrecisar;
+  $('#ad-env', corpo).onclick = async (e) => {
+    const n = {}; for (const k of ['alim', 'hotel', 'outros', 'comb']) { n[k] = lerReais(F[k]); if (!Number.isFinite(n[k])) { $(`[data-v=${k}]`, corpo).classList.add('erro'); return toast('Confira os valores digitados.', 'erro'); } }
+    if (!F.cids.length) { $('#ad-nova', corpo).focus(); return toast('Escolha ou escreva as cidades da semana.', 'erro'); }
+    if (n.outros > 0 && !(F.cli && F.cli.nome)) { $('#ad-cli input', corpo).focus(); return toast('Informe para qual cliente é o valor de "Outros".', 'erro'); }
+    if (n.outros > 0 && !F.just.trim()) { const t = $('#ad-just-t', corpo); t.classList.add('erro'); t.focus(); return toast('Conte o motivo de "Outros".', 'erro'); }
+    const calc = M.rota_ativa ? combCalc() : null;
+    if (M.rota_ativa && F.rota && !rotaOk() && n.comb > 0) return toast('As cidades mudaram: calcule a rota de novo.', 'erro');
+    if (M.rota_ativa && F.rota && n.comb > 0 && !(lerReais(F.preco) > 0)) { $('#ad-preco', corpo).focus(); return toast('Informe o preço do litro.', 'erro'); }
+    if (M.rota_ativa && n.comb > 0 && (calc == null || Math.abs(n.comb - calc) >= 1) && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
+    if (!(n.alim + n.hotel + n.outros + n.comb > 0)) return toast('Preencha os valores (ou toque em "Não vou precisar nesta semana").', 'erro');
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const rotaEnv = M.rota_ativa && rotaOk() ? { km: F.rota.km, minutos: F.rota.minutos, partida: F.rota.partida, ordem: F.rota.ordem, linha: F.rota.linha, pontos: F.rota.pontos } : null;
+      await api('adiant/meu', { metodo: 'POST', token, corpo: { cidades: F.cids, ...n, outros_just: F.just, outros_cli: n.outros > 0 ? F.cli : null, obs: F.obs,
+        rota: rotaEnv, preco_litro: rotaEnv ? F.preco : '', comb_just: F.combJust } });
+      toast('Adiantamento enviado! Lembre de solicitar também na Onfly.', 'ok'); telaAdiantTec();
+    } catch (er) { b.disabled = false; tratarErro(er); }
+  };
+  cids(); somar();
+}
+// municípios do Brasil (nome - UF), carregados uma vez por sessão
+let CIDADES_BR = null, cidadesCarregando = null;
+function carregarCidadesBR() {
+  if (CIDADES_BR || cidadesCarregando) return cidadesCarregando;
+  cidadesCarregando = api('cidades', { token }).then((r) => { CIDADES_BR = (r.cidades || []).map((c) => [c, norm(c)]); }).catch(() => { CIDADES_BR = []; });
+  return cidadesCarregando;
+}
+// primeiro as que começam com o texto (cidade), depois as que têm uma palavra começando com ele; no máximo 8
+function buscarCidades(t) {
+  if (!CIDADES_BR) return [];
+  const ini = [], meio = [];
+  for (const [c, n] of CIDADES_BR) {
+    if (n.startsWith(t)) ini.push(c); else if (n.includes(' ' + t)) meio.push(c);
+    if (ini.length >= 8) break;
+  }
+  return [...ini, ...meio].slice(0, 8);
+}
+function naoVouPrecisar() {
+  const c = abrirModal('Não vou precisar nesta semana', `<p class="sub">Semana de ${diaMes(ADM.semana)}. A equipe e o supervisor ficam sabendo e param de cobrar.</p>
+    <label>Por quê?</label><div class="chips" id="nv-m">${Object.entries(NAO_AD).map(([k, v]) => `<button type="button" class="chip" data-m="${k}">${v}</button>`).join('')}</div>
+    <label>Observação <span class="sub" id="nv-obr">(opcional)</span></label><input type="text" id="nv-t" maxlength="200" placeholder="Ex.: férias até 20/12">
+    <div class="acoes">${pilula('Confirmar', { id: 'nv-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  let mot = '';
+  $$('#nv-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#nv-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#nv-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; }));
+  $('#nv-ok', c).onclick = async () => {
+    if (!mot) return toast('Escolha o motivo.', 'erro');
+    try { await api('adiant/meu/nao', { metodo: 'POST', token, corpo: { motivo: mot, texto: $('#nv-t', c).value } }); fecharModal(); toast('Pronto, registrado.', 'ok'); telaAdiantTec(); }
+    catch (e) { tratarErro(e); }
+  };
 }
 // histórico do próprio técnico: tudo o que ele pediu e a comparação com a média
 function meuHistorico() {

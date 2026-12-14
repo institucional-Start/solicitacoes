@@ -39,6 +39,22 @@ const ETAPAS_ARTE = ['modelo', 'aprov_modelo', 'orcamento', 'grafica', 'sala'];
 const ADMIN_SUPREMO = 'gabriel.caldeira';
 // acesso Diretor (senha única do Spini e do Neidson): depois de entrar, a pessoa diz quem é; o nome vai nas aprovações e comentários
 const QUEM_DIRETOR = ['Spini', 'Neidson'];
+// confere usuário e senha no Monitorados (login único do app). Usa o service binding MONITORADOS se existir no Cloudflare.
+const MONITORADOS_URL = 'https://monitorados.institucional-a91.workers.dev';
+const normNome = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+async function conferirMonitorados(env, usuario, senha) {
+  const req = new Request(MONITORADOS_URL + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: usuario, senha, app: true }) });
+  let r;
+  try { r = env.MONITORADOS ? await env.MONITORADOS.fetch(req) : await fetch(req); }
+  catch (e) { falha('Não consegui conferir o login no Monitorados agora. Tente de novo.', 502); }
+  if (r.status === 401 || r.status === 400) return null;
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || !j.ok || !j.token) { if (r.ok || r.status === 401) return null; falha('Não consegui conferir o login no Monitorados agora. Tente de novo.', 502); }
+  try {
+    const p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((j.token.split('.')[0].length + 3) % 4)), (c) => c.charCodeAt(0))));
+    return { usuario: p.u, nome: p.n, role: p.r, tecnico_nome: p.t };
+  } catch (e) { return { usuario, nome: j.nome, role: j.role }; }
+}
 // só o Spini (diretor que fica na sala da equipe) pode pedir o espelho impresso na mesa dele
 const PEDE_IMPRESSAO = 'Spini';
 function statusPedido(stCif, stFolder, aprovado, arte) {
@@ -245,6 +261,28 @@ async function garantirEsquema(db) {
   const avc = (await db.prepare('PRAGMA table_info(avisos)').all()).results.map((c) => c.name);
   const altAv = ['tratado_em', 'tratado_por'].filter((c) => !avc.includes(c)).map((c) => db.prepare(`ALTER TABLE avisos ADD COLUMN ${c} TEXT`));
   if (altAv.length) await db.batch(altAv);
+  // adiantamento Onfly: um pedido por técnico por semana (RDV dividido + combustível), conferido pelo supervisor e aprovado pelo Neidson
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS adiant ( id INTEGER PRIMARY KEY AUTOINCREMENT, tecnico_id INTEGER NOT NULL, semana TEXT NOT NULL, status TEXT NOT NULL,
+      cidades TEXT, alim REAL, hotel REAL, outros REAL, outros_just TEXT, comb REAL, total REAL, obs TEXT, nao_motivo TEXT, nao_txt TEXT, fora_prazo INTEGER DEFAULT 0,
+      enviado_em TEXT, sup_valor REAL, sup_obs TEXT, sup_por TEXT, sup_em TEXT, dev_obs TEXT, dir_valor REAL, dir_obs TEXT, dir_por TEXT, dir_em TEXT,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now')), atualizado_em TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (tecnico_id, semana) )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS adiant_comp ( id INTEGER PRIMARY KEY AUTOINCREMENT, adiant_id INTEGER NOT NULL, tecnico_id INTEGER NOT NULL, semana TEXT NOT NULL,
+      rdv REAL NOT NULL DEFAULT 0, comb REAL NOT NULL DEFAULT 0, total REAL NOT NULL, motivo TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'enviado',
+      dir_valor REAL, dir_obs TEXT, dir_por TEXT, dir_em TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS adiant_hist ( id INTEGER PRIMARY KEY AUTOINCREMENT, adiant_id INTEGER NOT NULL, quem TEXT NOT NULL, acao TEXT NOT NULL, detalhe TEXT, quando TEXT NOT NULL DEFAULT (datetime('now')) )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_adiant_sem ON adiant(semana)'),
+  ]);
+  await db.prepare(`CREATE TABLE IF NOT EXISTS push_subs ( id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+    quem TEXT NOT NULL, aparelho TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')), ultimo_ok TEXT )`).run();
+  const tcA = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
+  if (!tcA.includes('eh_supervisor')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN eh_supervisor INTEGER DEFAULT 0').run();
+  if (!tcA.includes('partida')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN partida TEXT').run();
+  if (!tcA.includes('usuario')) await db.prepare('ALTER TABLE tecnicos ADD COLUMN usuario TEXT').run(); // usuário do Monitorados (login único do app) // ponto de partida da rota (endereço + coordenadas)
+  const adC = (await db.prepare('PRAGMA table_info(adiant)').all()).results.map((c) => c.name);
+  for (const [c, t] of [['outros_cli', 'TEXT'], ['rota', 'TEXT'], ['preco_litro', 'REAL'], ['comb_calc', 'REAL'], ['comb_just', 'TEXT']]) if (!adC.includes(c)) await db.prepare(`ALTER TABLE adiant ADD COLUMN ${c} ${t}`).run();
+  const cpC = (await db.prepare('PRAGMA table_info(adiant_comp)').all()).results.map((c) => c.name);
+  if (!cpC.includes('cliente')) await db.prepare('ALTER TABLE adiant_comp ADD COLUMN cliente TEXT').run();
   // os diretores agora entram com a senha única (aba Diretoria): os logins individuais antigos ficam desativados
   await db.prepare("UPDATE usuarios SET ativo=0 WHERE papel='diretor' AND ativo=1").run();
   // a trava de pedido deixou de existir
@@ -451,6 +489,204 @@ const ROT_TIPO_PED = { amostra: 'Amostras', peca: 'Peças', divulgacao: 'Banners
 const agoraTxt = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 const lerJson = (x) => { try { return x ? (typeof x === 'string' ? JSON.parse(x) : x) : null; } catch { return null; } };
 // nome de quem faz a ação: no acesso Diretor é quem a pessoa disse que é (Spini ou Neidson)
+// ---------- notificações no celular (Web Push) ----------
+// As chaves (VAPID) são geradas pelo próprio site na primeira vez e ficam no banco. A mensagem vai criptografada (RFC 8291).
+const deB64u = (s2) => Uint8Array.from(atob(String(s2).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s2).length + 3) % 4)), (c) => c.charCodeAt(0));
+const juntar = (...ps) => { const t = new Uint8Array(ps.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of ps) { t.set(p, o); o += p.length; } return t; };
+const TXT = new TextEncoder();
+async function chavesVapid(db) {
+  const r = await db.prepare("SELECT valor FROM config WHERE chave='vapid'").first();
+  if (r) return JSON.parse(r.valor);
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const v = { pub: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)), priv: await crypto.subtle.exportKey('jwk', kp.privateKey) };
+  await db.prepare("INSERT OR IGNORE INTO config (chave, valor) VALUES ('vapid', ?)").bind(JSON.stringify(v)).run();
+  return JSON.parse((await db.prepare("SELECT valor FROM config WHERE chave='vapid'").first()).valor); // se dois chegaram juntos, vale a primeira
+}
+async function hkdf(salt, ikm, info, bytes) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, bytes * 8));
+}
+// criptografa a mensagem para um celular (aes128gcm, RFC 8291/8188)
+async function cifrarPush(sub, texto) {
+  const uaPub = deB64u(sub.p256dh), auth = deB64u(sub.auth);
+  const eph = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', eph.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, eph.privateKey, 256));
+  const ikm = await hkdf(auth, ecdh, juntar(TXT.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, TXT.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, TXT.encode('Content-Encoding: nonce\0'), 12);
+  const k = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const cif = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, k, juntar(TXT.encode(texto), new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 16, 0]); // 4096
+  return juntar(salt, rs, new Uint8Array([asPub.length]), asPub, cif);
+}
+async function jwtVapid(v, endpoint) {
+  const u = new URL(endpoint);
+  const ini = b64u(TXT.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))) + '.' + b64u(TXT.encode(JSON.stringify({ aud: u.origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: 'mailto:institucional@startquimica.com.br' })));
+  const k = await crypto.subtle.importKey('jwk', v.priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  return ini + '.' + b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, TXT.encode(ini)));
+}
+async function enviarPush(db, v, sub, msg) {
+  try {
+    const corpo = await cifrarPush(sub, JSON.stringify(msg));
+    const r = await fetch(sub.endpoint, { method: 'POST', body: corpo, headers: {
+      authorization: `vapid t=${await jwtVapid(v, sub.endpoint)}, k=${v.pub}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'normal' } });
+    if (r.status === 404 || r.status === 410) await db.prepare('DELETE FROM push_subs WHERE id=?').bind(sub.id).run(); // celular desinscreveu
+    else if (r.ok) await db.prepare("UPDATE push_subs SET ultimo_ok=datetime('now') WHERE id=?").bind(sub.id).run();
+    return r.status;
+  } catch (e) { return 0; }
+}
+// tipos de aviso que o administrador pode ligar/desligar
+const PUSH_TIPOS = { tec_adiant: 'Técnico: adiantamento aprovado, ajustado, devolvido ou recusado', tec_lembrete: 'Técnico: lembrete do prazo do adiantamento (segunda, terça e quarta)',
+  tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', sup_conferir: 'Supervisor: adiantamentos para conferir', dir_aprovar: 'Neidson: adiantamentos para aprovar',
+  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento' };
+async function pushLigados(db) {
+  const r = await db.prepare("SELECT valor FROM config WHERE chave='push_tipos'").first();
+  const v = r ? lerJson(r.valor) || {} : {};
+  return Object.fromEntries(Object.keys(PUSH_TIPOS).map((k) => [k, v[k] !== false]));
+}
+// manda para todos os celulares de "alvos" (ex.: 'tec:12', 'dir:Neidson'), se o tipo estiver ligado
+async function notificar(env, tipo, alvos, msg) {
+  const db = env.DB;
+  if (!alvos.length) return 0;
+  if (tipo !== 'teste' && !(await pushLigados(db))[tipo]) return 0;
+  const subs = (await db.prepare(`SELECT * FROM push_subs WHERE quem IN (${alvos.map(() => '?').join(',')})`).bind(...alvos).all()).results;
+  if (!subs.length) return 0;
+  const v = await chavesVapid(db);
+  const tarefa = Promise.all(subs.map((s2) => enviarPush(db, v, s2, { tag: tipo, ...msg })));
+  if (env.ctx && tipo !== 'teste') env.ctx.esperar(tarefa); else await tarefa;
+  return subs.length;
+}
+const alvoTec = (id) => 'tec:' + id;
+// aviso imediato para supervisor/Neidson, mas no máximo um a cada 30 min (para não tocar o celular a cada pedido)
+async function avisoPendentes(env, quemAvisa) {
+  const db = env.DB, chave = 'push_ult:' + quemAvisa, r = await db.prepare('SELECT valor FROM config WHERE chave=?').bind(chave).first();
+  if (r && Date.now() - Number(r.valor) < 30 * 60e3) return;
+  await db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, String(Date.now())).run();
+  if (quemAvisa === 'sup') {
+    const n = (await db.prepare("SELECT COUNT(*) n FROM adiant WHERE status='enviado'").first()).n;
+    if (n) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${n} ${n === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Chegou pedido novo de técnico.', url: '/?ir=supervisor' });
+  } else {
+    const n = (await db.prepare("SELECT COUNT(*) n FROM adiant WHERE status='conferido'").first()).n;
+    if (n) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${n} ${n === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
+  }
+}
+async function alvosSupervisor(db) { return (await db.prepare('SELECT id FROM tecnicos WHERE ativo=1 AND eh_supervisor=1').all()).results.map((t) => alvoTec(t.id)); }
+const quemPush = (user) => (user.t === 'tec' || user.t === 'sup' ? alvoTec(user.id) : user.papel === 'diretor' ? 'dir:' + (user.quem || '') : 'usr:' + user.id);
+// lembretes e resumos com horário: o Cloudflare Pages não tem agendador, então o site confere quando alguém usa (no máximo a cada 5 min)
+let ultimaRonda = 0;
+async function rondaAvisos(env) {
+  if (Date.now() - ultimaRonda < 5 * 60e3) return; ultimaRonda = Date.now();
+  const db = env.DB, agora = new Date(Date.now() - BR_MS), hoje = agora.toISOString().slice(0, 10), hora = agora.getUTCHours(), dow = agora.getUTCDay(); // 1 = segunda
+  const feito = async (chave) => { const r = await db.prepare("INSERT OR IGNORE INTO config (chave, valor) VALUES (?, '1')").bind('ronda:' + chave).run(); return !r.meta.changes; };
+  const semana = semanaAlvo(), prazo = prazoSemana(semana);
+  // técnico: lembrete do prazo (segunda, terça e quarta, a partir das 9h) para quem ainda não respondeu
+  if (dow >= 1 && dow <= 3 && hora >= 9 && !(await feito('lembrete:' + hoje))) {
+    const falta = (await db.prepare("SELECT t.id FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?)").bind(semana).all()).results;
+    const d = Math.round((Date.parse(prazo) - Date.parse(hoje)) / 864e5);
+    await notificar(env, 'tec_lembrete', falta.map((t) => alvoTec(t.id)), { titulo: d > 0 ? `${d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`} para o adiantamento` : 'Hoje é o último dia do adiantamento',
+      corpo: `Envie o adiantamento da semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)} pelo site.`, url: '/?ir=adiant' });
+  }
+  // supervisor e Neidson: o que está esperando por eles (9h e 14h)
+  for (const turno of [9, 14]) {
+    if (hora < turno || (await feito(`pendentes:${hoje}:${turno}`))) continue;
+    const c = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar FROM adiant").first();
+    if (c.conferir) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${c.conferir} ${c.conferir === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Confira as cidades e os valores dos técnicos.', url: '/?ir=supervisor' });
+    if (c.aprovar) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${c.aprovar} ${c.aprovar === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
+  }
+  // quarta, 17h: resumo de quem não enviou
+  if (dow === 3 && hora >= 17 && !(await feito('resumo:' + hoje))) {
+    const falta = (await db.prepare("SELECT t.nome FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?) ORDER BY t.nome").bind(semana).all()).results.map((t) => t.nome.split(' ')[0]);
+    const msg = falta.length ? { titulo: `Resumo de quarta: ${falta.length} ${falta.length === 1 ? 'técnico não enviou' : 'técnicos não enviaram'}`, corpo: falta.slice(0, 12).join(', ') + (falta.length > 12 ? '…' : ''), url: '/painel.html?ir=adiant' }
+      : { titulo: 'Resumo de quarta: todos enviaram o adiantamento', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}.`, url: '/painel.html?ir=adiant' };
+    await notificar(env, 'resumo_quarta', [...(await alvosSupervisor(db)), 'dir:Neidson'], msg);
+  }
+}
+// ---------- adiantamento Onfly ----------
+// semanas começam na segunda; o técnico pede a semana seguinte até a quarta (horário de Brasília)
+const BR_MS = 3 * 3600e3;
+const hojeBR = (agora = Date.now()) => new Date(agora - BR_MS).toISOString().slice(0, 10);
+const somaDias = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+function semanaAlvo(agora = Date.now()) {
+  const d = new Date(agora - BR_MS), dow = (d.getUTCDay() + 6) % 7; // 0 = segunda
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - dow + 7)).toISOString().slice(0, 10);
+}
+const prazoSemana = (semana) => somaDias(semana, -5); // quarta da semana anterior
+const segundaValida = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '') && new Date(x + 'T00:00:00Z').getUTCDay() === 1;
+function dinheiro(v, rot) {
+  let n = typeof v === 'number' ? v : Number(String(v ?? '').trim().replace(/\s|R\$/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  if (String(v ?? '').trim() === '') n = 0;
+  if (!Number.isFinite(n) || n < 0 || n > 100000) falha(`Valor inválido em ${rot}.`);
+  return Math.round(n * 100) / 100;
+}
+const valorFinal = (a) => (a.dir_valor != null ? a.dir_valor : a.sup_valor != null ? a.sup_valor : a.total);
+const NAO_MOTIVOS = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
+const lerAdiant = (a) => (a ? { ...a, cidades: lerJson(a.cidades) || [], outros_cli: lerJson(a.outros_cli), rota: lerJson(a.rota), valor_final: a.status === 'nao_precisa' ? 0 : valorFinal(a) } : null);
+// cliente informado no "Outros" e no complemento: {cod, nome} da base de clientes, ou só o nome (sem cadastro)
+function lerCliente(c, rot) {
+  const nome = txt(c && c.nome, 120), cod = txt(c && c.cod, 20).replace(/\D/g, '');
+  if (!nome) falha(`Informe o cliente ${rot}.`);
+  return { cod: cod || null, nome };
+}
+const KM_POR_LITRO = 9; // média pedida pelo Neidson para estimar o combustível
+const ORS = 'https://api.openrouteservice.org';
+async function orsResp(r) {
+  if (r.status === 401 || r.status === 403) falha('A chave do serviço de mapas está inválida. Fale com o administrador.');
+  if (r.status === 429) falha('O serviço de mapas atingiu o limite de hoje. Tente mais tarde ou preencha o combustível explicando o valor.');
+  let d = null; try { d = await r.json(); } catch {}
+  if (!r.ok) falha((d && d.error && (d.error.message || d.error)) ? 'Não consegui calcular a rota: ' + String(d.error.message || d.error).slice(0, 140) : 'O serviço de mapas não respondeu. Tente de novo.');
+  return d;
+}
+const orsGet = async (env, cam, q) => orsResp(await fetch(`${ORS}${cam}?${new URLSearchParams({ api_key: env.ORS_KEY, ...q })}`));
+const orsPost = async (env, cam, corpo) => orsResp(await fetch(ORS + cam, { method: 'POST', headers: { authorization: env.ORS_KEY, 'content-type': 'application/json', accept: 'application/json, application/geo+json' }, body: JSON.stringify(corpo) }));
+// coordenadas da cidade ("Londrina - PR"): guardadas no banco depois da primeira busca
+async function coordCidade(env, nome) {
+  const db = env.DB, chave = 'geo:' + nome.toUpperCase().replace(/\s+/g, ' ').trim();
+  const c = await db.prepare('SELECT valor FROM config WHERE chave=?').bind(chave).first();
+  if (c) return JSON.parse(c.valor);
+  const m2 = nome.match(/^(.*?)\s*(?:-|\(|\/|,)\s*([A-Za-z]{2})\)?\s*$/);
+  const texto = m2 ? `${m2[1].trim()}, ${m2[2].toUpperCase()}, Brasil` : `${nome}, Brasil`;
+  const r = await orsGet(env, '/geocode/search', { text: texto, 'boundary.country': 'BR', layers: 'locality,localadmin,county', size: 1 });
+  const f = r.features && r.features[0];
+  const v = f ? { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] } : { lat: null, lng: null };
+  if (f) await db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, JSON.stringify(v)).run();
+  return v;
+}
+// melhor ordem para visitar as cidades (índices 1..n) saindo de 0 e voltando a 0: exata até 8 cidades, depois vizinho mais próximo + 2-opt
+function melhorOrdem(D) {
+  const n = D.length - 1, idx = Array.from({ length: n }, (_, i) => i + 1);
+  const custo = (o) => o.reduce((t, v, i) => t + D[i ? o[i - 1] : 0][v], 0) + D[o[o.length - 1]][0];
+  if (n <= 8) {
+    let melhor = idx.slice(), mc = custo(melhor);
+    const perm = (a, k) => { if (k === a.length) { const c = custo(a); if (c < mc) { mc = c; melhor = a.slice(); } return; } for (let i = k; i < a.length; i++) { [a[k], a[i]] = [a[i], a[k]]; perm(a, k + 1); [a[k], a[i]] = [a[i], a[k]]; } };
+    perm(idx.slice(), 0); return melhor;
+  }
+  const o = [], livre = new Set(idx); let at = 0;
+  while (livre.size) { let b = null; for (const v of livre) if (b == null || D[at][v] < D[at][b]) b = v; o.push(b); livre.delete(b); at = b; }
+  for (let mudou = true; mudou;) { mudou = false; for (let i = 0; i < n - 1; i++) for (let j = i + 1; j < n; j++) { const t = o.slice(0, i).concat(o.slice(i, j + 1).reverse(), o.slice(j + 1)); if (custo(t) + 1e-9 < custo(o)) { o.splice(0, n, ...t); mudou = true; } } }
+  return o;
+}
+// reduz a linha da rota para no máximo N pontos (para guardar no banco e desenhar o mapa)
+function simplificar(pts, max) {
+  if (pts.length <= max) return pts.map((p) => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]);
+  const passo = (pts.length - 1) / (max - 1);
+  return Array.from({ length: max }, (_, i) => pts[Math.round(i * passo)]).map((p) => [Math.round(p[0] * 1e5) / 1e5, Math.round(p[1] * 1e5) / 1e5]);
+}
+// complemento: pedido extra depois do adiantamento aprovado; só o Neidson aprova (não passa pelo supervisor)
+const valorComp = (c) => (c.status === 'aprovado' ? c.dir_valor ?? c.total : 0);
+const lerComp = (c) => ({ ...c, cliente: lerJson(c.cliente), valor_final: c.dir_valor ?? c.total });
+const podeComplemento = (a) => a && a.status === 'aprovado' && a.semana >= somaDias(semanaAlvo(), -7); // semana em andamento ou a próxima
+async function compsDe(db, adiantIds) {
+  if (!adiantIds.length) return [];
+  return (await db.prepare(`SELECT * FROM adiant_comp WHERE adiant_id IN (${adiantIds.map(() => '?').join(',')}) ORDER BY id`).bind(...adiantIds).all()).results.map(lerComp);
+}
+const histAdiant = (db, id, quem, acao, detalhe = '') => db.prepare('INSERT INTO adiant_hist (adiant_id, quem, acao, detalhe) VALUES (?,?,?,?)').bind(id, quem, acao, detalhe || null);
+const ehNeidson = (user) => user && user.papel === 'diretor' && user.quem === 'Neidson';
+const brl = (n) => 'R$ ' + Number(n || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// supervisor dos técnicos (Wesley): fica gravado como 'equipe' + diretor_de='supervisor' (a tabela antiga só aceita admin/equipe/diretor)
+const papelDe = (u) => (u.papel === 'equipe' && u.diretor_de === 'supervisor' ? 'supervisor' : u.papel);
 function nomeDeQuem(user) {
   if (user.papel !== 'diretor') return user.nome;
   if (!QUEM_DIRETOR.includes(user.quem)) falha('Escolha quem está acessando (Spini ou Neidson) antes de continuar.', 409);
@@ -473,9 +709,14 @@ async function rota(req, env, partes) {
     const v = await db.prepare("SELECT valor FROM config WHERE chave='visao_versao'").first();
     if (!v || v.valor !== user.v) user = null;
   } else if (user && user.t === 'usr') {
-    const ok = await db.prepare('SELECT papel, login FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
+    const ok = await db.prepare('SELECT papel, login, diretor_de FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
-    else { user.papel = ok.papel; user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; delete user.quem; } // cargo trocado vale na hora
+    else { user.papel = papelDe(ok); user.login = ok.login; user.supremo = ok.login === ADMIN_SUPREMO; delete user.quem; } // cargo trocado vale na hora
+  }
+  // supervisor que entrou pelo login de técnico: vale enquanto ele continuar ativo e marcado como supervisor
+  if (user && user.t === 'sup') {
+    const ok = await db.prepare('SELECT 1 FROM tecnicos WHERE id=? AND ativo=1 AND eh_supervisor=1').bind(user.id).first();
+    if (!ok) user = null; else user.papel = 'supervisor';
   }
   // técnico excluído ou desativado também perde o acesso na hora
   if (user && user.t === 'tec') {
@@ -528,8 +769,54 @@ async function rota(req, env, partes) {
     }
     if (u.papel === 'diretor') falha('Este login individual de diretor foi desativado. Use a aba Diretoria com a senha única.', 403);
     await limparFalhas(db, chave);
-    const dados = { t: 'usr', id: u.id, nome: u.nome, papel: u.papel, diretor_de: u.diretor_de };
+    const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
+  }
+  // ---- login único do app Painel Start: um usuário e senha para tudo ----
+  // equipe/admin: login das Solicitações; diretoria: neidson/spini + senha da diretoria (ou a do Monitorados);
+  // técnico: usuário e senha do Monitorados (conferidos lá), ligado ao cadastro do técnico pelo nome ou pelo campo "usuário"
+  if (r0 === 'login' && r1 === 'app' && m === 'POST') {
+    const usuario = txt(corpo.usuario, 60).toLowerCase(), senha = String(corpo.senha || '');
+    if (!usuario || !senha) falha('Digite o usuário e a senha.');
+    const chave = 'app:' + usuario;
+    if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
+    const HORAS_APP = 7 * 24;
+    const errado = async (msg) => { await registrarFalha(db, chave); falha(msg || 'Usuário ou senha incorretos.', 401); };
+    // 1) equipe e administradores
+    const u = await db.prepare("SELECT * FROM usuarios WHERE login=? AND ativo=1 AND papel<>'diretor'").bind(usuario).first();
+    if (u) {
+      if (!igual((await hashSenha(senha, u.senha_salt)).hash, u.senha_hash)) await errado();
+      await limparFalhas(db, chave);
+      const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
+      return json({ tipo: 'painel', token: await criarToken(env, dados, HORAS_APP), usuario: dados });
+    }
+    // 2) diretoria
+    const quem = QUEM_DIRETOR.find((q) => q.toLowerCase() === usuario);
+    if (quem) {
+      const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
+      let ok = !!c.visao_hash && igual((await hashSenha(senha, c.visao_salt)).hash, c.visao_hash);
+      if (!ok) ok = !!(await conferirMonitorados(env, usuario, senha));
+      if (!ok) await errado();
+      if (!c.visao_versao) falha('A senha da diretoria ainda não foi definida. Peça ao administrador.', 403);
+      await limparFalhas(db, chave);
+      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem, v: c.visao_versao };
+      return json({ tipo: 'painel', token: await criarToken(env, dados, HORAS_APP), usuario: dados });
+    }
+    // 3) técnico: confere no Monitorados
+    const mo = await conferirMonitorados(env, usuario, senha);
+    if (!mo) await errado();
+    await limparFalhas(db, chave);
+    let t = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
+    if (!t) {
+      const alvo = normNome(mo.tecnico_nome || mo.nome);
+      const ativos = (await db.prepare('SELECT * FROM tecnicos WHERE ativo=1 AND usuario IS NULL').all()).results;
+      let ach = ativos.filter((x) => normNome(x.nome) === alvo);
+      if (!ach.length) ach = ativos.filter((x) => { const n = normNome(x.nome); return n && alvo && (n.startsWith(alvo + ' ') || alvo.startsWith(n + ' ')); });
+      if (ach.length === 1) { t = ach[0]; await db.prepare('UPDATE tecnicos SET usuario=? WHERE id=?').bind(usuario, t.id).run(); }
+    }
+    if (!t) falha(`Usuário e senha certos, mas o usuário "${usuario}" ainda não está ligado ao seu cadastro nas Solicitações. Peça para a equipe Institucional ligar (Técnicos > seu nome > Usuário do Monitorados).`, 404);
+    const token = await criarToken(env, { t: 'tec', id: t.id, cod: t.cod, nome: t.nome }, HORAS_APP);
+    return json({ tipo: 'tecnico', token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor, papel: t.papel || 'Técnico' } });
   }
   // aba Diretoria do login: só a senha única (definida pelos administradores em Usuários)
   if (r0 === 'login' && r1 === 'visao' && m === 'POST') {
@@ -576,6 +863,14 @@ async function rota(req, env, partes) {
     const quem = QUEM_DIRETOR.find((q) => q === corpo.quem);
     if (!quem) falha('Escolha Spini ou Neidson.');
     const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'diretor', quem, v: user.v };
+    return json({ token: await criarToken(env, dados, 12), usuario: dados });
+  }
+  // técnico marcado como supervisor: abre o painel do supervisor com o mesmo login (sem outra senha)
+  if (r0 === 'login' && r1 === 'supervisor' && m === 'POST') {
+    exigir(user, 'tecnico');
+    const t = await db.prepare('SELECT id, nome FROM tecnicos WHERE id=? AND ativo=1 AND eh_supervisor=1').bind(user.id).first();
+    if (!t) falha('Você não está marcado como supervisor.', 403);
+    const dados = { t: 'sup', id: t.id, nome: t.nome, papel: 'supervisor' };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
   // --- técnico: trocar PIN e clientes recentes ---
@@ -657,6 +952,398 @@ async function rota(req, env, partes) {
     if (!r.ok) falha('O Resend não aceitou o envio: ' + String(r.erro || '').slice(0, 200));
     return json({ ok: true });
   }
+
+
+  // ================= notificações no celular =================
+  if (r0 === 'push' && r1 === 'chave' && m === 'GET') { exigir(user); return json({ chave: (await chavesVapid(db)).pub }); }
+  if (r0 === 'push' && r1 === 'inscrever' && m === 'POST') {
+    exigir(user);
+    const sub = corpo.sub || {}, k = sub.keys || {};
+    if (!/^https:\/\//.test(sub.endpoint || '') || !k.p256dh || !k.auth) falha('Inscrição inválida.');
+    if (user.papel === 'diretor' && !user.quem) falha('Escolha quem está acessando antes de ativar as notificações.');
+    await db.prepare(`INSERT INTO push_subs (endpoint, p256dh, auth, quem, aparelho) VALUES (?,?,?,?,?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, quem=excluded.quem, aparelho=excluded.aparelho`).bind(sub.endpoint, k.p256dh, k.auth, quemPush(user), txt(corpo.aparelho, 120) || null).run();
+    return json({ ok: true });
+  }
+  if (r0 === 'push' && r1 === 'sair' && m === 'POST') { exigir(user); await db.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(String(corpo.endpoint || '')).run(); return json({ ok: true }); }
+  if (r0 === 'push' && r1 === 'teste' && m === 'POST') {
+    exigir(user);
+    const n = await notificar(env, 'teste', [quemPush(user)], { titulo: 'Notificações ativadas ✓', corpo: 'É assim que os avisos do site vão chegar no seu celular.', url: '/' });
+    if (!n) falha('Este acesso ainda não ativou as notificações em nenhum aparelho.');
+    return json({ ok: true, n });
+  }
+  if (r0 === 'config' && r1 === 'push' && m === 'GET') {
+    exigir(user, 'admin');
+    const subs = (await db.prepare("SELECT quem, COUNT(*) n FROM push_subs GROUP BY quem").all()).results;
+    return json({ tipos: PUSH_TIPOS, ligados: await pushLigados(db), aparelhos: subs.reduce((a, x) => a + x.n, 0), pessoas: subs.length });
+  }
+  if (r0 === 'config' && r1 === 'push' && m === 'POST') {
+    exigir(user, 'admin');
+    const v = Object.fromEntries(Object.keys(PUSH_TIPOS).map((k) => [k, !!(corpo.ligados || {})[k]]));
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('push_tipos', ?)").bind(JSON.stringify(v)).run();
+    return json({ ok: true, ligados: v });
+  }
+  // ================= adiantamento Onfly =================
+  // municípios do Brasil (para sugerir a cidade com o estado): buscados uma vez no IBGE e guardados no banco
+  if (r0 === 'cidades' && !r1 && m === 'GET') {
+    exigir(user);
+    let c = await db.prepare("SELECT valor FROM config WHERE chave='cidades_br'").first();
+    if (!c) {
+      try {
+        const r = await fetch('https://servicodados.ibge.gov.br/api/v1/localidades/municipios', { headers: { accept: 'application/json' } });
+        if (!r.ok) throw new Error('IBGE respondeu ' + r.status);
+        const ufDe = (x) => (x.microrregiao && x.microrregiao.mesorregiao && x.microrregiao.mesorregiao.UF && x.microrregiao.mesorregiao.UF.sigla)
+          || (x['regiao-imediata'] && x['regiao-imediata']['regiao-intermediaria'] && x['regiao-imediata']['regiao-intermediaria'].UF && x['regiao-imediata']['regiao-intermediaria'].UF.sigla) || x['UF-sigla'] || '';
+        const lista = (await r.json()).map((x) => `${x.nome || x['municipio-nome']} - ${ufDe(x)}`).filter((x) => !/ - $/.test(x)).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        if (lista.length < 5000) throw new Error('lista incompleta (' + lista.length + ')');
+        await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('cidades_br', ?)").bind(JSON.stringify(lista)).run();
+        c = { valor: JSON.stringify(lista) };
+      } catch (e) { return json({ cidades: [], erro: 'Não consegui buscar as cidades no IBGE agora: ' + String(e.message || e).slice(0, 120) }); }
+    }
+    return new Response(`{"cidades":${c.valor}}`, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, max-age=86400' } });
+  }
+  // administrador: carregar a lista de cidades à mão (se o IBGE estiver fora do ar) ou apagar para buscar de novo
+  if (r0 === 'cidades' && !r1 && m === 'POST') {
+    exigir(user, 'admin');
+    const lista = (Array.isArray(corpo.lista) ? corpo.lista : []).map((x) => txt(x, 80)).filter((x) => / - [A-Z]{2}$/.test(x));
+    if (!lista.length) { await db.prepare("DELETE FROM config WHERE chave='cidades_br'").run(); return json({ ok: true, n: 0 }); }
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('cidades_br', ?)").bind(JSON.stringify(lista)).run();
+    return json({ ok: true, n: lista.length });
+  }
+  // técnico: a semana que ele precisa pedir agora, o pedido dela, as últimas semanas e as cidades que ele já usou
+  if (r0 === 'adiant' && r1 === 'meu' && !r2 && m === 'GET') {
+    exigir(user, 'tecnico');
+    const tec = await db.prepare('SELECT id, papel, eh_supervisor FROM tecnicos WHERE id=?').bind(user.id).first();
+    const semana = semanaAlvo();
+    const rows = (await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? ORDER BY semana DESC LIMIT 40').bind(user.id).all()).results.map(lerAdiant);
+    const ids = rows.map((r) => r.id);
+    const hist = ids.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).bind(...ids).all()).results : [];
+    const comps = await compsDe(db, ids);
+    rows.forEach((r) => { r.hist = hist.filter((h) => h.adiant_id === r.id); r.comps = comps.filter((c) => c.adiant_id === r.id); r.pode_comp = podeComplemento(r); });
+    const freq = new Map();
+    rows.forEach((r, i) => r.cidades.forEach((c) => { const k = c.trim(); if (k) freq.set(k, (freq.get(k) || 0) + 1 + (rows.length - i) / 1000); }));
+    const ultima = rows.find((r) => r.semana < semana && r.cidades.length);
+    const pt = await db.prepare('SELECT partida FROM tecnicos WHERE id=?').bind(user.id).first();
+    const ultPreco = rows.find((r) => r.preco_litro > 0);
+    return json({ semana, prazo: prazoSemana(semana), hoje: hojeBR(), fora: hojeBR() > prazoSemana(semana), gm: !tec || tec.papel === 'GM', direto: !!(tec && tec.eh_supervisor),
+      rota_ativa: !!env.ORS_KEY, km_por_litro: KM_POR_LITRO, partida: pt ? lerJson(pt.partida) : null, ultimo_preco: ultPreco ? ultPreco.preco_litro : null,
+      atual: rows.find((r) => r.semana === semana) || null, semanas: rows.filter((r) => r.semana !== semana).slice(0, 12),
+      cidades: [...freq].sort((x, y) => y[1] - x[1]).map((x) => x[0]).slice(0, 40), ultimas_cidades: ultima ? ultima.cidades : [] });
+  }
+  if (r0 === 'adiant' && r1 === 'meu' && (!r2 || r2 === 'nao') && m === 'POST') {
+    exigir(user, 'tecnico');
+    const tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
+    if (!tec || tec.papel === 'GM') falha('O adiantamento é só para técnicos.');
+    const semana = semanaAlvo(), quem = `Téc. ${tec.nome}`;
+    const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first();
+    if (ja && !['enviado', 'devolvido', 'nao_precisa'].includes(ja.status)) falha('O adiantamento desta semana já foi conferido e não pode mais ser alterado. Fale com a equipe.');
+    if (r2 === 'nao') {
+      const mot = NAO_MOTIVOS[corpo.motivo] ? corpo.motivo : null, t = txt(corpo.texto, 200);
+      if (!mot) falha('Escolha o motivo.');
+      if (mot === 'outro' && !t) falha('Conte o motivo.');
+      if (ja) await db.prepare("UPDATE adiant SET status='nao_precisa', nao_motivo=?, nao_txt=?, dev_obs=NULL, atualizado_em=datetime('now') WHERE id=?").bind(mot, t || null, ja.id).run();
+      else await db.prepare("INSERT INTO adiant (tecnico_id, semana, status, nao_motivo, nao_txt) VALUES (?,?, 'nao_precisa', ?, ?)").bind(tec.id, semana, mot, t || null).run();
+      const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
+      await histAdiant(db, id, quem, 'Não vai precisar', NAO_MOTIVOS[mot] + (t ? ' — ' + t : '')).run();
+      return json({ ok: true });
+    }
+    const cidades = (Array.isArray(corpo.cidades) ? corpo.cidades : []).map((c) => txt(c, 60)).filter(Boolean).filter((c, i, l) => l.findIndex((x) => x.toUpperCase() === c.toUpperCase()) === i).slice(0, 30);
+    if (!cidades.length) falha('Escolha ou escreva as cidades da semana.');
+    const alim = dinheiro(corpo.alim, 'Alimentação'), hotel = dinheiro(corpo.hotel, 'Hotel'), outros = dinheiro(corpo.outros, 'Outros'), comb = dinheiro(corpo.comb, 'Combustível');
+    const just = txt(corpo.outros_just, 300);
+    if (outros > 0 && !just) falha('Conte o motivo de "Outros".');
+    const outrosCli = outros > 0 ? lerCliente(corpo.outros_cli, 'de "Outros" (para qual cliente é)') : null;
+    // combustível: valor estimado pela rota (km ÷ 9 × preço do litro); se o técnico mudar o valor, precisa explicar
+    const rota = corpo.rota && Number(corpo.rota.km) > 0 ? { km: Math.round(Number(corpo.rota.km) * 10) / 10, minutos: Math.round(Number(corpo.rota.minutos) || 0), partida: txt(corpo.rota.partida, 160),
+      ordem: (Array.isArray(corpo.rota.ordem) ? corpo.rota.ordem : []).map((c) => txt(c, 60)).filter(Boolean).slice(0, 30),
+      linha: Array.isArray(corpo.rota.linha) ? corpo.rota.linha.slice(0, 600).map((p) => [Math.round(Number(p[0]) * 1e5) / 1e5, Math.round(Number(p[1]) * 1e5) / 1e5]).filter((p) => isFinite(p[0]) && isFinite(p[1])) : [],
+      pontos: Array.isArray(corpo.rota.pontos) ? corpo.rota.pontos.slice(0, 32).map((p) => ({ nome: txt(p.nome, 80), lat: Number(p.lat), lng: Number(p.lng) })) : [] } : null;
+    const preco = corpo.preco_litro !== undefined && corpo.preco_litro !== '' ? dinheiro(corpo.preco_litro, 'Preço do litro') : null;
+    if (rota && comb > 0 && !(preco > 0)) falha('Informe o preço do litro do combustível.');
+    if (preco != null && (preco < 2 || preco > 20)) falha('Confira o preço do litro do combustível.');
+    const combCalc = rota && preco > 0 ? Math.round((rota.km / KM_POR_LITRO) * preco * 100) / 100 : null;
+    const combJust = txt(corpo.comb_just, 300);
+    if (env.ORS_KEY && comb > 0 && (combCalc == null || Math.abs(comb - combCalc) >= 1) && !combJust)
+      falha(combCalc == null ? 'Calcule a rota para estimar o combustível, ou explique como chegou no valor.' : `O combustível calculado pela rota é ${brl(combCalc)}. Como você mudou o valor, conte o motivo.`);
+    const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
+    if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
+    const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
+    const primeiro = !ja || !ja.enviado_em;
+    const fora = primeiro ? (hojeBR() > prazoSemana(semana) ? 1 : 0) : ja.fora_prazo;
+    const vals = [status, JSON.stringify(cidades), alim, hotel, outros, outros > 0 ? just : null, comb, total, txt(corpo.obs, 300) || null, fora,
+      outrosCli ? JSON.stringify(outrosCli) : null, rota ? JSON.stringify(rota) : null, preco, combCalc, combCalc != null && Math.abs(comb - combCalc) < 1 ? null : combJust || null];
+    if (ja) await db.prepare(`UPDATE adiant SET status=?, cidades=?, alim=?, hotel=?, outros=?, outros_just=?, comb=?, total=?, obs=?, fora_prazo=?, outros_cli=?, rota=?, preco_litro=?, comb_calc=?, comb_just=?, nao_motivo=NULL, nao_txt=NULL, dev_obs=NULL,
+        sup_valor=NULL, sup_obs=NULL, sup_por=NULL, sup_em=NULL, enviado_em=COALESCE(enviado_em, datetime('now')), atualizado_em=datetime('now') WHERE id=?`).bind(...vals, ja.id).run();
+    else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, outros_cli, rota, preco_litro, comb_calc, comb_just, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
+    const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
+    await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}`).run();
+    await avisoPendentes(env, status === 'enviado' ? 'sup' : 'dir');
+    return json({ ok: true, status });
+  }
+  // painel: a semana inteira (todos os técnicos, com o pedido de cada um, a semana anterior e a média)
+  if (r0 === 'adiant' && r1 === 'semana' && m === 'GET') {
+    const papel = exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const alvo = semanaAlvo();
+    const semana = segundaValida(url.searchParams.get('semana')) ? url.searchParams.get('semana') : alvo;
+    const [tc, ad, an] = await db.batch([
+      db.prepare("SELECT id, cod, nome, cidade, regiao, eh_supervisor FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' ORDER BY nome"),
+      db.prepare('SELECT * FROM adiant WHERE semana=?').bind(semana),
+      db.prepare("SELECT tecnico_id, semana, status, total, sup_valor, dir_valor FROM adiant WHERE semana < ? AND semana >= ? AND status IN ('aprovado','nao_precisa')").bind(semana, somaDias(semana, -28)),
+    ]);
+    const hs = ad.results.length ? (await db.prepare(`SELECT * FROM adiant_hist WHERE adiant_id IN (${ad.results.map(() => '?').join(',')}) ORDER BY id`).bind(...ad.results.map((a) => a.id)).all()).results : [];
+    const cps = await compsDe(db, ad.results.map((a) => a.id)); // todos veem os complementos; só o Neidson aprova
+    const linhas = tc.results.map((t) => {
+      const a = lerAdiant(ad.results.find((x) => x.tecnico_id === t.id));
+      if (a) { a.hist = hs.filter((h) => h.adiant_id === a.id); a.comps = cps.filter((c) => c.adiant_id === a.id); }
+      const ants = an.results.filter((x) => x.tecnico_id === t.id && x.status === 'aprovado');
+      const pass = an.results.find((x) => x.tecnico_id === t.id && x.semana === somaDias(semana, -7));
+      return { tecnico: t, adiant: a, anterior: pass ? (pass.status === 'nao_precisa' ? 0 : valorFinal(pass)) : null,
+        media4: ants.length ? Math.round(ants.reduce((s2, x) => s2 + valorFinal(x), 0) / ants.length) : null };
+    });
+    // quem pediu mas saiu da lista (desativado ou virou GM) continua aparecendo na semana
+    for (const a of ad.results) if (!linhas.some((l) => l.tecnico.id === a.tecnico_id)) {
+      const t = await db.prepare('SELECT id, cod, nome, cidade, regiao, eh_supervisor FROM tecnicos WHERE id=?').bind(a.tecnico_id).first();
+      if (t) linhas.push({ tecnico: t, adiant: { ...lerAdiant(a), hist: hs.filter((h) => h.adiant_id === a.id) }, anterior: null, media4: null });
+    }
+    const compPend = (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
+    return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
+      pode: { conferir: papel === 'supervisor', aprovar_sup: papel === 'supervisor', eu_tec: user.t === 'sup' ? user.id : null, aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
+  }
+  // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
+  if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const r = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar, SUM(CASE WHEN status='conferido' THEN COALESCE(sup_valor, total) ELSE 0 END) valor_aprovar FROM adiant").first();
+    const sem = semanaAlvo();
+    const w = await db.prepare("SELECT SUM(status='aprovado') aprovados, SUM(CASE WHEN status='aprovado' THEN COALESCE(dir_valor, sup_valor, total) ELSE 0 END) valor_aprovado, COUNT(*) respostas FROM adiant WHERE semana=?").bind(sem).first();
+    const nt = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM'").first();
+    const cp = await db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM adiant_comp WHERE status='enviado'").first();
+    return json({ conferir: r.conferir || 0, aprovar: r.aprovar || 0, valor_aprovar: r.valor_aprovar || 0, semana: sem, comp_aprovar: cp.n || 0, comp_valor: cp.v || 0,
+      aprovados: w.aprovados || 0, valor_aprovado: w.valor_aprovado || 0, faltam: Math.max(0, (nt.n || 0) - (w.respostas || 0)) });
+  }
+  // ---- rota do combustível (OpenRouteService; a chave fica no segredo ORS_KEY do Cloudflare) ----
+  if (r0 === 'rota' && r1 === 'buscar' && m === 'GET') {
+    exigir(user, 'tecnico');
+    if (!env.ORS_KEY) falha('O cálculo de rota ainda não foi configurado.');
+    const q = txt(url.searchParams.get('q'), 120);
+    if (q.length < 3) return json([]);
+    const r = await orsGet(env, '/geocode/autocomplete', { text: q, 'boundary.country': 'BR', size: 6 });
+    return json((r.features || []).map((f) => ({ nome: f.properties.label, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] })));
+  }
+  if (r0 === 'rota' && r1 === 'calcular' && m === 'POST') {
+    exigir(user, 'tecnico');
+    if (!env.ORS_KEY) falha('O cálculo de rota ainda não foi configurado.');
+    const p0 = corpo.partida || {};
+    if (!isFinite(Number(p0.lat)) || !isFinite(Number(p0.lng)) || !txt(p0.nome, 160)) falha('Escolha o ponto de partida.');
+    const cids = (Array.isArray(corpo.cidades) ? corpo.cidades : []).map((c) => txt(c, 60)).filter(Boolean).slice(0, 12);
+    if (!cids.length) falha('Marque as cidades da semana.');
+    if ((Array.isArray(corpo.cidades) ? corpo.cidades.length : 0) > 12) falha('A rota calcula até 12 cidades por semana.');
+    const pts = [];
+    for (const c of cids) pts.push({ nome: c, ...(await coordCidade(env, c)) });
+    const falhou = pts.filter((x) => x.lat == null);
+    if (falhou.length) falha(`Não encontrei no mapa: ${falhou.map((x) => x.nome).join(', ')}. Confira o nome (ex.: "Londrina - PR").`);
+    const partida = { nome: txt(p0.nome, 160), lat: Number(p0.lat), lng: Number(p0.lng) };
+    await db.prepare('UPDATE tecnicos SET partida=? WHERE id=?').bind(JSON.stringify(partida), user.id).run(); // fica salvo para as próximas semanas
+    // menor rota: matriz de distâncias e a melhor ordem saindo e voltando para a partida
+    const locs = [partida, ...pts].map((x) => [x.lng, x.lat]);
+    const mtx = await orsPost(env, '/v2/matrix/driving-car', { locations: locs, metrics: ['distance'], units: 'km' });
+    const D = mtx.distances;
+    if (!Array.isArray(D) || D.some((l) => l.some((v) => v == null))) falha('Não encontrei estrada entre alguma das cidades. Confira as cidades.');
+    const ordem = melhorOrdem(D);
+    const seq = [partida, ...ordem.map((i) => pts[i - 1]), partida];
+    const dir = await orsPost(env, '/v2/directions/driving-car/geojson', { coordinates: seq.map((x) => [x.lng, x.lat]), radiuses: seq.map(() => -1) });
+    const f = dir.features && dir.features[0];
+    if (!f) falha('Não consegui calcular a rota agora. Tente de novo.');
+    const linha = simplificar(f.geometry.coordinates.map((c) => [c[1], c[0]]), 500);
+    return json({ km: Math.round(f.properties.summary.distance / 100) / 10, minutos: Math.round(f.properties.summary.duration / 60),
+      ordem: ordem.map((i) => pts[i - 1].nome), pontos: seq.slice(0, -1), partida: partida.nome, linha, km_por_litro: KM_POR_LITRO });
+  }
+  // ---- complemento do adiantamento ----
+  if (r0 === 'adiant' && r1 && r2 === 'complemento' && m === 'POST') {
+    exigir(user, 'tecnico');
+    const a = await db.prepare('SELECT * FROM adiant WHERE id=? AND tecnico_id=?').bind(parseInt(r1, 10) || 0, user.id).first();
+    if (!a) falha('Adiantamento não encontrado.', 404);
+    if (a.status !== 'aprovado') falha('O complemento só pode ser pedido depois que o adiantamento da semana for aprovado.');
+    if (!podeComplemento(a)) falha('O complemento só pode ser pedido para a semana em andamento ou a próxima.');
+    const rdv = dinheiro(corpo.rdv, 'RDV'), comb = dinheiro(corpo.comb, 'Combustível'), motivo = txt(corpo.motivo, 400);
+    if (!(rdv + comb > 0)) falha('Informe o valor do RDV ou do combustível.');
+    if (!motivo || motivo.length < 5) falha('Conte o motivo do complemento.');
+    const cli = lerCliente(corpo.cliente, 'que vai atender com o complemento');
+    const total = Math.round((rdv + comb) * 100) / 100, quem = `Téc. ${user.nome}`;
+    const r = await db.prepare('INSERT INTO adiant_comp (adiant_id, tecnico_id, semana, rdv, comb, total, motivo, cliente) VALUES (?,?,?,?,?,?,?,?)').bind(a.id, user.id, a.semana, rdv, comb, total, motivo, JSON.stringify(cli)).run();
+    await histAdiant(db, a.id, quem, 'Pediu complemento', `${brl(total)} — ${cli.nome}: ${motivo}`).run();
+    const tec = await db.prepare('SELECT nome FROM tecnicos WHERE id=?').bind(user.id).first();
+    await notificar(env, 'dir_complemento', ['dir:Neidson'], { titulo: `Complemento: ${(tec ? tec.nome : 'técnico').split(' ')[0]} pediu ${brl(total)}`, corpo: `${cli.nome}: ${motivo}`, url: '/painel.html?ir=adiant' });
+    return json({ ok: true, id: r.meta.last_row_id });
+  }
+  if (r0 === 'complemento' && r1 && r2 === 'acao' && m === 'POST') {
+    exigir(user, 'diretor');
+    if (!ehNeidson(user)) falha('Só o Neidson aprova os complementos.', 403);
+    const c = await db.prepare('SELECT * FROM adiant_comp WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!c) falha('Complemento não encontrado.', 404);
+    if (c.status !== 'enviado') falha('Este complemento já foi decidido.');
+    const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
+    let sql, args, det, msg;
+    if (acao === 'aprovar') { sql = "status='aprovado'"; args = []; det = brl(c.total); msg = ['Seu complemento foi aprovado', `${brl(c.total)} — ${c.motivo}`]; }
+    else if (acao === 'ajustar') {
+      const v = dinheiro(corpo.valor, 'valor');
+      if (!(v > 0)) falha('Informe o novo valor.');
+      if (!obs) falha('Conte o motivo do ajuste.');
+      sql = "status='aprovado', dir_valor=?, dir_obs=?"; args = [v, obs]; det = `${brl(c.total)} → ${brl(v)} — ${obs}`; msg = ['Seu complemento foi aprovado com ajuste', `${brl(v)} — ${obs}`];
+    } else if (acao === 'recusar') {
+      if (!obs) falha('Conte o motivo da recusa.');
+      sql = "status='recusado', dir_obs=?"; args = [obs]; det = obs; msg = ['Seu complemento foi recusado', obs];
+    } else falha('Ação desconhecida.');
+    await db.batch([db.prepare(`UPDATE adiant_comp SET ${sql}, dir_por=?, dir_em=datetime('now') WHERE id=?`).bind(...args, quem, c.id),
+      histAdiant(db, c.adiant_id, quem, { aprovar: 'Aprovou o complemento', ajustar: 'Aprovou o complemento com ajuste', recusar: 'Recusou o complemento' }[acao], det)]);
+    await notificar(env, 'tec_adiant', [alvoTec(c.tecnico_id)], { titulo: msg[0], corpo: msg[1], url: '/?ir=adiant' });
+    return json({ ok: true });
+  }
+  if (r0 === 'complemento' && r1 && !r2 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const c = await db.prepare('SELECT * FROM adiant_comp WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!c) falha('Complemento não encontrado.', 404);
+    await db.batch([db.prepare('DELETE FROM adiant_comp WHERE id=?').bind(c.id), histAdiant(db, c.adiant_id, nomeDeQuem(user), 'Excluiu um complemento', `${brl(c.total)} — ${c.motivo}`)]);
+    return json({ ok: true });
+  }
+  // gráfico: valor aprovado por semana, com a linha do mês anterior (4 semanas antes) para comparar
+  if (r0 === 'adiant' && r1 === 'grafico' && m === 'GET') {
+    const papelG = exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const n = Math.max(4, Math.min(26, parseInt(url.searchParams.get('semanas'), 10) || 8)), fim = semanaAlvo();
+    const semanas = Array.from({ length: n + 4 }, (_, i) => somaDias(fim, -7 * (n + 3 - i)));
+    const rs = (await db.prepare(`SELECT semana, COUNT(*) q, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? GROUP BY semana`).bind(semanas[0]).all()).results;
+    const por = Object.fromEntries(rs.map((r) => [r.semana, r]));
+    // complementos aprovados entram somados
+    const cs = (await db.prepare("SELECT semana, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? GROUP BY semana").bind(semanas[0]).all()).results;
+    const cpor = Object.fromEntries(cs.map((r) => [r.semana, r.v]));
+    const r2 = (x) => Math.round(x * 100) / 100, val = (sem) => (por[sem] ? por[sem].v : 0) + (cpor[sem] || 0);
+    const lin = semanas.slice(4).map((sem, i) => ({ semana: sem, valor: r2(val(sem)), comp: r2(cpor[sem] || 0), qtd: por[sem] ? por[sem].q : 0, antes: r2(val(semanas[i])), semana_antes: semanas[i] }));
+    return json({ semanas: lin, atual: fim, com_comp: true });
+  }
+  // resumo do mês por técnico: adiantamento (R$) e quantidades pedidas, com a média da equipe
+  if (r0 === 'equipe' && r1 === 'resumo' && m === 'GET') {
+    const papelR = exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    let mes = String(url.searchParams.get('mes') || '');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) mes = hojeBR().slice(0, 7);
+    const ini = mes + '-01', prox = new Date(Date.UTC(+mes.slice(0, 4), +mes.slice(5, 7), 1)).toISOString().slice(0, 10);
+    const grupoSQL = `CASE WHEN COALESCE(i.categoria,'amostra')='amostra' AND c.finalidade='brinde' THEN 'brinde' WHEN COALESCE(i.categoria,'amostra') IN ('banner','adesivo') THEN 'divulgacao' ELSE COALESCE(i.categoria,'amostra') END`;
+    const [tecs, its, peds, ads] = await db.batch([
+      db.prepare("SELECT id, nome, cod FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' ORDER BY nome"),
+      db.prepare(`SELECT s.tecnico_id t, ${grupoSQL} g, SUM(i.qtd) q FROM sol_itens i JOIN solicitacoes s ON s.id=i.solicitacao_id JOIN sol_clientes c ON c.id=i.cliente_id
+        WHERE s.status NOT IN ('recusado','cancelado') AND s.criado_em >= ? AND s.criado_em < ? GROUP BY t, g`).bind(ini, prox),
+      db.prepare(`SELECT tecnico_id t, COUNT(*) n FROM solicitacoes WHERE status NOT IN ('recusado','cancelado') AND criado_em >= ? AND criado_em < ? GROUP BY t`).bind(ini, prox),
+      db.prepare(`SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, sup_valor, total)) v FROM adiant WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t`).bind(ini, prox),
+    ]);
+    const cps = (await db.prepare("SELECT tecnico_id t, COUNT(*) n, SUM(COALESCE(dir_valor, total)) v FROM adiant_comp WHERE status='aprovado' AND semana >= ? AND semana < ? GROUP BY t").bind(ini, prox).all()).results;
+    const lin = new Map(tecs.results.map((t) => [t.id, { id: t.id, nome: t.nome, cod: t.cod, adiant: 0, comp: 0, comp_n: 0, adiant_total: 0, semanas: 0, pedidos: 0, amostra: 0, ferramenta: 0, brinde: 0, peca: 0, material: 0, divulgacao: 0 }]));
+    for (const r of its.results) { const l = lin.get(r.t); if (l && r.g in l) l[r.g] = Math.round(Number(r.q) * 100) / 100; }
+    for (const r of peds.results) { const l = lin.get(r.t); if (l) l.pedidos = r.n; }
+    for (const r of ads.results) { const l = lin.get(r.t); if (l) { l.adiant = Math.round(Number(r.v) * 100) / 100; l.semanas = r.n; } }
+    for (const r of cps) { const l = lin.get(r.t); if (l) { l.comp = Math.round(Number(r.v) * 100) / 100; l.comp_n = r.n; } }
+    for (const l of lin.values()) l.adiant_total = Math.round((l.adiant + l.comp) * 100) / 100;
+    const linhas = [...lin.values()], campos = ['adiant', 'comp', 'comp_n', 'adiant_total', 'semanas', 'pedidos', 'amostra', 'ferramenta', 'brinde', 'peca', 'material', 'divulgacao'];
+    const media = Object.fromEntries(campos.map((k) => [k, linhas.length ? Math.round((linhas.reduce((a, l) => a + l[k], 0) / linhas.length) * 10) / 10 : 0]));
+    const total = Object.fromEntries(campos.map((k) => [k, Math.round(linhas.reduce((a, l) => a + l[k], 0) * 100) / 100]));
+    const pm = (await db.prepare("SELECT MIN(d) d FROM (SELECT MIN(criado_em) d FROM solicitacoes UNION ALL SELECT MIN(semana) d FROM adiant)").first()).d;
+    return json({ mes, linhas, media, total, com_comp: true, primeiro_mes: (pm || hojeBR()).slice(0, 7), mes_atual: hojeBR().slice(0, 7) });
+  }
+  // equipe marca férias/atestado/folga para quem avisou por fora
+  if (r0 === 'adiant' && r1 === 'nao-precisa' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const tid = parseInt(corpo.tecnico_id, 10) || 0, semana = corpo.semana;
+    if (!segundaValida(semana)) falha('Semana inválida.');
+    const tec = await db.prepare('SELECT id, nome FROM tecnicos WHERE id=?').bind(tid).first();
+    if (!tec) falha('Técnico não encontrado.', 404);
+    const mot = NAO_MOTIVOS[corpo.motivo] ? corpo.motivo : null, t = txt(corpo.texto, 200);
+    if (!mot) falha('Escolha o motivo.');
+    if (mot === 'outro' && !t) falha('Conte o motivo.');
+    const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tid, semana).first();
+    if (ja && !['nao_precisa', 'devolvido'].includes(ja.status)) falha(`${tec.nome} já enviou o pedido desta semana.`);
+    if (ja) await db.prepare("UPDATE adiant SET status='nao_precisa', nao_motivo=?, nao_txt=?, atualizado_em=datetime('now') WHERE id=?").bind(mot, t || null, ja.id).run();
+    else await db.prepare("INSERT INTO adiant (tecnico_id, semana, status, nao_motivo, nao_txt) VALUES (?,?, 'nao_precisa', ?, ?)").bind(tid, semana, mot, t || null).run();
+    const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tid, semana).first()).id;
+    await histAdiant(db, id, user.nome, 'Marcou: não vai precisar', NAO_MOTIVOS[mot] + (t ? ' — ' + t : '')).run();
+    return json({ ok: true });
+  }
+  // conferir todos (supervisor) / aprovar todos (Neidson) de uma semana
+  if (r0 === 'adiant' && r1 === 'lote' && m === 'POST') {
+    const papel = exigir(user, 'supervisor', 'diretor');
+    const semana = corpo.semana;
+    if (!segundaValida(semana)) falha('Semana inválida.');
+    const supAprova = corpo.acao === 'aprovar_sup', conferir = corpo.acao === 'conferir';
+    if (conferir || supAprova ? papel !== 'supervisor' : !ehNeidson(user)) falha(conferir || supAprova ? 'Só o supervisor confere.' : 'Só o Neidson aprova os adiantamentos.', 403);
+    const de = conferir || supAprova ? 'enviado' : 'conferido';
+    const rows = (await db.prepare('SELECT id FROM adiant WHERE semana=? AND status=? AND tecnico_id<>?').bind(semana, de, supAprova && user.t === 'sup' ? user.id : -1).all()).results;
+    if (!rows.length) falha(conferir ? 'Nenhum pedido para conferir nesta semana.' : 'Nenhum pedido para aprovar nesta semana.');
+    const quem = nomeDeQuem(user);
+    await db.batch(rows.flatMap((r) => [
+      supAprova ? db.prepare("UPDATE adiant SET status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, quem, r.id)
+      : conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
+        : db.prepare("UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='conferido'").bind(quem, r.id),
+      histAdiant(db, r.id, quem, conferir ? 'Conferiu e mandou ao Neidson' : 'Aprovou', '(todos de uma vez)')]));
+    if (conferir) await avisoPendentes(env, 'dir');
+    else {
+      const ts = (await db.prepare(`SELECT tecnico_id, total, sup_valor, dir_valor FROM adiant WHERE id IN (${rows.map(() => '?').join(',')})`).bind(...rows.map((r) => r.id)).all()).results;
+      for (const t of ts) await notificar(env, 'tec_adiant', [alvoTec(t.tecnico_id)], { titulo: 'Seu adiantamento foi aprovado', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}: ${brl(valorFinal(t))}`, url: '/?ir=adiant' });
+    }
+    return json({ ok: true, n: rows.length });
+  }
+  // administrador exclui um adiantamento de vez (ex.: pedidos feitos em teste), em qualquer situação
+  if (r0 === 'adiant' && r1 && !r2 && m === 'DELETE') {
+    exigir(user, 'admin');
+    const a = await db.prepare('SELECT id FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!a) falha('Pedido não encontrado.', 404);
+    await db.batch([db.prepare('DELETE FROM adiant_hist WHERE adiant_id=?').bind(a.id), db.prepare('DELETE FROM adiant_comp WHERE adiant_id=?').bind(a.id), db.prepare('DELETE FROM adiant WHERE id=?').bind(a.id)]);
+    return json({ ok: true });
+  }
+  // ações num pedido: supervisor confere/ajusta/devolve; Neidson aprova/ajusta/recusa
+  if (r0 === 'adiant' && r1 && r2 === 'acao' && m === 'POST') {
+    const papel = exigir(user, 'supervisor', 'diretor');
+    const a = await db.prepare('SELECT * FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (!a) falha('Pedido não encontrado.', 404);
+    const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
+    const sup = ['conferir', 'ajustar_sup', 'devolver', 'aprovar_sup'].includes(acao), dir = ['aprovar', 'ajustar_dir', 'recusar'].includes(acao);
+    if (!sup && !dir) falha('Ação desconhecida.');
+    if (sup && papel !== 'supervisor') falha('Só o supervisor confere os adiantamentos.', 403);
+    if (acao === 'aprovar_sup' && user.t === 'sup' && a.tecnico_id === user.id) falha('O seu próprio adiantamento é aprovado pelo Neidson.', 403);
+    if (dir && !ehNeidson(user)) falha('Só o Neidson aprova os adiantamentos.', 403);
+    if (sup && a.status !== 'enviado') falha('Este pedido não está esperando conferência.');
+    if (dir && a.status !== 'conferido') falha('Este pedido não está esperando aprovação.');
+    let sql, args, det = '';
+    if (acao === 'conferir') { sql = "status='conferido', sup_por=?, sup_em=datetime('now')"; args = [quem]; }
+    else if (acao === 'aprovar_sup') { // o supervisor viu que está tudo certo e aprova direto (com ou sem ajuste)
+      const temAj = corpo.valor !== undefined && corpo.valor !== null && corpo.valor !== '';
+      if (temAj) {
+        const v = dinheiro(corpo.valor, 'valor');
+        if (!(v > 0)) falha('Informe o novo valor.');
+        if (!obs) falha('Conte o motivo do ajuste.');
+        det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
+        sql = "status='aprovado', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem, quem];
+      } else { sql = "status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [quem, quem]; det = brl(valorFinal(a)); }
+    }
+    else if (acao === 'ajustar_sup' || acao === 'ajustar_dir') {
+      const v = dinheiro(corpo.valor, 'valor');
+      if (!(v > 0)) falha('Informe o novo valor.');
+      if (!obs) falha('Conte o motivo do ajuste.');
+      det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
+      if (acao === 'ajustar_sup') { sql = "status='conferido', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now')"; args = [v, obs, quem]; }
+      else { sql = "status='aprovado', dir_valor=?, dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem]; }
+    } else if (acao === 'devolver') {
+      if (!obs) falha('Conte o que o técnico precisa corrigir.');
+      sql = "status='devolvido', dev_obs=?"; args = [obs]; det = obs;
+    } else if (acao === 'aprovar') { sql = "status='aprovado', dir_por=?, dir_em=datetime('now')"; args = [quem]; det = brl(valorFinal(a)); }
+    else { if (!obs) falha('Conte o motivo da recusa.'); sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; }
+    await db.batch([db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=?`).bind(...args, a.id),
+      histAdiant(db, a.id, quem, { conferir: 'Conferiu e mandou ao Neidson', aprovar_sup: corpo.valor ? 'Aprovou com ajuste' : 'Aprovou', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
+    // aviso no celular do técnico
+    const sem = `${a.semana.slice(8, 10)}/${a.semana.slice(5, 7)}`;
+    const vSup = corpo.valor ? dinheiro(corpo.valor, 'valor') : valorFinal(a);
+    const msgT = { devolver: ['Seu adiantamento voltou para corrigir', obs], aprovar: ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`],
+      aprovar_sup: [corpo.valor ? 'Seu adiantamento foi aprovado com ajuste' : 'Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(vSup)}${corpo.valor ? ' — ' + obs : ''}`],
+      ajustar_dir: ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`], recusar: ['Seu adiantamento foi recusado', obs] }[acao];
+    if (acao === 'conferir' || acao === 'ajustar_sup') await avisoPendentes(env, 'dir');
+    if (msgT) await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
+    return json({ ok: true });
+  }
   // regras dos avisos (pedido repetido e brinde): todos leem, só o administrador muda
   if (r0 === 'config' && r1 === 'regras' && !r2 && m === 'GET') { exigir(user); return json(await regrasAviso(db)); }
   if (r0 === 'config' && r1 === 'regras' && !r2 && m === 'POST') {
@@ -692,7 +1379,9 @@ async function rota(req, env, partes) {
     for (const r of tot.results) { medias[r.grupo] = (medias[r.grupo] || 0) + Number(r.q); if (r.t === tid) meus[r.grupo] = Number(r.q); }
     for (const g of Object.keys(medias)) medias[g] = n ? Math.round((medias[g] / n) * 10) / 10 : 0;
     its.results.forEach((x) => { x.repetido = lerJson(x.repetido); });
-    return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO });
+    const adi = (await db.prepare(`SELECT * FROM adiant WHERE tecnico_id=? ${dias ? 'AND semana >= ?' : ''} ORDER BY semana DESC LIMIT 60`).bind(...(dias ? [tid, somaDias(hojeBR(), -dias)] : [tid])).all()).results.map(lerAdiant);
+    { const cps = await compsDe(db, adi.map((a) => a.id)); adi.forEach((a) => { a.comps = cps.filter((c) => c.adiant_id === a.id); }); }
+    return json({ tecnico: tec, dias, itens: its.results, totais: meus, medias, n_tecnicos: n, ocasioes: BRINDE_OCASIAO, adiant: adi });
   }
   // produtos/peças que o técnico mais pede (sugestões na busca)
   if (r0 === 'mais-pedidos' && m === 'GET') {
@@ -1086,6 +1775,9 @@ async function rota(req, env, partes) {
     if (acao === 'aprovar') await reservarPedido(db, id, quem); // aprovar o modelo do adesivo também aprova o pedido
     if (['recusado', 'cancelado'].includes(novo)) await liberarPedido(db, id, quem, novo === 'recusado' ? 'Pedido recusado' : 'Pedido cancelado');
     if (acao === 'carregar' && parte === 'folder') await baixarPedido(db, id, quem);
+    // aviso no celular do técnico: pedido aprovado e saiu para entrega
+    if (acao === 'aprovar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} foi aprovado`, corpo: `${ROT_TIPO_PED[s.tipo] || 'Pedido'} aprovado pela diretoria.`, url: '/?ir=pedido&id=' + id });
+    if (acao === 'carregar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} saiu para entrega`, corpo: parte && s.st_cif && s.st_folder ? `A parte ${ROT_PARTE[parte]} foi liberada para o carregamento.` : 'Liberado para o carregamento.', url: '/?ir=pedido&id=' + id });
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
     if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${quem}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
@@ -1167,7 +1859,7 @@ async function rota(req, env, partes) {
   }
   // diretores comentam o pedido para a equipe (o técnico não vê)
   if (r0 === 'solicitacoes' && r1 && r2 === 'aviso' && m === 'POST') {
-    exigir(user, 'diretor', 'admin');
+    exigir(user, 'diretor', 'admin', 'supervisor');
     const id = parseInt(r1, 10), texto = txt(corpo.texto, 600);
     if (corpo.tipo && corpo.tipo !== 'comentario') falha('Ação desconhecida.');
     const s = await db.prepare('SELECT id FROM solicitacoes WHERE id=?').bind(id).first();
@@ -1432,7 +2124,7 @@ async function rota(req, env, partes) {
   // --- técnicos (cadastro) ---
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin');
-    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, (pin_hash IS NOT NULL) tem_pin,
+    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, (pin_hash IS NOT NULL) tem_pin,
       (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
   }
@@ -1562,6 +2254,12 @@ async function rota(req, env, partes) {
       .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
         c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
+    if (corpo.usuario !== undefined) { // usuário do Monitorados ligado a este técnico (login único do app)
+      const us = txt(corpo.usuario, 60).toLowerCase() || null;
+      if (us) { const outro = await db.prepare('SELECT nome FROM tecnicos WHERE usuario=? AND id<>?').bind(us, id).first(); if (outro) falha(`O usuário ${us} já está ligado a ${outro.nome}.`); }
+      await db.prepare('UPDATE tecnicos SET usuario=? WHERE id=?').bind(us, id).run();
+    }
+    if (corpo.eh_supervisor !== undefined && user.papel === 'admin') await db.prepare('UPDATE tecnicos SET eh_supervisor=? WHERE id=?').bind(corpo.eh_supervisor && c.papel !== 'GM' ? 1 : 0, id).run();
     if (cod) await db.prepare('UPDATE solicitacoes SET tecnico_cod=? WHERE tecnico_id=?').bind(cod, id).run();
     return json({ ok: true });
   }
@@ -1570,34 +2268,38 @@ async function rota(req, env, partes) {
   if (r0 === 'usuarios' && !r1 && m === 'GET') {
     exigir(user, 'admin');
     const us = (await db.prepare('SELECT id, login, nome, papel, diretor_de, ativo FROM usuarios ORDER BY nome').all()).results;
-    return json(us.map((u) => ({ ...u, supremo: u.login === ADMIN_SUPREMO })));
+    const supTec = (await db.prepare('SELECT id, nome FROM tecnicos WHERE eh_supervisor=1').all()).results;
+    return json(us.map((u) => ({ ...u, papel: papelDe(u), supremo: u.login === ADMIN_SUPREMO, tecnicos_supervisor: papelDe(u) === 'supervisor' ? supTec : undefined })));
   }
   if (r0 === 'usuarios' && !r1 && m === 'POST') {
     exigir(user, 'admin');
     const login = txt(corpo.login, 40).toLowerCase(), nome = txt(corpo.nome, 80), papel = corpo.papel, senha = String(corpo.senha || '');
     if (!/^[a-z0-9._-]{3,}$/.test(login)) falha('Login: use pelo menos 3 letras/números, sem espaço.');
-    if (!nome || !['admin', 'equipe'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
+    if (!nome || !['admin', 'equipe', 'supervisor'].includes(papel) || senha.length < 6) falha('Preencha nome, papel e senha (mínimo 6 caracteres).');
     if (papel === 'admin' && !user.supremo) falha('Só o administrador principal pode criar administradores.', 403);
-    const diretor_de = null; // todos os diretores aprovam qualquer pedido
+    const diretor_de = papel === 'supervisor' ? 'supervisor' : null;
+    // supervisor: o login de técnico dele (se tiver) manda o adiantamento direto para o Neidson
+    if (papel === 'supervisor' && parseInt(corpo.tecnico_id, 10)) await db.prepare('UPDATE tecnicos SET eh_supervisor=1 WHERE id=?').bind(parseInt(corpo.tecnico_id, 10)).run();
     const { hash, salt } = await hashSenha(senha);
     try {
-      await db.prepare('INSERT INTO usuarios (login, nome, papel, diretor_de, senha_hash, senha_salt) VALUES (?,?,?,?,?,?)').bind(login, nome, papel, diretor_de, hash, salt).run();
+      await db.prepare('INSERT INTO usuarios (login, nome, papel, diretor_de, senha_hash, senha_salt) VALUES (?,?,?,?,?,?)').bind(login, nome, papel === 'supervisor' ? 'equipe' : papel, diretor_de, hash, salt).run();
     } catch { falha('Esse login já existe.'); }
     return json({ ok: true });
   }
   if (r0 === 'usuarios' && r1 && m === 'POST') {
     exigir(user, 'admin');
     const id = parseInt(r1, 10);
-    const alvo = await db.prepare('SELECT id, login, papel FROM usuarios WHERE id=?').bind(id).first();
+    const alvo = await db.prepare('SELECT id, login, papel, diretor_de FROM usuarios WHERE id=?').bind(id).first();
+    if (alvo) alvo.papel = papelDe(alvo);
     if (!alvo) falha('Usuário não encontrado.', 404);
     if (alvo.login === ADMIN_SUPREMO && !user.supremo) falha('Só o próprio administrador principal mexe na conta dele.', 403);
     if (corpo.papel !== undefined) { // troca de cargo
       const novo = corpo.papel;
-      if (!['admin', 'equipe'].includes(novo)) falha('Cargo inválido.');
+      if (!['admin', 'equipe', 'supervisor'].includes(novo)) falha('Cargo inválido.');
       if (alvo.login === ADMIN_SUPREMO) falha('O cargo do administrador principal não muda.');
       if (id === user.id) falha('Você não pode trocar o próprio cargo.');
       if ((alvo.papel === 'admin' || novo === 'admin') && !user.supremo) falha('Só o administrador principal dá ou tira o cargo de administrador.', 403);
-      await db.prepare('UPDATE usuarios SET papel=? WHERE id=?').bind(novo, id).run();
+      await db.prepare('UPDATE usuarios SET papel=?, diretor_de=? WHERE id=?').bind(novo === 'supervisor' ? 'equipe' : novo, novo === 'supervisor' ? 'supervisor' : null, id).run();
     }
     if (corpo.senha) {
       if (String(corpo.senha).length < 6) falha('Senha com pelo menos 6 caracteres.');
@@ -1668,7 +2370,10 @@ export async function onRequest(context) {
   try {
     // e-mails saem em segundo plano (não atrasam a resposta do site)
     const ctx = { esperar: (p) => (context.waitUntil ? context.waitUntil(p) : p) };
-    return await rota(request, { ...env, ctx }, partes);
+    const resp = await rota(request, { ...env, ctx }, partes);
+    // lembretes e resumos com horário (em segundo plano, no máximo a cada 5 minutos)
+    if (Date.now() - ultimaRonda >= 5 * 60e3) ctx.esperar(garantirEsquema(env.DB).then(() => rondaAvisos({ ...env, ctx })).catch((e) => console.error('ronda', e)));
+    return resp;
   } catch (e) {
     if (e instanceof HttpErro) return erro(e.message, e.status);
     console.error(e);
