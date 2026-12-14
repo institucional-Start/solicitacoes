@@ -28,12 +28,12 @@ function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (ehSup()) return [
     { id: 'adiant', rot: 'Adiantamentos', cont: contAdiant.conferir || '' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' },
-    ...(eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }] : [{ id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]), { id: '__sair', rot: 'Sair', soMenu: eu.t === 'sup' },
+    ...(eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }] : [{ id: '__senha', rot: 'Minha senha', soMenu: true }, ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }])]), { id: '__sair', rot: 'Sair', soMenu: eu.t === 'sup' },
   ];
   if (ehDiretor()) return [
     { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? (contAdiant.aprovar || 0) + (contAdiant.comp_aprovar || 0) || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' },
     { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
-    { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
+    ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]),
     { id: '__sair', rot: 'Sair' },
   ];
   return [
@@ -44,7 +44,7 @@ function ITENS() {
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
     { id: '__senha', rot: 'Minha senha', soMenu: true },
-    { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
+    ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]),
     { id: '__sair', rot: 'Sair' },
   ];
 }
@@ -57,7 +57,7 @@ function ir(id) {
   if (id === '__sair') return sair(true);
   if (id === '__quem') return telaQuem();
   if (id === '__tec') return (location.href = '/'); // supervisor volta para a área de técnico dele
-  if (id === '__trocar') return trocarUsuario();
+  if (id === '__trocar') return EM_APP ? null : trocarUsuario(); // no app Painel.Start: trocar de conta é pelo Sair
   if (id === '__todos') { filtroVG = 'todos'; if (abaAtual !== 'solicitacoes' || !$('#vg-grade')) { irPara('solicitacoes'); setTimeout(() => irParaGrade(), 300); } else { desenharGradeVG(); irParaGrade(); } return; }
   irPara(id);
 }
@@ -81,9 +81,9 @@ async function irPara(aba) {
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria', supervisor: 'Supervisor dos técnicos' };
 function acoesUsuario() {
   const trocar = { id: '__trocar', rot: '⇄ Trocar de usuário' };
-  if (ehDiretor()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
+  if (ehDiretor()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, ...(EM_APP ? [] : [trocar]), { id: '__sair', rot: 'Sair' }];
   if (eu && eu.t === 'sup') return [{ id: '__tec', rot: 'Voltar para a minha área de técnico' }, { id: '__sair', rot: 'Sair do painel' }];
-  return [{ id: '__senha', rot: 'Trocar minha senha' }, trocar, { id: '__sair', rot: 'Sair' }];
+  return [{ id: '__senha', rot: 'Trocar minha senha' }, ...(EM_APP ? [] : [trocar]), { id: '__sair', rot: 'Sair' }];
 }
 // trocar de acesso sem sair: janelinha de login (equipe/administrador ou a senha da diretoria)
 function trocarUsuario() {
