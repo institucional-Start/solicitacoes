@@ -1,50 +1,84 @@
-# Sistema de Solicitação de Amostras – Start
+# Solicitações – Start Química
 
-O sistema tem duas telas:
+Site da equipe Institucional para pedidos de amostras, peças, banners/adesivos e EPI's/camisetas, adiantamentos de viagem (Onfly) dos técnicos e o estoque da Sala.
 
-- **`/`**: tela do técnico, para celular ou notebook. O técnico escolhe o nome dele numa lista e digita a senha de 4 números definida pela equipe, faz o pedido (clientes, itens e data do teste) e acompanha cada etapa.
-- **`/painel.html`**: painel da equipe Institucional e da **diretoria** (Spini e Neidson entram pela aba Diretoria com a mesma senha e escolhem quem está acessando). A diretoria aprova ou recusa e pode comentar para a equipe. A equipe assume o envio, informa o nº do orçamento e acompanha as etapas.
+- **`/`**: área do técnico e do GM (celular ou notebook). Faz pedidos, acompanha cada etapa e pede o adiantamento da semana com a rota.
+- **`/painel.html`**: painel da equipe Institucional, dos supervisores e da **diretoria** (Spini e Neidson). A diretoria aprova ou recusa; a equipe lança no Sankhya, separa e acompanha.
 
-Tudo roda no **Cloudflare Pages + D1** (plano gratuito). Não precisa instalar nada no computador: dá para fazer tudo pelo navegador (GitHub e painel da Cloudflare).
-
----
-
-## Como publicar (só pelo navegador)
-
-### 1. Subir os arquivos no GitHub
-1. No GitHub da empresa, clique em **New repository**. Nome sugerido: `amostras-start`, **Private**.
-2. Dentro do repositório, clique em **Add file → Upload files** e arraste **o conteúdo** desta pasta (as pastas `public`, `functions`, o arquivo `schema.sql` e este README).
-   - Confira que a pasta `functions/api/` contém o arquivo `[[path]].js`, com os colchetes no nome.
-3. Clique em **Commit changes**.
-
-### 2. Criar o banco de dados (D1)
-1. No painel da Cloudflare, vá em **Storage & Databases → D1 → Create database**. Nome: `amostras`.
-2. Abra o banco e vá na aba **Console**. Cole todo o conteúdo do arquivo `schema.sql` e clique em **Execute**.
-
-### 3. Criar o site (Pages)
-1. Vá em **Workers & Pages → Create → Pages → Connect to Git** e escolha o repositório `amostras-start`.
-2. Configuração de build:
-   - Framework preset: **None**
-   - Build command: *(deixe vazio)*
-   - Build output directory: **`public`**
-3. Clique em **Save and Deploy**.
-
-### 4. Ligar o banco e a chave secreta
-No projeto do Pages, vá em **Settings**:
-1. **Bindings → Add → D1 database**. Nome da variável: **`DB`**. Banco: `amostras`.
-2. **Variables and Secrets → Add**. Tipo **Secret**, nome **`AUTH_SECRET`** e, como valor, uma frase longa e aleatória (ex.: `start-amostras-2026-xK9pQ...`). Essa chave assina os logins: se ela mudar, todo mundo precisa entrar de novo.
-3. Vá em **Deployments → … → Retry deployment** para as configurações valerem.
-
-### 5. Primeiro acesso
-1. Abra `https://SEU-SITE.pages.dev/painel.html`. Na primeira vez, aparece a tela **Configuração inicial**: crie o seu usuário administrador.
-2. Na aba **Usuários**, crie a equipe (José Nelson, Helena, Fabiana etc.) como **Equipe** e defina a **Senha da diretoria** (uma senha só para o Spini e o Neidson).
-3. Na aba **Técnicos**, os 30 técnicos da planilha aparecem embaixo. Digite a senha de 4 números de cada um e clique na seta: o nome passa a aparecer na lista da tela de login. Também dá para colar uma planilha em **Importar lista**, nesta ordem:
-   `Nome · Senha · Cód. Sankhya · GM · Telefone` (só o nome é obrigatório)
-   O código Sankhya é opcional. Quando chegar, preencha em **Editar** ou cole a lista em **Importar lista**; os pedidos já feitos recebem o código automaticamente.
-
-> As aprovações e comentários saem com o nome escolhido (Spini ou Neidson). Os comentários aparecem para a equipe no cartão da tela inicial; o técnico não vê.
+Tudo roda no **Cloudflare Pages + D1** (plano gratuito), com o código no GitHub da empresa.
 
 ---
+
+## Endereços e ambientes
+
+| | Site oficial | Teste |
+|---|---|---|
+| Branch no GitHub (`institucional-Start/solicitacoes`) | `main` | `update` |
+| Endereço | https://solicitacoes-1rt.pages.dev | https://update.solicitacoes-1rt.pages.dev |
+| Banco D1 | `amostras` | `solicitacoes-teste` |
+
+- O que entra na branch, o Cloudflare publica sozinho em 1 a 2 minutos.
+- Teste sempre primeiro na `update`. O banco do teste é separado: nada que se faz lá aparece no site oficial.
+- Sistemas ligados: **Painel.Start** (app do celular, https://painel-start.institucional-a91.workers.dev), **Monitorados** (https://monitorados.institucional-a91.workers.dev) e **Relatório semanal** (`consultaSemana`).
+
+## Como atualizar (automação `enviar`)
+
+1. Coloque o zip com nome começando por **`SOLICITACOES_`** (ex.: `SOLICITACOES_v24_readme.zip`) e rode o **`enviar.bat`**.
+2. Ele confere nome e conteúdo nos 4 repositórios e só envia se os dois concordarem. Se o zip tentar trocar o título de uma página, pede para digitar `TROCAR`.
+3. Para as Solicitações ele pergunta:
+   - **1**: só o teste (branch `update`);
+   - **2**: o site oficial (`main`) e também o teste, para os dois ficarem iguais.
+4. O token do GitHub fica só no `config.json` do computador. Nunca vai para o repositório nem para o chat.
+
+Também dá para atualizar pelo navegador: no GitHub, **Add file → Upload files** na branch certa, mantendo as pastas (`public/...`, `functions/api/[[path]].js`).
+
+## Configuração no Cloudflare (projeto `solicitacoes`)
+
+Em **Settings → Variables and Secrets**, nos dois ambientes (**Production** e **Preview**):
+
+| Nome | Tipo | Para quê |
+|---|---|---|
+| `AUTH_SECRET` | Secret | assina os logins (se mudar, todos entram de novo) |
+| `RESEND_API_KEY` | Secret | e-mails de aviso para institucional@startquimica.com.br (Resend) |
+| `ORS_KEY` | Secret | chave da HeiGIT (openrouteservice) para calcular a rota do adiantamento |
+| `EMAIL_DE` / `EMAIL_PARA` | Texto (opcional) | trocam o remetente e o destinatário dos e-mails |
+
+Em **Bindings**: `DB` (D1 `amostras` em Production e `solicitacoes-teste` em Preview) e, se existir, `MONITORADOS` (ligação com o Worker do Monitorados).
+
+Depois de mudar qualquer variável: **Deployments → … → Retry deployment**.
+
+> Senhas e chaves só ficam como *Secret* no Cloudflare. Nunca no código, no GitHub ou em arquivos que circulam. A lista de clientes (`clientes_2026.json`) também não vai para o GitHub.
+
+## Banco de dados
+- `schema.sql` cria as tabelas num banco novo. Nas atualizações, a própria API ajusta o banco sozinha ao iniciar (sem perder dados).
+- `migrations/` guarda os ajustes já aplicados, como referência.
+- As chaves das notificações (VAPID) são geradas pelo site na primeira vez e ficam no banco.
+
+## Logins
+- **Técnico/GM**: usuário e senha (os mesmos do Monitorados). Depois de 5 erros, o login trava por 15 minutos.
+- **Equipe e supervisores**: login próprio do painel. Supervisores dos técnicos aprovam os adiantamentos.
+- **Diretoria**: aba Diretoria com a senha da diretoria, escolhendo quem está acessando (Spini ou Neidson). No app, `neidson` ou `spini` também entram com a senha do Monitorados.
+- **App Painel.Start**: um login só para os 3 sistemas. Tocar em **Sair** dentro das Solicitações tira a pessoa do app e dos 3 sistemas e volta ao Painel deslogado.
+- No cadastro do técnico, preencha o **Usuário do Monitorados** para o login do app ligar as contas.
+
+## Adiantamento da semana (Onfly) e rota
+- O técnico informa as cidades da semana. A **partida** vem da cidade do cadastro; se ele estiver em outra cidade, troca só para aquela semana.
+- A rota é calculada por cidade (HeiGIT/openrouteservice: `api.heigit.org`, até 2000 rotas por dia no plano grátis) e aparece no mapa.
+- O site sugere a **melhor ordem**. O técnico pode mudar a ordem (por urgência, por exemplo), mas precisa contar o motivo. O supervisor e o Neidson veem a marca **"rota alterada"** e a rota sugerida.
+- **Combustível sugerido** = km ÷ 9 km/L × preço do litro (o técnico informa) + 15% de margem. O técnico pode usar o sugerido ou outro valor.
+- Aviso na tela: deixar o tanque cheio toda sexta-feira.
+
+## Estoque da Sala
+- Itens entram por lote e são reservados quando o pedido é aprovado. Recusa ou cancelamento libera; o carregamento do Folder dá baixa.
+- **Ajuste em lote** (equipe/admin): retirada ou contagem de vários itens de uma vez, com um motivo só. Se um item der erro, nada é gravado.
+
+## GM lança para técnico
+O GM pode fazer o pedido no código de qualquer técnico ativo ("Para quem é o pedido?"). O pedido aparece na lista do técnico com **"Lançado por GM Fulano"** e segue a mesma aprovação.
+
+## Avisos por e-mail
+Vão para institucional@startquimica.com.br (Resend): nova solicitação (técnico, quem lançou, cliente, itens em tabela, observação), aprovado, recusado, ajuste no modelo do adesivo, espelho contestado e entrega com problema. O admin liga ou desliga em **Configurações** e pode mandar um e-mail de teste.
+- O remetente é `onboarding@resend.dev`. Por isso o Gmail pode esconder a logo até clicar em **"Mostrar imagens"**.
+- As notificações no celular estão prontas no código, mas em espera.
 
 ## Separação para o Sankhya (CX x Folder)
 Ao abrir um pedido no painel, a parte **Separação para o Sankhya** (só a equipe Institucional vê) divide os itens. Os códigos que vão no Sankhya aparecem como botões: **clique no código para copiar só ele**.
@@ -65,25 +99,18 @@ A equipe lança a parte CX no Sankhya e anexa o PDF do espelho: ao anexar, a CX 
 - **Exportar planilha**: CSV com todas as solicitações, uma linha por item, que abre no Excel.
 - **Repetir este pedido** (técnico): copia um pedido antigo e só pede as datas novas.
 - O rascunho do técnico fica salvo no celular até ele enviar.
-- Depois de 5 erros de senha, o login fica bloqueado por 15 minutos. Definir uma nova senha em **Senha** libera na hora.
-- Ao atualizar para esta versão, a API ajusta o banco sozinha (código do técnico passa a ser opcional), sem perder dados.
-
-## Visual e arquivos de apoio
-- Visual no estilo "Lumora" (fonte Onest, cartões escuros, pílulas) com as cores da Start: azul-noite, azul e amarelo.
-- **Tela de abertura** com o logo Start e contador 000 → 100. Ela aparece uma vez por sessão do navegador, para não atrasar quem já está usando.
-- **Ícone da aba**: `public/img/favicon.png`. **Logo**: `public/img/logo-start.png`. Para trocar pelo arquivo oficial, substitua os dois mantendo o mesmo nome.
-- `public/data/tecnicos_spini.json`: os 30 técnicos da planilha *Monitorados – Spini* e a carteira de clientes de cada um (código + razão social). Ele serve para:
-  - mostrar na aba **Técnicos** quem ainda não tem código: é só digitar o código e clicar na seta que o técnico é ativado e o PIN é gerado;
-  - preencher sozinho o nome do cliente quando o técnico digita o código, e vice-versa.
 
 ## Atualizar a lista de produtos
-Os produtos ficam em `public/data/produtos.json`, extraídos dos catálogos Profissional, Pós-obra, Qualifood, Qualimilk e Indy Studio/Indy Cryl, com a descrição oficial do Sankhya. Para trocar, edite o arquivo no GitHub (o lápis ✏️) e faça commit: o site atualiza sozinho em cerca de 1 minuto.
-Formato de cada item: `{"c":CÓDIGO,"d":"DESCRIÇÃO","l":["Linha"],"e":{"tipo":"multi","n":4,"vol":"5L"}}`.
+Os produtos ficam em `public/data/produtos.json`, com a descrição oficial do Sankhya. Eles vêm dos catálogos Profissional, Pós-obra, Qualifood, Qualimilk, Indy Studio/Indy Cryl e Automotivo (Car Fragrance).
+- Para trocar, edite o arquivo na branch `update`, teste e depois mande para a `main`.
+- Formato de cada item: `{"c":CÓDIGO,"d":"DESCRIÇÃO","l":["Linha"],"e":{"tipo":"multi","n":4,"vol":"5L"}}`.
 
 ## Estrutura
 ```
-public/            telas (HTML, CSS, JS) e lista de produtos
-functions/api/     API (Cloudflare Pages Functions)
+public/            telas (index.html, painel.html), js, css, imagens e listas (data/)
+functions/api/     API ([[path]].js – Cloudflare Pages Functions)
+lib/               leitura do espelho (PDF) e carteiras de clientes
+migrations/        ajustes de banco já aplicados
 schema.sql         criação das tabelas do banco D1
 ```
 
