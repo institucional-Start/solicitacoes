@@ -554,7 +554,7 @@ function linhaPainel(s, i) {
   const etapas = contestado + (EM_ANDAMENTO.includes(s.status) ? partesDe(s).map((p) => `<span class="tag-etapa ${p}">${ROT_PARTE[p]} · ${ROT_ETAPA[s['st_' + p]]}</span>`).join('') : '');
   return `<li data-r style="--y:24px;--d:${Math.min(i, 8) * 70}ms"><div class="item-sol" data-id="${s.id}">
     <span class="idx tab">#${s.id}</span>
-    <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}</div>
+    <div class="corpo"><div class="tit">${esc(s.tecnico_nome)} ${s.tecnico_cod ? `<span class="sub tab">${s.tecnico_cod}</span>` : ""}${s.papel === 'GM' ? ' <span class="st st-aprovado">GM</span>' : ''}${s.lancado_por && /^GM /.test(s.lancado_por) ? ` <span class="tag-lanc">lançado por ${esc(s.lancado_por)}</span>` : ''}</div>
       <div class="meta"><span class="so-cel">#${s.id}</span><span>${esc(s.clientes || '')}</span>${s.regiao ? `<span>Região <b>${esc(s.regiao)}</b></span>` : ''}</div>
       <div class="meta"><span class="tag-tipo t-${esc(s.tipo || 'amostra')}">${ROT_TIPO(s.tipo)}</span>${s.retira_local ? '<span class="tag-envio retira">Retira na empresa</span>' : ''}${!s.retira_local && s.n_cx ? `<span class="tag-envio cif">CX · ${s.n_cx} ite${s.n_cx == 1 ? 'm' : 'ns'}</span>` : ''}${s.imprimir && !['recusado', 'cancelado'].includes(s.status) ? `<span class="tag-envio impr">🖨 Imprimir espelho${(() => { try { const q = (typeof s.imprimir === 'string' ? JSON.parse(s.imprimir) : s.imprimir).quem; return q ? ' · ' + esc(nomeCurto(q)) : ''; } catch { return ''; } })()}</span>` : ''}${s.n_coment ? `<span class="tag-envio coment">💬 ${s.n_coment} ${s.n_coment == 1 ? 'comentário' : 'comentários'}</span>` : ''}${aguardandoFob(s) ? '<span class="tag-envio fob">Aguardando FOB</span>' : ''}${alertasHTML(s)}${s.arte && s.arte !== 'sala' && EM_ANDAMENTO.includes(s.status) ? `<span class="tag-envio arte">Adesivo · ${ROT_ARTE[ETAPAS_ARTE.indexOf(s.arte)]}</span>` : ''}${!s.retira_local && s.n_un ? `<span class="tag-envio folder">Folder · ${s.folder_caixas != null ? s.folder_caixas + ' cx' : s.n_un + ' ite' + (s.n_un == 1 ? 'm' : 'ns')}</span>` : ''}</div>
       <div class="meta"><span>Itens <b>${s.n_itens}</b></span>${prazo}<span>Pedido <b>${tempoDesde(s.criado_em)}</b></span>${s.responsavel_nome ? `<span>Responsável <b>${esc(s.responsavel_nome)}</b></span>` : ''}</div>
@@ -881,7 +881,7 @@ function desenharDetalhe(s) {
         ${ehEquipe() ? '<div class="acoes" style="margin-top:.5rem"><button class="pilula clara peq" data-a="resolver_contestacao">Marcar como resolvida</button><span class="sub" style="align-self:center">ou anexe um espelho corrigido</span></div>' : ''}</div>` : ''}
       ${avisosPedidoHTML(s)}
       <div class="grade">
-        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}<br><button type="button" class="link-sub" data-hist style="padding:0">Ver histórico do técnico →</button></div></div>
+        <div class="campo"><div class="rot">Técnico</div><div class="val">${esc(s.tecnico_nome)}${s.tecnico_cod ? " · " + s.tecnico_cod : " · sem código"}${s.lancado_por ? `<br><span class="tag-lanc">Lançado por ${esc(s.lancado_por)}</span>` : ''}<br><button type="button" class="link-sub" data-hist style="padding:0">Ver histórico do técnico →</button></div></div>
         ${t.gm ? `<div class="campo"><div class="rot">GM</div><div class="val">${esc(t.gm)}</div></div>` : ''}
         ${t.telefone ? `<div class="campo"><div class="rot">Telefone</div><div class="val">${esc(t.telefone)}</div></div>` : ''}
         <div class="campo"><div class="rot">Aprovação</div><div class="val">${s.aprovado_por ? esc(s.aprovado_por) + ' · ' + fmtDataHora(s.aprovado_em) : 'Aguardando a diretoria'}</div></div>
@@ -1033,9 +1033,9 @@ function desenharAdiant() {
     + lista.map((l) => { const a = l.adiant, t = l.tecnico, tem = a && a.status !== 'nao_precisa';
       return `<div class="ad-l ${a ? '' : 'falta'}" data-abre="${t.id}" role="button" tabindex="0">
         <span class="t"><b>${esc(t.nome)}</b>${t.eh_supervisor ? ' <span class="st-ad s-conf">Supervisor</span>' : ''}<small>${esc([t.cidade, t.regiao].filter(Boolean).join(' · '))}</small></span>
-        <span class="c">${a && a.cidades.length ? esc(a.cidades.join(', ')) : '<span class="sub">—</span>'}</span>
+        <span class="c">${a && a.cidades.length ? esc(a.cidades.join(', ')) : '<span class="sub">—</span>'}${tem && a.rota && a.rota.alterada ? ' <span class="tag-rota-alt" title="O técnico mudou a ordem sugerida">rota alterada</span>' : ''}</span>
         <span class="n">${tem ? reaisCurto((a.alim || 0) + (a.hotel || 0) + (a.outros || 0)) + (a.outros ? ' <span class="sub" title="Inclui Outros">*</span>' : '') : ''}</span>
-        <span class="n">${tem ? reaisCurto(a.comb) : ''}${tem && a.comb_calc != null && Math.abs(a.comb - a.comb_calc) >= 1 ? `<small class="ad-aj" title="Estimado pela rota: ${reais(a.comb_calc)}">est. ${reaisCurto(a.comb_calc)}</small>` : ''}</span>
+        <span class="n">${tem ? reaisCurto(a.comb) : ''}${tem && a.comb_calc != null && Math.abs(a.comb - a.comb_calc) >= 1 ? `<small class="ad-aj" title="Sugerido pela rota: ${reais(a.comb_calc)}">sug. ${reaisCurto(a.comb_calc)}</small>` : ''}</span>
         <span class="n"><b>${tem ? reaisCurto(a.total) : ''}</b>${tem && ajustado(a) ? `<small class="ad-aj">→ ${reaisCurto(a.valor_final)}</small>` : ''}</span>
         <span class="n">${l.anterior != null ? reaisCurto(l.anterior) : '<span class="sub">—</span>'} ${dif(l)}</span>
         <span class="s">${stAdHTML(a)}${cps(l).length ? `<span class="tag-comp ${cpPend(l) ? 'pend' : ''}">${cpPend(l) ? `${cpPend(l)} complemento para aprovar` : `+ ${cps(l).length === 1 ? 'complemento' : cps(l).length + ' complementos'}`}</span>` : ''}</span>
@@ -2044,44 +2044,74 @@ async function formEntrada(itemId) {
     } catch (e) { tratarErro(e); b.disabled = false; }
   };
 }
-// ajuste: "Retirei unidades" (informa quantas saíram) ou "Contei a sala" (informa o total contado)
+// ajuste de inventário de vários itens de uma vez: um tipo para todos ("Retirei unidades" ou "Contei a sala") e um motivo só
 function formAjuste(itemId) {
-  const opts = estoque.filter((e) => e.ativo).map((e) => `<option value="${e.id}" ${e.id === itemId ? 'selected' : ''}>${esc(nomeOpcaoEst(e))} (${CAT_ITEM[e.categoria]})</option>`).join('');
+  const ativos = estoque.filter((e) => e.ativo);
+  const opts = ativos.map((e) => `<option value="${e.id}">${esc(nomeOpcaoEst(e))} (${CAT_ITEM[e.categoria]})</option>`).join('');
   const c = abrirModal('Ajuste de inventário', `<form id="f-mov">
     <div class="tabs-mini grande" id="aj-modo"><button type="button" class="ativo" data-m="retirada">Retirei unidades</button><button type="button" data-m="contagem">Contei a sala</button></div>
     <p class="sub" id="aj-exp" style="margin-top:.75rem"></p>
-    <label>Item</label><select id="m-item" required><option value="">Escolha o item</option>${opts}</select>
-    <div id="m-info" class="sub" style="margin-top:.4rem"></div>
-    <label id="aj-rot">Quantas unidades saíram</label><input type="number" id="m-qtd" min="1" max="99999" inputmode="numeric" data-num="int" required>
-    <div id="aj-prev" class="sub" style="margin-top:.4rem"></div>
-    <label><span id="aj-mot">Motivo da retirada</span> <span class="obrig">*</span></label><input type="text" id="m-obs" maxlength="300" required>
-    <div class="acoes">${pilula('Salvar', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+    <div id="aj-linhas" class="ent-linhas"></div>
+    <button type="button" class="pilula contorno peq" id="aj-mais" style="margin-top:.75rem">${ICONES.mais} Adicionar item</button>
+    <label><span id="aj-mot">Motivo da retirada</span> <span class="obrig">*</span><small class="sub"> (vale para todos os itens)</small></label><input type="text" id="m-obs" maxlength="300" required>
+    <div class="ent-total" id="aj-total"></div>
+    <div class="acoes">${pilula('Salvar ajuste', { tipo: 'submit', cls: 'escura' })}</div></form>`, { sobr: 'Estoque da Sala' });
   let modo = 'retirada';
-  const sel = $('#m-item', c), q = $('#m-qtd', c);
   const TXT = {
-    retirada: ['Use quando saiu algo da sala fora de um pedido do site (uso da equipe, demonstração, produto danificado). Informe só quantas unidades saíram: o site desconta.', 'Quantas unidades saíram', 'Motivo da retirada', 'Ex.: 2 un. para demonstração na reunião', 1],
-    contagem: ['Use quando a contagem da sala não bate com o site. Informe o total que tem de verdade: o site registra a diferença no histórico.', 'Quantidade contada na sala', 'Motivo do ajuste', 'Ex.: contagem mensal, uma bombona furou', 0],
+    retirada: ['Use quando saiu algo da sala fora de um pedido do site (uso da equipe, demonstração, produto danificado). Para cada item, informe só quantas unidades saíram: o site desconta.', 'Quantas saíram', 'Motivo da retirada', 'Ex.: itens para demonstração na reunião', 1],
+    contagem: ['Use quando a contagem da sala não bate com o site. Para cada item, informe o total que tem de verdade: o site registra a diferença no histórico.', 'Contado na sala', 'Motivo do ajuste', 'Ex.: contagem mensal da sala', 0],
   };
-  const prev = () => {
-    const e = estoque.find((x) => x.id == sel.value), v = parseInt(q.value, 10);
-    $('#m-info', c).innerHTML = e ? `Hoje no site: <b>${e.qtd_sala}</b> na sala · ${e.reservado} reservado · <b>${dispDe(e)}</b> disponível` : '';
-    $('#aj-prev', c).innerHTML = e && v >= 0 && q.value !== '' ? (modo === 'retirada' ? `Fica com <b>${Math.max(0, e.qtd_sala - v)}</b> na sala.` : `Diferença: <b>${v - e.qtd_sala > 0 ? '+' : ''}${v - e.qtd_sala}</b> un.`) : '';
+  const itemDe = (l) => estoque.find((x) => x.id == $('.l-item', l).value);
+  const prevLinha = (l) => {
+    const e = itemDe(l), q = $('.l-q', l), v = parseInt(q.value, 10);
+    $('.l-info', l).innerHTML = e ? `Hoje: <b>${e.qtd_sala}</b> na sala · ${e.reservado} reservado · <b>${dispDe(e)}</b> disponível` : '';
+    $('.l-res', l).innerHTML = e && v >= 0 && q.value !== '' ? (modo === 'retirada' ? `fica <b>${Math.max(0, e.qtd_sala - v)}</b>` : `diferença <b>${v - e.qtd_sala > 0 ? '+' : ''}${v - e.qtd_sala}</b>`) : '';
+  };
+  const total = () => {
+    const ls = $$('.aj-linha', c).filter((l) => itemDe(l) && $('.l-q', l).value !== '');
+    $('#aj-total', c).innerHTML = ls.length ? `<b>${ls.length} ite${ls.length === 1 ? 'm' : 'ns'}</b> no ajuste` : '';
+  };
+  const linha = (pre) => {
+    const l = document.createElement('div');
+    l.className = 'ent-linha aj-linha';
+    l.innerHTML = `<div class="l-topo"><select class="l-item"><option value="">Escolha o item</option>${opts}</select><button type="button" class="l-rem" title="Tirar esta linha">✕</button></div>
+      <div class="l-info sub"></div>
+      <div class="l-baixo"><span class="aj-rot sub">${TXT[modo][1]}</span><input type="number" class="l-q" min="${TXT[modo][4]}" max="99999" inputmode="numeric" data-num="int" placeholder="Qtd."><span class="l-res"></span></div>`;
+    $('#aj-linhas', c).appendChild(l);
+    const sel = $('.l-item', l);
+    if (pre) sel.value = String(pre);
+    sel.onchange = () => { prevLinha(l); total(); if (sel.value) $('.l-q', l).focus(); };
+    $('.l-q', l).oninput = () => { prevLinha(l); total(); };
+    $('.l-rem', l).onclick = () => { if ($$('.aj-linha', c).length > 1) { l.remove(); total(); } else toast('Precisa de pelo menos um item.', 'erro'); };
+    escolhaComBusca(sel, { busca: 'Digite o nome, código ou tamanho…' });
+    prevLinha(l);
+    return l;
   };
   const trocar = (m) => {
     modo = m; const [exp, rot, mot, ph, min] = TXT[m];
     $$('#aj-modo button', c).forEach((x) => x.classList.toggle('ativo', x.dataset.m === m));
-    $('#aj-exp', c).textContent = exp; $('#aj-rot', c).textContent = rot; $('#aj-mot', c).textContent = mot; $('#m-obs', c).placeholder = ph; q.min = min; prev();
+    $('#aj-exp', c).textContent = exp; $('#aj-mot', c).textContent = mot; $('#m-obs', c).placeholder = ph;
+    $$('.aj-linha', c).forEach((l) => { $('.aj-rot', l).textContent = rot; $('.l-q', l).min = min; prevLinha(l); });
   };
   $$('#aj-modo button', c).forEach((b) => (b.onclick = () => trocar(b.dataset.m)));
-  sel.onchange = prev; q.oninput = prev; trocar('retirada');
-  escolhaComBusca(sel, { busca: 'Digite o nome, código ou tamanho…' });
-  (itemId ? q : sel).focus();
+  const l0 = linha(itemId || '');
+  trocar('retirada');
+  if (itemId) $('.l-q', l0).focus();
+  $('#aj-mais', c).onclick = () => { const l = linha(''); $('.escolha-btn', l).click(); };
   $('#f-mov', c).onsubmit = async (ev) => {
     ev.preventDefault();
+    const linhas = [];
+    for (const l of $$('.aj-linha', c)) {
+      if (!$('.l-item', l).value) return toast('Escolha o item de todas as linhas (ou tire a linha vazia).', 'erro');
+      if ($('.l-q', l).value === '') { $('.l-q', l).focus(); return toast(modo === 'retirada' ? 'Informe quantas unidades saíram de cada item.' : 'Informe a quantidade contada de cada item.', 'erro'); }
+      linhas.push({ item_id: +$('.l-item', l).value, qtd: $('.l-q', l).value });
+    }
+    if (!$('#m-obs', c).value.trim()) { $('#m-obs', c).focus(); return toast(modo === 'retirada' ? 'Conte o motivo da retirada.' : 'Conte o motivo do ajuste.', 'erro'); }
+    const b = $('#f-mov button[type=submit]', c); if (b.disabled) return; b.disabled = true;
     try {
-      await chamar('estoque/ajuste', { metodo: 'POST', corpo: { item_id: +sel.value, qtd: q.value, modo, obs: $('#m-obs', c).value } });
-      toast(modo === 'retirada' ? 'Retirada registrada.' : 'Ajuste salvo.', 'ok'); fecharModal(); await recarregarEstoque();
-    } catch (e) { tratarErro(e); }
+      const r = await chamar('estoque/ajuste-lote', { metodo: 'POST', corpo: { modo, obs: $('#m-obs', c).value, linhas } });
+      toast(`${modo === 'retirada' ? 'Retirada registrada' : 'Ajuste salvo'}: ${r.itens} ite${r.itens === 1 ? 'm' : 'ns'}.`, 'ok'); fecharModal(); await recarregarEstoque();
+    } catch (e) { tratarErro(e); b.disabled = false; }
   };
 }
 // retirada do kit inteiro: 1 unidade de cada item por kit, de uma vez
