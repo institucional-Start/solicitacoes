@@ -1413,3 +1413,10 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .rota-alt-aviso small{display:block;margin-top:.2rem;color:rgba(17,17,17,.6)}
 .tag-rota-alt{display:inline-block;margin-left:.3rem;padding:.05rem .45rem;border-radius:9999px;background:#fff4e5;border:1px solid #f5c98a;color:#7a4a05;font-size:.7rem;white-space:nowrap}
 .tag-lanc{display:inline-block;padding:.05rem .5rem;border-radius:9999px;background:#eef2fb;border:1px solid #cdd8f0;color:#1e3a78;font-size:.72rem;font-weight:500;white-space:nowrap}
+/* estoque: nomes das colunas ficam presos no topo ao rolar a lista (computador) */
+@media (min-width:768px){
+  .est-tab{overflow:visible}
+  .est-tab thead th{position:sticky;top:var(--topo-fixo,0px);z-index:4;background:#fff;box-shadow:inset 0 -1px 0 #e6e5e2}
+  .est-tab thead th:first-child{border-top-left-radius:var(--r-card)}
+  .est-tab thead th:last-child{border-top-right-radius:var(--r-card)}
+}

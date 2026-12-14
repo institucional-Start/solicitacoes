@@ -57,7 +57,7 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 ## Logins
 - **Técnico/GM**: usuário e senha (os mesmos do Monitorados). Depois de 5 erros, o login trava por 15 minutos.
 - **Equipe e supervisores**: login próprio do painel. Supervisores dos técnicos aprovam os adiantamentos.
-- **Diretoria**: aba Diretoria com a senha da diretoria, escolhendo quem está acessando (Spini ou Neidson). No app, `neidson` ou `spini` também entram com a senha do Monitorados.
+- **Diretoria**: `neidson` ou `spini` com a senha do Monitorados, no mesmo formulário da equipe (site e app). Cada diretor entra com o próprio login; a antiga senha única da diretoria foi desativada.
 - **App Painel.Start**: um login só para os 3 sistemas. Tocar em **Sair** dentro das Solicitações tira a pessoa do app e dos 3 sistemas e volta ao Painel deslogado.
 - No cadastro do técnico, preencha o **Usuário do Monitorados** para o login do app ligar as contas.
 
@@ -70,6 +70,7 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 
 ## Estoque da Sala
 - Itens entram por lote e são reservados quando o pedido é aprovado. Recusa ou cancelamento libera; o carregamento do Folder dá baixa.
+- No computador, os nomes das colunas ficam presos no topo ao rolar a lista.
 - **Ajuste em lote** (equipe/admin): retirada ou contagem de vários itens de uma vez, com um motivo só. Se um item der erro, nada é gravado.
 
 ## GM lança para técnico
@@ -96,7 +97,7 @@ A equipe lança a parte CX no Sankhya e anexa o PDF do espelho: ao anexar, a CX 
 
 ## Recursos úteis
 - **Lançar para técnico** (painel): quando o pedido ainda chegar pelo WhatsApp, a equipe cadastra no site em nome do técnico.
-- **Exportar planilha**: CSV com todas as solicitações, uma linha por item, que abre no Excel.
+- **Baixar planilha de todos os pedidos** (equipe e diretoria): botão na tela inicial, acima da lista de pedidos, e no menu **Exportar**. CSV com uma linha por item, que abre no Excel.
 - **Repetir este pedido** (técnico): copia um pedido antigo e só pede as datas novas.
 - O rascunho do técnico fica salvo no celular até ele enviar.
 

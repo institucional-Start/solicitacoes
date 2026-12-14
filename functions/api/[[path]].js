@@ -751,9 +751,9 @@ async function rota(req, env, partes) {
   await garantirEsquema(db);
   // usuário do painel excluído ou desativado perde o acesso na hora, mesmo com o login ainda aberto
   // acesso Diretor (senha única, sem usuário): vale enquanto a senha não for trocada
+  // diretoria: só vale o login individual conferido no Monitorados (a senha única da diretoria foi desativada)
   if (user && user.t === 'usr' && user.papel === 'diretor' && user.id === 0) {
-    const v = await db.prepare("SELECT valor FROM config WHERE chave='visao_versao'").first();
-    if (!v || v.valor !== user.v) user = null;
+    if (user.v !== 'mon' || !QUEM_DIRETOR.includes(user.quem)) user = null;
   } else if (user && user.t === 'usr') {
     const ok = await db.prepare('SELECT papel, login, diretor_de FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
@@ -808,18 +808,25 @@ async function rota(req, env, partes) {
     const login = txt(corpo.login, 40).toLowerCase(), senha = String(corpo.senha || '');
     const chave = 'usr:' + login;
     if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
+    const quemDir = QUEM_DIRETOR.find((q) => q.toLowerCase() === login);
+    if (quemDir) { // diretoria: login e senha do Monitorados (neidson / spini)
+      if (!senha || !(await conferirMonitorados(env, login, senha))) { await registrarFalha(db, chave); falha('Login ou senha incorretos.', 401); }
+      await limparFalhas(db, chave);
+      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem: quemDir, v: 'mon' };
+      return json({ token: await criarToken(env, dados, 12), usuario: dados });
+    }
     const u = await db.prepare('SELECT * FROM usuarios WHERE login=? AND ativo=1').bind(login).first();
     if (!u || !igual((await hashSenha(senha, u.senha_salt)).hash, u.senha_hash)) {
       await registrarFalha(db, chave);
       falha('Login ou senha incorretos.', 401);
     }
-    if (u.papel === 'diretor') falha('Este login individual de diretor foi desativado. Use a aba Diretoria com a senha única.', 403);
+    if (u.papel === 'diretor') falha('A diretoria entra com o login e a senha do Monitorados (neidson ou spini).', 403);
     await limparFalhas(db, chave);
     const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
   // ---- login único do app Painel Start: um usuário e senha para tudo ----
-  // equipe/admin: login das Solicitações; diretoria: neidson/spini + senha da diretoria (ou a do Monitorados);
+  // equipe/admin: login das Solicitações; diretoria: neidson/spini + senha do Monitorados;
   // técnico: usuário e senha do Monitorados (conferidos lá), ligado ao cadastro do técnico pelo nome ou pelo campo "usuário"
   if (r0 === 'login' && r1 === 'app' && m === 'POST') {
     const usuario = txt(corpo.usuario, 60).toLowerCase(), senha = String(corpo.senha || '');
@@ -839,13 +846,9 @@ async function rota(req, env, partes) {
     // 2) diretoria
     const quem = QUEM_DIRETOR.find((q) => q.toLowerCase() === usuario);
     if (quem) {
-      const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
-      let ok = !!c.visao_hash && igual((await hashSenha(senha, c.visao_salt)).hash, c.visao_hash);
-      if (!ok) ok = !!(await conferirMonitorados(env, usuario, senha));
-      if (!ok) await errado();
-      if (!c.visao_versao) falha('A senha da diretoria ainda não foi definida. Peça ao administrador.', 403);
+      if (!(await conferirMonitorados(env, usuario, senha))) await errado();
       await limparFalhas(db, chave);
-      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem, v: c.visao_versao };
+      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem, v: 'mon' };
       return json({ tipo: 'painel', token: await criarToken(env, dados, HORAS_APP), usuario: dados });
     }
     // 3) técnico: confere no Monitorados
@@ -866,6 +869,7 @@ async function rota(req, env, partes) {
   }
   // aba Diretoria do login: só a senha única (definida pelos administradores em Usuários)
   if (r0 === 'login' && r1 === 'visao' && m === 'POST') {
+    falha('A senha única da diretoria foi desativada. Entre com o seu login e senha do Monitorados (neidson ou spini).', 410);
     const senha = String(corpo.senha || ''), chave = 'visao';
     if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
     const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
@@ -906,6 +910,7 @@ async function rota(req, env, partes) {
   // acesso Diretor: depois da senha, a pessoa escolhe quem é (vale para as aprovações e comentários)
   if (r0 === 'visao' && r1 === 'quem' && m === 'POST') {
     exigir(user, 'diretor');
+    falha('Cada diretor entra com o próprio login do Monitorados: não dá mais para trocar quem está acessando.', 410);
     const quem = QUEM_DIRETOR.find((q) => q === corpo.quem);
     if (!quem) falha('Escolha Spini ou Neidson.');
     const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'diretor', quem, v: user.v };

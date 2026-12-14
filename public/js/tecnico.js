@@ -115,9 +115,8 @@ function telaLogin() {
           <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
             <span class="sobr" id="eq-sobr">Equipe Institucional e diretoria</span>
-            <div class="tabs-login" role="tablist"><button type="button" class="on" data-aba="equipe" role="tab">Equipe Institucional</button><button type="button" data-aba="visao" role="tab">Diretoria</button></div>
             <h2 id="eq-tit">Bem-vindo!</h2>
-            <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel.</p>
+            <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel. Diretoria: o mesmo login e senha do Monitorados.</p>
             <div id="eq-login-campo"><label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
             <label for="l-senha">Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
             ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn', id: 'eq-entrar' })}
@@ -141,25 +140,12 @@ function telaLogin() {
   $('#abrir-equipe').onclick = () => mostrarEquipe(true);
   $('#voltar-tec').onclick = () => mostrarEquipe(false);
   if (location.hash) history.replaceState(null, '', '/');
-  // aba fixa da Diretoria: só a senha única (os diretores dizem quem são depois de entrar)
-  let abaVisao = false;
-  const trocarAba = (vg) => {
-    abaVisao = vg;
-    $$('[data-aba]').forEach((b) => b.classList.toggle('on', (b.dataset.aba === 'visao') === vg));
-    $('#eq-login-campo').classList.toggle('oculto', vg); $('#l-login').required = !vg;
-    $('#eq-tit').textContent = vg ? 'Diretoria' : 'Bem-vindo!';
-    $('#eq-intro').textContent = vg ? 'Acesso dos diretores para aprovar e acompanhar os pedidos. Digite a senha da diretoria.' : 'Entre com seu login e sua senha para acessar o painel.';
-    $('#eq-sobr').textContent = vg ? 'Acesso dos diretores' : 'Equipe Institucional e diretoria';
-    $('#eq-entrar span').textContent = vg ? 'Entrar como diretor' : 'Entrar no painel';
-    $('#l-senha').value = ''; setTimeout(() => (vg ? $('#l-senha') : $('#l-login')).focus(), 50);
-  };
-  $$('[data-aba]').forEach((b) => (b.onclick = () => trocarAba(b.dataset.aba === 'visao')));
   $('#f-equipe').onsubmit = async (e) => {
     e.preventDefault();
     const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
-      const r = abaVisao ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#l-senha').value } })
-        : await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
+      // equipe e diretoria no mesmo formulário (diretoria: login e senha do Monitorados)
+      const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
       guardar('tok_painel', r.token); guardar('tok_painel_user', r.usuario); location.href = '/painel.html';
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
