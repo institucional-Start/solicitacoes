@@ -635,7 +635,8 @@ function lerCliente(c, rot) {
 const KM_POR_LITRO = 9; // média pedida pelo Neidson para estimar o combustível
 const MARGEM_COMB = 0.15; // margem de 15% sobre o combustível calculado (valor sugerido)
 const combSugerido = (km, preco) => Math.round((km / KM_POR_LITRO) * preco * (1 + MARGEM_COMB) * 100) / 100;
-const ORS = 'https://api.openrouteservice.org';
+// endereços novos da HeiGIT (o api.openrouteservice.org foi desligado em nov/2026); a mesma chave vale nos dois
+const ORS = 'https://api.heigit.org/openrouteservice', PELIAS = 'https://api.heigit.org/pelias/v1';
 async function orsResp(r) {
   if (r.status === 401 || r.status === 403) falha('A chave do serviço de mapas está inválida. Fale com o administrador.');
   if (r.status === 429) falha('O serviço de mapas atingiu o limite de hoje. Tente mais tarde ou preencha o combustível explicando o valor.');
@@ -643,7 +644,7 @@ async function orsResp(r) {
   if (!r.ok) falha((d && d.error && (d.error.message || d.error)) ? 'Não consegui calcular a rota: ' + String(d.error.message || d.error).slice(0, 140) : 'O serviço de mapas não respondeu. Tente de novo.');
   return d;
 }
-const orsGet = async (env, cam, q) => orsResp(await fetch(`${ORS}${cam}?${new URLSearchParams({ api_key: env.ORS_KEY, ...q })}`));
+const orsGet = async (env, cam, q) => orsResp(await fetch(`${PELIAS}${cam}?${new URLSearchParams({ api_key: env.ORS_KEY, ...q })}`, { headers: { authorization: env.ORS_KEY } }));
 const orsPost = async (env, cam, corpo) => orsResp(await fetch(ORS + cam, { method: 'POST', headers: { authorization: env.ORS_KEY, 'content-type': 'application/json', accept: 'application/json, application/geo+json' }, body: JSON.stringify(corpo) }));
 // coordenadas da cidade ("Londrina - PR"): guardadas no banco depois da primeira busca
 async function coordCidade(env, nome) {
@@ -652,7 +653,7 @@ async function coordCidade(env, nome) {
   if (c) return JSON.parse(c.valor);
   const m2 = nome.match(/^(.*?)\s*(?:-|\(|\/|,)\s*([A-Za-z]{2})\)?\s*$/);
   const texto = m2 ? `${m2[1].trim()}, ${m2[2].toUpperCase()}, Brasil` : `${nome}, Brasil`;
-  const r = await orsGet(env, '/geocode/search', { text: texto, 'boundary.country': 'BR', layers: 'locality,localadmin,county', size: 1 });
+  const r = await orsGet(env, '/search', { text: texto, 'boundary.country': 'BR', layers: 'locality,localadmin,county', size: 1 });
   const f = r.features && r.features[0];
   const v = f ? { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] } : { lat: null, lng: null };
   if (f) await db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, JSON.stringify(v)).run();
@@ -1139,7 +1140,7 @@ async function rota(req, env, partes) {
     if (!env.ORS_KEY) falha('O cálculo de rota ainda não foi configurado.');
     const q = txt(url.searchParams.get('q'), 120);
     if (q.length < 3) return json([]);
-    const r = await orsGet(env, '/geocode/autocomplete', { text: q, 'boundary.country': 'BR', size: 6 });
+    const r = await orsGet(env, '/autocomplete', { text: q, 'boundary.country': 'BR', size: 6 });
     return json((r.features || []).map((f) => ({ nome: f.properties.label, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] })));
   }
   if (r0 === 'rota' && r1 === 'calcular' && m === 'POST') {
