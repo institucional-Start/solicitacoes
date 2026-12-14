@@ -43,7 +43,8 @@ let TECS_GM = [];
 const gmParaOutro = () => !MODO_EQUIPE && ehGM() && !!form && +form.para_tecnico_id > 0;
 const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : gmParaOutro() ? (TECS_GM.find((t) => t.id == form.para_tecnico_id) || {}).nome : eu?.nome);
 
-async function sair() {
+async function sair(manual) {
+  if (manual) avisarAppSaiu();
   if (token && !MODO_EQUIPE) await desligarAppPush((c, o = {}) => api(c, { ...o, token }));
   guardar(CH_TOKEN, null); guardar(CH_TOKEN + '_user', null); token = null; eu = null;
   if (MODO_EQUIPE) location.href = '/painel.html'; else telaLogin();
@@ -66,7 +67,7 @@ function ir(id) {
   if (id === 'historico') return meuHistorico();
   if (id === 'adiant') return telaAdiantTec();
   if (id === 'painel') return (location.href = '/painel.html');
-  if (id === 'sair') return sair();
+  if (id === 'sair') return sair(true);
 }
 function montarCab(ativo, fixo) {
   const usuario = !eu || !token ? null : MODO_EQUIPE

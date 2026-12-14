@@ -21,7 +21,7 @@ const veOperacional = () => ['equipe', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
-async function sair() { await desligarAppPush(token ? chamar : null); guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
+async function sair(manual) { if (manual) avisarAppSaiu(); await desligarAppPush(token ? chamar : null); guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
 function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirada. Entre de novo.', 'erro'); sair(); } else toast(e.message, 'erro'); }
 
 function ITENS() {
@@ -54,7 +54,7 @@ function ir(id) {
   if (id === '__lancar') return (location.href = '/index.html?equipe=1');
   if (id === '__exportar') return exportar();
   if (id === '__senha') return trocarSenha();
-  if (id === '__sair') return sair();
+  if (id === '__sair') return sair(true);
   if (id === '__quem') return telaQuem();
   if (id === '__tec') return (location.href = '/'); // supervisor volta para a área de técnico dele
   if (id === '__trocar') return trocarUsuario();

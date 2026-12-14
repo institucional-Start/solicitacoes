@@ -135,6 +135,8 @@ window.addEventListener('message', async (e) => {
     location.replace(location.pathname.startsWith('/painel') ? '/painel.html' : '/');
   }
 });
+// a pessoa tocou em Sair aqui dentro do app: o app tira ela dos 3 sistemas também
+function avisarAppSaiu() { avisarApp({ tipo: 'painel:usuario-saiu', site: 'solicitacoes' }); }
 // ao sair da conta dentro do app, este celular para de receber os avisos dessa pessoa
 async function desligarAppPush(chamarFn) {
   let ep = null; try { ep = localStorage.getItem('app_push_ep'); } catch {}
