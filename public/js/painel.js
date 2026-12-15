@@ -21,19 +21,18 @@ const veOperacional = () => ['equipe', 'admin'].includes(papel());
 const chamar = (c, o = {}) => api(c, { ...o, token });
 const normN = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
-async function sair() { await desligarAppPush(token ? chamar : null); guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
+async function sair(manual) { if (manual) avisarAppSaiu(); await desligarAppPush(token ? chamar : null); guardar('tok_painel', null); guardar('tok_painel_user', null); token = null; eu = null; clearInterval(timerAtualiza); location.replace('/'); }
 function tratarErro(e) { if (e.status === 401 && token) { toast('Sessão expirada. Entre de novo.', 'erro'); sair(); } else toast(e.message, 'erro'); }
 
 function ITENS() {
   const pend = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
   if (ehSup()) return [
     { id: 'adiant', rot: 'Adiantamentos', cont: contAdiant.conferir || '' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: 'solicitacoes', rot: 'Pedidos' },
-    ...(eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }] : [{ id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]), { id: '__sair', rot: 'Sair', soMenu: eu.t === 'sup' },
+    ...(eu.t === 'sup' ? [{ id: '__tec', rot: 'Minha área de técnico' }] : [{ id: '__senha', rot: 'Minha senha', soMenu: true }, ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }])]), { id: '__sair', rot: 'Sair', soMenu: eu.t === 'sup' },
   ];
   if (ehDiretor()) return [
-    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? (contAdiant.aprovar || 0) + (contAdiant.comp_aprovar || 0) || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' },
-    { id: '__quem', rot: 'Trocar quem está acessando', soMenu: true },
-    { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
+    { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? (contAdiant.aprovar || 0) + (contAdiant.comp_aprovar || 0) || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: '__exportar', rot: 'Exportar planilha', soMenu: true },
+    ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]),
     { id: '__sair', rot: 'Sair' },
   ];
   return [
@@ -44,7 +43,7 @@ function ITENS() {
     ...(papel() === 'admin' ? [{ id: 'usuarios', rot: 'Usuários' }] : []),
     { id: '__exportar', rot: 'Exportar' },
     { id: '__senha', rot: 'Minha senha', soMenu: true },
-    { id: '__trocar', rot: 'Trocar de usuário', soMenu: true },
+    ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]),
     { id: '__sair', rot: 'Sair' },
   ];
 }
@@ -54,10 +53,9 @@ function ir(id) {
   if (id === '__lancar') return (location.href = '/index.html?equipe=1');
   if (id === '__exportar') return exportar();
   if (id === '__senha') return trocarSenha();
-  if (id === '__sair') return sair();
-  if (id === '__quem') return telaQuem();
+  if (id === '__sair') return sair(true);
   if (id === '__tec') return (location.href = '/'); // supervisor volta para a área de técnico dele
-  if (id === '__trocar') return trocarUsuario();
+  if (id === '__trocar') return EM_APP ? null : trocarUsuario(); // no app Painel.Start: trocar de conta é pelo Sair
   if (id === '__todos') { filtroVG = 'todos'; if (abaAtual !== 'solicitacoes' || !$('#vg-grade')) { irPara('solicitacoes'); setTimeout(() => irParaGrade(), 300); } else { desenharGradeVG(); irParaGrade(); } return; }
   irPara(id);
 }
@@ -81,37 +79,28 @@ async function irPara(aba) {
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria', supervisor: 'Supervisor dos técnicos' };
 function acoesUsuario() {
   const trocar = { id: '__trocar', rot: '⇄ Trocar de usuário' };
-  if (ehDiretor()) return [{ id: '__quem', rot: 'Trocar quem está acessando' }, trocar, { id: '__sair', rot: 'Sair' }];
+  if (ehDiretor()) return [...(EM_APP ? [] : [trocar]), { id: '__sair', rot: 'Sair' }];
   if (eu && eu.t === 'sup') return [{ id: '__tec', rot: 'Voltar para a minha área de técnico' }, { id: '__sair', rot: 'Sair do painel' }];
-  return [{ id: '__senha', rot: 'Trocar minha senha' }, trocar, { id: '__sair', rot: 'Sair' }];
+  return [{ id: '__senha', rot: 'Trocar minha senha' }, ...(EM_APP ? [] : [trocar]), { id: '__sair', rot: 'Sair' }];
 }
-// trocar de acesso sem sair: janelinha de login (equipe/administrador ou a senha da diretoria)
+// trocar de acesso sem sair: janelinha de login (equipe, administrador ou diretoria com o login do Monitorados)
 function trocarUsuario() {
   const c = abrirModal('Trocar de usuário', `<form id="f-troca">
-    <div class="tabs-login"><button type="button" class="on" data-ab="equipe">Equipe Institucional</button><button type="button" data-ab="visao">Diretoria</button></div>
     <div id="tr-login-campo"><label>Login</label><input type="text" id="tr-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
     <label>Senha</label><div class="campo-senha"><input type="password" id="tr-senha" autocomplete="current-password" placeholder="Digite a senha" required><button type="button" class="mostrar">Mostrar</button></div>
-    <p class="sub" style="margin-top:.6rem">Você sai de <b>${esc(nomeCurto(quemAgora() || eu.nome))}</b> e entra no outro acesso na hora.</p>
+    <p class="sub" style="margin-top:.6rem">Diretoria: login e senha do Monitorados. Você sai de <b>${esc(nomeCurto(quemAgora() || eu.nome))}</b> e entra no outro acesso na hora.</p>
     <div class="acoes">${pilula('Entrar', { tipo: 'submit', id: 'tr-ok' })}</div></form>`, { peq: true, sobr: 'Acesso' });
   ligarMostrarSenha(c);
-  let vg = false;
-  $$('[data-ab]', c).forEach((b) => (b.onclick = () => {
-    vg = b.dataset.ab === 'visao';
-    $$('[data-ab]', c).forEach((x) => x.classList.toggle('on', x === b));
-    $('#tr-login-campo', c).classList.toggle('oculto', vg); $('#tr-login', c).required = !vg;
-    (vg ? $('#tr-senha', c) : $('#tr-login', c)).focus();
-  }));
   setTimeout(() => $('#tr-login', c).focus(), 50);
   $('#f-troca', c).onsubmit = async (e) => {
     e.preventDefault();
     const b = $('#tr-ok', c); b.disabled = true;
     try {
-      const r = vg ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#tr-senha', c).value } })
-        : await api('login/painel', { metodo: 'POST', corpo: { login: $('#tr-login', c).value, senha: $('#tr-senha', c).value } });
+      const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#tr-login', c).value, senha: $('#tr-senha', c).value } });
       token = r.token; eu = r.usuario; guardar('tok_painel', token); guardar('tok_painel_user', eu);
       cacheDet.clear(); filtroSt = null; soMeus = false; filtroVG = '';
       clearInterval(timerAtualiza); fecharModal(); window.scrollTo(0, 0);
-      toast(vg ? 'Entrou como diretor.' : `Agora você está como ${nomeCurto(eu.nome)}.`, 'ok');
+      toast(`Agora você está como ${nomeCurto(eu.nome)}.`, 'ok');
       irPara(abaInicial());
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
@@ -261,6 +250,7 @@ async function telaSolicitacoes() {
   <section class="shell secao" id="sec-lista" style="padding-top:2rem">
     <div class="cab-secao"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2></div>
       <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
+        <button type="button" class="pilula contorno peq" data-exportar>Baixar planilha de todos os pedidos</button>
         <label class="check" style="margin:0"><input type="checkbox" id="meus" ${soMeus ? 'checked' : ''}> Só os que eu assumi</label>
         <select id="f-reg" style="width:15rem;border-radius:9999px"><option value="">Todas as regiões</option></select>
         <input type="search" id="busca" placeholder="Buscar nº, técnico, cliente, orçamento, NF…" value="${esc(filtroQ)}" style="width:22rem;max-width:100%;border-radius:9999px">
@@ -270,6 +260,7 @@ async function telaSolicitacoes() {
   </section>
   ${rodape()}`;
   ligar(); ligarRodape(); iniciarBrilho($('#hero'));
+  $$('[data-exportar]').forEach((b) => (b.onclick = exportar));
   $('#busca').oninput = (e) => { filtroQ = e.target.value; desenharLista(); };
   $('#meus').onchange = (e) => { soMeus = e.target.checked; desenharLista(); };
   const regs = [...new Set(todas.map((x) => x.regiao).filter(Boolean))].sort();
@@ -375,7 +366,7 @@ const GRUPOS_VG = [
 function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
 function irParaGrade() { const g = $('#vg-sec'); if (g) rolarPara(g); }
 async function telaVisao() {
-  if (ehDiretor() && !eu.quem) return telaQuem();
+  if (ehDiretor() && !eu.quem) return sair();
   try { todas = await chamar('solicitacoes'); } catch (e) { return tratarErro(e); }
   carregarRegras();
   const and = todas.filter((s) => EM_ANDAMENTO.includes(s.status)).length, apr = todas.filter((s) => s.status === 'aguardando_aprovacao').length;
@@ -395,7 +386,8 @@ async function telaVisao() {
   <section class="shell secao" id="vg-sec" style="padding-top:2rem">
     <div class="cab-secao vg-cab"><div><span class="sobr" data-r>Solicitações</span><h2 class="h2 rev">${linhas(['Pedidos dos técnicos'], 120)}</h2>
       <p class="sub" style="margin-top:.5rem">${ehSup() ? 'Os mais novos primeiro. Toque em um pedido para ver tudo ou comentar (quem aprova é a diretoria).' : 'Os mais novos primeiro. Toque em um pedido para ver tudo, aprovar ou comentar.'}</p></div>
-      <input type="search" id="vg-busca" placeholder="Buscar técnico, cliente ou nº…" value="${esc(buscaVG)}" class="vg-busca"></div>
+      <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">${ehDiretor() ? '<button type="button" class="pilula contorno peq" data-exportar>Baixar planilha de todos os pedidos</button>' : ''}
+      <input type="search" id="vg-busca" placeholder="Buscar técnico, cliente ou nº…" value="${esc(buscaVG)}" class="vg-busca"></div></div>
     <div class="chips" id="vg-filtros" style="margin-bottom:1.25rem"></div>
     <div class="vg-grade" id="vg-grade"></div>
   </section>`;
@@ -403,6 +395,7 @@ async function telaVisao() {
   if ($('#porta-am')) $('#porta-am').onclick = () => { filtroVG = apr ? 'aprovar' : 'andamento'; desenharGradeVG(); irParaGrade(); };
   if ($('#porta-ad')) $('#porta-ad').onclick = () => irPara('adiant');
   if (ehDiretor() && eu.quem) montarCartaoApp($('#cartao-app'), chamar);
+  $$('[data-exportar]').forEach((b) => (b.onclick = exportar));
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
   desenharNumsVG(); desenharGradeVG();
   timerAtualiza = setInterval(() => { if (!$('#modal') && abaAtual === 'solicitacoes' && ehVisao()) atualizarVisao(); }, 60000);
@@ -484,7 +477,7 @@ async function comentarVG(id) {
     await chamar(`solicitacoes/${id}/aviso`, { metodo: 'POST', corpo: { tipo: 'comentario', texto } });
     cacheDet.delete(id); toast('Comentário enviado para a equipe.', 'ok'); await atualizarVisao();
     if ($('#modal') && +$('#modal').dataset.sol === id) abrirDetalhe(id);
-  } catch (e) { if (e.status === 409 && !eu.quem) return telaQuem(); tratarErro(e); }
+  } catch (e) { if (e.status === 409 && !eu.quem) return sair(); tratarErro(e); }
 }
 // diretoria: quem está usando a senha única (o nome vai nas aprovações e comentários)
 function telaQuem() {
@@ -972,7 +965,7 @@ function carregarContAdiant() {
 }
 const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['enviado', 'Com o supervisor'], ['devolvido', 'Devolvidos'], ['conferido', 'Com o Neidson'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados'], ['nao_precisa', 'Não vão precisar'], ['comp', 'Com complemento']];
 async function telaAdiantPainel(semana) {
-  if (ehDiretor() && !eu.quem) return telaQuem();
+  if (ehDiretor() && !eu.quem) return sair();
   if (semana) semAdiant = semana;
   const sub = ehSup() ? 'Confira as cidades, a rota e os valores de cada técnico. Se estiver tudo certo, aprove. Se tiver dúvida, mande para o Neidson decidir, ou devolva para o técnico corrigir.'
     : ehNeidson() ? 'Os pedidos já conferidos pelo supervisor esperam a sua aprovação. Você pode aprovar, ajustar o valor (com motivo) ou recusar.'
@@ -1605,9 +1598,8 @@ function mostrarPins(novos, atualizados = 0) {
 }
 
 async function telaUsuarios() {
-  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional, administradores e a senha da diretoria (o Spini e o Neidson entram com a mesma senha para aprovar e acompanhar).', '',
-    `<div class="bloco" id="cfg-visao"><div class="topo-b"><h3>Senha da diretoria</h3></div><p class="sub">Carregando…</p></div>
-    <div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
+  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional e administradores. A diretoria (Spini e Neidson) entra com o próprio login e senha do Monitorados.', '',
+    `<div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco" id="cfg-push"><div class="topo-b"><h3>Notificações no celular</h3></div><p class="sub">Carregando…</p></div>
         <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
@@ -1618,7 +1610,7 @@ async function telaUsuarios() {
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
-  desenharCfgEmail(); desenharCfgVisao(); desenharCfgRegras(); desenharCfgPush();
+  desenharCfgEmail(); desenharCfgRegras(); desenharCfgPush();
   // supervisor: escolhe o login de técnico dele (o adiantamento dele vai direto para o Neidson)
   $('#u-papel').addEventListener('change', async () => {
     const sel = $('#u-papel'), box = $('#u-tec-box');
@@ -1889,21 +1881,15 @@ async function telaEstoque() {
     <div class="chips" id="est-filtros" style="margin:1.5rem 0 1rem"></div>
     <input type="search" id="est-busca" placeholder="Buscar por nome, código ou tamanho…" style="border-radius:9999px;max-width:28rem;margin-bottom:1rem" value="${esc(buscaEst)}">
     <div class="cartao-tab est-tab"><table><thead><tr><th>Item</th><th>Tipo</th><th class="num">Na sala</th><th class="num">Reservado</th><th class="num">Disponível</th><th>Última movimentação</th></tr></thead><tbody id="est-tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>`);
+  { const cb = $('.cab.fixo'), tb = $('.est-tab'); if (cb && tb) tb.style.setProperty('--topo-fixo', cb.offsetHeight + 'px'); } // colunas presas logo abaixo do menu
   $('#est-entrada').onclick = () => formMovEstoque('entrada');
   $('#est-ajuste').onclick = () => formMovEstoque('ajuste');
   $('#est-kit').onclick = formRetirarKit;
   $('#est-importar').onclick = importarEstoque;
   $('#est-novo').onclick = () => editarItemEstoque(null);
   $('#est-busca').oninput = (e) => { buscaEst = e.target.value; desenharEstoque(); };
-  medirCabecalho();
   await recarregarEstoque();
 }
-// altura do topo fixo do site: a linha de títulos das tabelas gruda logo abaixo dele
-function medirCabecalho() {
-  const c = $('.cab.fixo');
-  document.documentElement.style.setProperty('--cab-h', (c ? c.getBoundingClientRect().height : 0) + 'px');
-}
-window.addEventListener('resize', () => { if (abaAtual === 'estoque') medirCabecalho(); });
 async function recarregarEstoque() {
   try { estoque = await chamar('estoque'); if ($('#est-tb')) desenharEstoque(); } catch (e) { tratarErro(e); }
 }
