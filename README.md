@@ -97,7 +97,7 @@ A equipe lança a parte CX no Sankhya e anexa o PDF do espelho: ao anexar, a CX 
 
 ## Recursos úteis
 - **Lançar para técnico** (painel): quando o pedido ainda chegar pelo WhatsApp, a equipe cadastra no site em nome do técnico.
-- **Baixar planilha de todos os pedidos** (equipe e diretoria): botão na tela inicial, acima da lista de pedidos, e no menu **Exportar**. CSV com uma linha por item, que abre no Excel.
+- **Baixar planilha de todos os pedidos** (equipe e diretoria): botão na tela inicial, acima da lista de pedidos, e no menu **Exportar**. Planilha Excel (.xlsx) com uma linha por produto: cabeçalho fixo com filtro, datas no formato brasileiro e as linhas de cada pedido com o mesmo fundo.
 - **Repetir este pedido** (técnico): copia um pedido antigo e só pede as datas novas.
 - O rascunho do técnico fica salvo no celular até ele enviar.
 

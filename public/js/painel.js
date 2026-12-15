@@ -1294,7 +1294,7 @@ async function exportar() {
     const r = await fetch('/api/exportar', { headers: { authorization: 'Bearer ' + token } });
     if (!r.ok) throw Object.assign(new Error('Não foi possível exportar.'), { status: r.status });
     const url = URL.createObjectURL(await r.blob());
-    const a = Object.assign(document.createElement('a'), { href: url, download: `solicitacoes_amostras_${hojeISO()}.csv` });
+    const a = Object.assign(document.createElement('a'), { href: url, download: `solicitacoes_${hojeISO()}.xlsx` });
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
   } catch (e) { tratarErro(e); }
 }
