@@ -71,6 +71,7 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 ## Estoque da Sala
 - Itens entram por lote e são reservados quando o pedido é aprovado. Recusa ou cancelamento libera; o carregamento do Folder dá baixa.
 - No computador, os nomes das colunas ficam presos no topo ao rolar a lista.
+- **Excluir item** (equipe/admin): na janela de editar item, para itens cadastrados errado. Apaga o item e o histórico dele; não deixa se o item estiver reservado para um pedido em andamento.
 - **Ajuste em lote** (equipe/admin): retirada ou contagem de vários itens de uma vez, com um motivo só. Se um item der erro, nada é gravado.
 
 ## GM lança para técnico

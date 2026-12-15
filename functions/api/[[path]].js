@@ -2042,6 +2042,21 @@ async function rota(req, env, partes) {
       .bind(chave, cat, cod, nome, emb, unc ?? (cat === 'amostra' ? unCaixaPadrao(nome + ' ' + (emb || '')) : null), min).run();
     return json({ ok: true, id: r.meta.last_row_id });
   }
+  // excluir um item cadastrado errado (equipe/admin): apaga o item e as movimentações dele.
+  // Não deixa se estiver reservado para um pedido em andamento (aí primeiro resolve o pedido, ou só inativa o item).
+  if (r0 === 'estoque' && r1 === 'itens' && /^\d+$/.test(r2 || '') && m === 'DELETE') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r2, 10);
+    const e = await db.prepare('SELECT id, nome FROM estoque_itens WHERE id=?').bind(id).first(); if (!e) falha('Item não encontrado.', 404);
+    const res = await db.prepare("SELECT COUNT(*) n, GROUP_CONCAT(DISTINCT solicitacao_id) p FROM estoque_reservas WHERE item_id=? AND status='reservado'").bind(id).first();
+    if (res && res.n) falha(`Este item está reservado para o pedido ${String(res.p).split(',').map((x) => '#' + x).join(', ')}. Resolva o pedido primeiro ou apenas inative o item.`, 409);
+    await db.batch([
+      db.prepare('DELETE FROM estoque_movs WHERE item_id=?').bind(id),
+      db.prepare('DELETE FROM estoque_reservas WHERE item_id=?').bind(id),
+      db.prepare('DELETE FROM estoque_itens WHERE id=?').bind(id),
+    ]);
+    return json({ ok: true });
+  }
   // entrada (FOB, sobra de CX ou outro) e ajuste de inventário (contagem da sala, com motivo)
   if (r0 === 'estoque' && (r1 === 'entrada' || r1 === 'ajuste') && m === 'POST') {
     exigir(user, 'equipe', 'admin');

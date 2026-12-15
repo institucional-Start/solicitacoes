@@ -2148,7 +2148,12 @@ function editarItemEstoque(e) {
     <div class="linha"><div><label>Unidades por caixa FOB</label><input type="number" id="ie-unc" min="1" max="999" inputmode="numeric" data-num="int" value="${e && e.un_caixa != null ? e.un_caixa : ''}" placeholder="5L = 4 · 2L = 6 · 1L = 12"></div>
       <div><label>Estoque mínimo (opcional)</label><input type="number" id="ie-min" min="0" max="99999" inputmode="numeric" data-num="int" value="${e && e.minimo != null ? e.minimo : ''}" placeholder="Avisa quando ficar abaixo"></div></div>
     ${novo ? '<p class="ajuda">A quantidade entra depois, em "Registrar entrada". Amostras e peças com código ligam sozinhas aos pedidos dos técnicos.</p>' : `<label class="check" style="margin-top:1rem"><input type="checkbox" id="ie-ativo" ${e.ativo ? 'checked' : ''}> Ativo (aparece para os técnicos e na lista)</label>`}
-    <div class="acoes">${pilula(novo ? 'Cadastrar item' : 'Salvar', { tipo: 'submit', cls: 'escura' })}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+    <div class="acoes">${pilula(novo ? 'Cadastrar item' : 'Salvar', { tipo: 'submit', cls: 'escura' })}${novo ? '' : '<button type="button" class="pilula vermelha peq" id="ie-excluir">Excluir item</button>'}</div></form>`, { peq: true, sobr: 'Estoque da Sala' });
+  const bx = $('#ie-excluir', c);
+  if (bx) bx.onclick = async () => { // item cadastrado errado: apaga de vez (o servidor não deixa se estiver reservado para um pedido)
+    if (!(await confirmar(`Excluir <b>${esc(e.nome)}</b> do estoque? O item e todo o histórico de entradas e saídas dele são apagados e não dá para desfazer.${e.qtd_sala ? ` Ele ainda tem <b>${e.qtd_sala}</b> na sala.` : ''} Se só não quer mais usar, desmarque "Ativo".`, { titulo: 'Excluir item', ok: 'Excluir', perigo: true }))) return;
+    try { await chamar('estoque/itens/' + e.id, { metodo: 'DELETE' }); fecharModal(); toast('Item excluído.', 'ok'); await recarregarEstoque(); } catch (er) { tratarErro(er); }
+  };
   let cat = '';
   $$('#ie-cat .chip', c).forEach((b) => (b.onclick = () => { cat = b.dataset.c; $$('#ie-cat .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); }));
   $('#f-ie', c).onsubmit = async (ev) => {
