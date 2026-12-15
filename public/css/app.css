@@ -975,14 +975,6 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .est-num .s{font-size:.72rem;color:rgba(17,17,17,.5)}
 .est-num.alerta{background:#fff1e6} .est-num.alerta b{color:#9a3d00}
 .chip.chip-min:not(.ativo){border-color:#f1c9a8;color:#9a3d00}
-/* Estoque da Sala: a linha de títulos fica presa logo abaixo do topo do site ao rolar */
-.est-tab{overflow:visible}
-.est-tab thead th{position:sticky;top:var(--cab-h,0px);z-index:4;background:#fff;box-shadow:inset 0 -1px 0 #efeeeb}
-.est-tab thead th:first-child{border-top-left-radius:var(--r-card)}
-.est-tab thead th:last-child{border-top-right-radius:var(--r-card)}
-.est-tab tbody tr:last-child td{border-bottom:0}
-.est-tab tbody tr:last-child td:first-child{border-bottom-left-radius:var(--r-card)}
-.est-tab tbody tr:last-child td:last-child{border-bottom-right-radius:var(--r-card)}
 .est-tab tbody tr{cursor:pointer;transition:background .15s}
 .est-tab tbody tr:hover{background:#fafaf8}
 .est-tab tr.inativo{opacity:.55}
@@ -1421,3 +1413,15 @@ input[type=date],input[type=time],input[type=month]{cursor:pointer}
 .rota-alt-aviso small{display:block;margin-top:.2rem;color:rgba(17,17,17,.6)}
 .tag-rota-alt{display:inline-block;margin-left:.3rem;padding:.05rem .45rem;border-radius:9999px;background:#fff4e5;border:1px solid #f5c98a;color:#7a4a05;font-size:.7rem;white-space:nowrap}
 .tag-lanc{display:inline-block;padding:.05rem .5rem;border-radius:9999px;background:#eef2fb;border:1px solid #cdd8f0;color:#1e3a78;font-size:.72rem;font-weight:500;white-space:nowrap}
+/* estoque: nomes das colunas ficam presos no topo ao rolar a lista (computador) */
+@media (min-width:768px){
+  .est-tab{overflow:visible}
+  .est-tab thead th{position:sticky;top:var(--topo-fixo,0px);z-index:4;background:#fff;box-shadow:inset 0 -1px 0 #e6e5e2}
+  .est-tab thead th:first-child{border-top-left-radius:var(--r-card)}
+  .est-tab thead th:last-child{border-top-right-radius:var(--r-card)}
+}
+/* celular: a página não anda para os lados ao rolar (nada passa da largura da tela) */
+@supports (overflow:clip){html,body{overflow-x:clip}}
+html,body{max-width:100%;overscroll-behavior-x:none}
+.cab-secao>div{min-width:0;max-width:100%}
+@media (max-width:640px){#busca,#f-reg,#vg-busca{width:100%!important}}

@@ -100,6 +100,7 @@ function avisarApp(msg) { const o = origemDoApp(); if (EM_APP && origemAppOk(o))
 function ligarApp(chamarFn, nome) {
   if (!EM_APP) return;
   ponteApp = chamarFn;
+  avisarApp({ tipo: 'painel:quem', nome: nome || null }); // o app confere se é a mesma pessoa do login do Painel
   chamarFn('push/chave').then((r) => avisarApp({ tipo: 'start:pronto', chave: r.chave, nome })).catch(() => {});
 }
 // o app manda a inscrição do celular; este site a registra para a pessoa logada
@@ -146,6 +147,12 @@ async function desligarAppPush(chamarFn) {
 }
 // conta ao app que esta página está pronta para receber o login único
 if (EM_APP) setTimeout(() => avisarApp({ tipo: 'painel:site-pronto', site: 'solicitacoes' }), 0);
+// página abriu sem ninguém logado (ex.: depois de Sair): avisa o app, que tira o login do Painel também
+if (EM_APP) setTimeout(() => {
+  const chave = location.pathname.startsWith('/painel') || new URLSearchParams(location.search).has('equipe') ? 'tok_painel' : 'tok_tec';
+  let tem = false; try { tem = !!JSON.parse(localStorage.getItem(chave)); } catch {}
+  if (!tem) avisarApp({ tipo: 'painel:quem', nome: null });
+}, 0);
 (function iniciarApp() {
   if (EM_APP) return; // dentro do app Painel Start: sem manifesto nem service worker próprios
   const painel = location.pathname.startsWith('/painel');
