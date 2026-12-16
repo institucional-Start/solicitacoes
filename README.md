@@ -56,6 +56,8 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 - **Espaço**: no plano grátis do Cloudflare cada banco D1 tem até 500 MB (5 GB somando todos os bancos da conta). O que mais pesa são os PDFs de espelho e modelo, guardados dentro do banco. O tamanho aparece em **Administração > Banco de dados** (ou no Cloudflare: Storage & Databases > D1 > `amostras`).
 - **Limpeza dos PDFs**: uma vez por dia o site apaga o arquivo PDF (espelho e modelo) dos pedidos encerrados (entregues, recusados ou cancelados) há mais de 12 dias. O pedido fica inteiro (itens, datas, histórico e os números lidos do espelho); no lugar do botão "Ver" aparece "PDF removido em dd/mm". Liga e desliga em **Administração > Banco de dados**, onde também dá para limpar na hora.
 
+- **Backup**: em **Administração > Banco de dados > Baixar backup** sai um Excel com uma aba por tabela (pedidos, itens, histórico, técnicos, usuários, adiantamentos, estoque, clientes). Não leva senhas, chaves nem o arquivo dos PDFs. Sugestão: baixar toda semana e guardar num lugar seguro.
+
 ## Administração (só administradores)
 O menu de cima do administrador tem Solicitações, Lançar para técnico, Estoque da Sala, Adiantamentos, Histórico e **Administração**. Minha senha e Sair ficam no menu do nome (canto direito). A equipe continua com Técnicos e Exportar no menu de cima.
 Abas da Administração: **Técnicos e GMs**, **Usuários**, **Logins do app** (quem entra pelo Painel Start, o último login e quem está sem usuário de login; o número amarelo no menu conta esses), **Avisos** (e-mail, notificações, pedido repetido e brinde), **Planilhas e relatórios** (planilha de todos os pedidos e o PDF semanal dos adiantamentos, com a logo da Start), **Base de clientes** e **Banco de dados**.

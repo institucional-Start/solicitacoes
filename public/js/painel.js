@@ -1647,7 +1647,7 @@ function mostrarPins(novos, atualizados = 0) {
 // ---------- Administração (só administradores): abas com tudo o que só o administrador faz ----------
 const ABAS_ADM = [['tecnicos', 'Técnicos e GMs'], ['usuarios', 'Usuários'], ['adm-logins', 'Logins do app'], ['adm-avisos', 'Avisos'], ['adm-planilhas', 'Planilhas e relatórios'], ['adm-clientes', 'Base de clientes'], ['adm-banco', 'Banco de dados']];
 const emAdm = () => ehAdmin() && ABAS_ADM.some((a) => a[0] === abaAtual);
-const tamTxt = (b) => (b == null ? '—' : b >= 1024 * 1024 ? (b / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+const tamTxt = (b) => (b == null ? '—' : !b ? '0 KB' : b >= 1024 * 1024 ? (b / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
 const chaveLigaHTML = (id, ligado) => `<button type="button" class="chave-liga ${ligado ? 'on' : ''}" id="${id}" role="switch" aria-checked="${ligado}"><span></span></button>`;
 
 // situação de cada técnico no login pelo app Painel Start
@@ -1791,11 +1791,26 @@ async function telaAdmBanco() {
         <div><span>Prontos para sair agora</span><b>${d.limpeza.prontos.n} PDF${d.limpeza.prontos.n === 1 ? '' : 's'} · ${tamTxt(d.limpeza.prontos.b)}</b></div>
         <div><span>Quando roda</span><b>${d.limpeza.ativo ? 'uma vez por dia, sozinha' : 'desligada'}</b></div></div>
       <p class="sub" style="margin-top:.9rem">Encerrado = entregue, recusado ou cancelado. O pedido continua com itens, datas, histórico e os números lidos do espelho; só o arquivo do PDF sai. O espaço liberado é reaproveitado pelos próximos PDFs.</p>
-      <div class="acoes">${d.limpeza.prontos.n ? pilula('Limpar agora', { id: 'bd-agora', cls: 'contorno' }) : ''}</div></div>`;
+      <div class="acoes">${d.limpeza.prontos.n ? pilula('Limpar agora', { id: 'bd-agora', cls: 'contorno' }) : ''}</div></div>
+    <div class="bloco adm-box adm-backup"><div><span class="sobr">Backup</span><h3 class="adm-tit" style="font-size:1.2rem;margin-top:.5rem">Baixar backup do banco</h3>
+      <p class="sub" style="margin-top:.3rem">Um Excel com uma aba por tabela: pedidos, itens, histórico, técnicos, usuários, adiantamentos, estoque e clientes. Não leva senhas nem o arquivo dos PDFs. Guarde num lugar seguro, porque tem dados dos clientes. Sugestão: baixar toda semana.</p></div>
+      ${pilula('Baixar backup', { id: 'bd-backup', cls: 'escura' })}</div>`;
   $('#bd-lig').onclick = async () => {
     const novo = !d.limpeza.ativo;
     if (!(await confirmar(novo ? 'Ligar a limpeza automática? Uma vez por dia, o PDF dos pedidos encerrados há mais de 12 dias é apagado. O pedido continua.' : 'Desligar a limpeza automática? Os PDFs ficam guardados até ligar de novo, e o banco vai crescendo.', { titulo: novo ? 'Ligar limpeza' : 'Desligar limpeza', ok: novo ? 'Ligar' : 'Desligar' }))) return;
     try { await chamar('admin/limpeza', { metodo: 'POST', corpo: { ativo: novo } }); toast(novo ? 'Limpeza ligada.' : 'Limpeza desligada.', 'ok'); telaAdmBanco(); } catch (e) { tratarErro(e); }
+  };
+  $('#bd-backup').onclick = async () => {
+    const b = $('#bd-backup'); b.disabled = true; toast('Montando o backup…');
+    try {
+      const r = await fetch('/api/admin/backup', { headers: { authorization: 'Bearer ' + token } });
+      if (!r.ok) throw Object.assign(new Error('Não foi possível gerar o backup.'), { status: r.status });
+      const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || 'backup_solicitacoes.xlsx';
+      const url = URL.createObjectURL(await r.blob()), a = Object.assign(document.createElement('a'), { href: url, download: nome });
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast('Backup baixado.', 'ok');
+    } catch (e) { tratarErro(e); }
+    b.disabled = false;
   };
   const ag = $('#bd-agora');
   if (ag) ag.onclick = async () => {
