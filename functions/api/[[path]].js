@@ -254,6 +254,11 @@ async function garantirEsquema(db) {
   // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
+  // limpeza dos PDFs: o arquivo sai, a linha do anexo fica (com a data em que saiu)
+  if (!ac.includes('removido_em')) await db.prepare('ALTER TABLE anexos ADD COLUMN removido_em TEXT').run();
+  // último login pelo app Painel Start (para a tela "Logins do app" da Administração)
+  const tcL = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
+  for (const c of ['app_login_em', 'app_via']) if (!tcL.includes(c)) await db.prepare(`ALTER TABLE tecnicos ADD COLUMN ${c} TEXT`).run();
   // comentários dos diretores (só a equipe vê; o técnico não)
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS avisos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT, quem TEXT NOT NULL, origem TEXT, lido_em TEXT, lido_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
@@ -639,6 +644,8 @@ async function rondaAvisos(env) {
     if (c.conferir) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${c.conferir} ${c.conferir === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Confira as cidades e os valores dos técnicos.', url: '/?ir=supervisor' });
     if (c.aprovar) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${c.aprovar} ${c.aprovar === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
   }
+  // uma vez por dia: tira o PDF (espelho e modelo) dos pedidos encerrados há mais de 12 dias, se a limpeza estiver ligada
+  if (!(await feito('limpeza:' + hoje))) await limparPdfs(db, 'automática');
   // quarta, 17h: resumo de quem não enviou
   if (dow === 3 && hora >= 17 && !(await feito('resumo:' + hoje))) {
     const falta = (await db.prepare("SELECT t.nome FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?) ORDER BY t.nome").bind(semana).all()).results.map((t) => t.nome.split(' ')[0]);
@@ -647,6 +654,26 @@ async function rondaAvisos(env) {
     await notificar(env, 'resumo_quarta', [...(await alvosSupervisor(db)), 'dir:Neidson'], msg);
   }
 }
+// ---------- limpeza dos PDFs (economiza espaço no banco) ----------
+const DIAS_LIMPEZA = 12, ENCERRADOS = ['concluido', 'recusado', 'cancelado'];
+const limpezaLigada = async (db) => ((await db.prepare("SELECT valor FROM config WHERE chave='limpeza_pdf'").first()) || { valor: '1' }).valor !== '0';
+// apaga só o arquivo: o anexo continua listado (nome, tamanho, leitura do espelho) e o pedido fica inteiro
+async function limparPdfs(db, como, forcar) {
+  if (!forcar && !(await limpezaLigada(db))) return { n: 0, bytes: 0 };
+  const alvo = (await db.prepare(`SELECT a.id, a.solicitacao_id, a.tipo, a.tamanho FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id
+    WHERE a.removido_em IS NULL AND s.status IN (${ENCERRADOS.map(() => '?').join(',')}) AND s.atualizado_em <= datetime('now', ?)`).bind(...ENCERRADOS, `-${DIAS_LIMPEZA} days`).all()).results;
+  const bytes = alvo.reduce((t, a) => t + (a.tamanho || 0), 0);
+  for (let i = 0; i < alvo.length; i += 40) {
+    const parte = alvo.slice(i, i + 40);
+    await db.batch(parte.flatMap((a) => [
+      db.prepare("UPDATE anexos SET dados=X'', removido_em=datetime('now') WHERE id=?").bind(a.id),
+      historico(db, a.solicitacao_id, 'Sistema', a.tipo === 'modelo' ? 'PDF do modelo removido pela limpeza' : 'PDF do espelho removido pela limpeza', `Limpeza ${como}: pedido encerrado há mais de ${DIAS_LIMPEZA} dias. Os dados do pedido continuam.`),
+    ]));
+  }
+  await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('limpeza_ultima', ?)").bind(JSON.stringify({ quando: new Date().toISOString().slice(0, 19).replace('T', ' '), n: alvo.length, bytes, como })).run();
+  return { n: alvo.length, bytes };
+}
+
 // ---------- adiantamento Onfly ----------
 // semanas começam na segunda; o técnico pede a semana seguinte até a quarta (horário de Brasília)
 const BR_MS = 3 * 3600e3;
@@ -858,6 +885,7 @@ async function rota(req, env, partes) {
       const ts = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
       if (!ts || !ts.pin_hash || !igual((await hashSenha(senha, ts.pin_salt)).hash, ts.pin_hash)) await errado();
       await limparFalhas(db, chave);
+      await db.prepare("UPDATE tecnicos SET app_login_em=datetime('now'), app_via='sol' WHERE id=?").bind(ts.id).run();
       const tk = await criarToken(env, { t: 'tec', id: ts.id, cod: ts.cod, nome: ts.nome }, HORAS_APP);
       return json({ tipo: 'tecnico', so_solicitacoes: true, token: tk, usuario: { id: ts.id, cod: ts.cod, nome: ts.nome, gm: ts.gm, diretor: ts.diretor, papel: ts.papel || 'Técnico' } });
     }
@@ -871,6 +899,7 @@ async function rota(req, env, partes) {
       if (ach.length === 1) { t = ach[0]; await db.prepare('UPDATE tecnicos SET usuario=? WHERE id=?').bind(usuario, t.id).run(); }
     }
     if (!t) falha(`Usuário e senha certos, mas o usuário "${usuario}" ainda não está ligado ao seu cadastro nas Solicitações. Peça para a equipe Institucional ligar (Técnicos > seu nome > Usuário do Monitorados).`, 404);
+    await db.prepare("UPDATE tecnicos SET app_login_em=datetime('now'), app_via='mon' WHERE id=?").bind(t.id).run();
     const token = await criarToken(env, { t: 'tec', id: t.id, cod: t.cod, nome: t.nome }, HORAS_APP);
     return json({ tipo: 'tecnico', token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor, papel: t.papel || 'Técnico' } });
   }
@@ -991,6 +1020,39 @@ async function rota(req, env, partes) {
     const n = nomeNorm(user.nome);
     const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
     return json(k ? { [k]: CARTEIRAS[k] } : {});
+  }
+  // ---------- Administração (só administradores) ----------
+  if (r0 === 'admin' && r1 === 'resumo' && m === 'GET') {
+    exigir(user, 'admin');
+    const r = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND (usuario IS NULL OR usuario='')").first();
+    return json({ logins_pend: r.n });
+  }
+  if (r0 === 'admin' && r1 === 'banco' && m === 'GET') {
+    exigir(user, 'admin');
+    const [pd, rm, ns, nt, cfg] = await db.batch([
+      db.prepare('SELECT COUNT(*) n, COALESCE(SUM(tamanho),0) b FROM anexos WHERE removido_em IS NULL'),
+      db.prepare('SELECT COUNT(*) n, COALESCE(SUM(tamanho),0) b FROM anexos WHERE removido_em IS NOT NULL'),
+      db.prepare('SELECT COUNT(*) n FROM solicitacoes'),
+      db.prepare('SELECT COUNT(*) n FROM tecnicos'),
+      db.prepare("SELECT chave, valor FROM config WHERE chave IN ('limpeza_pdf','limpeza_ultima')"),
+    ]);
+    // tamanho do banco: o D1 informa em cada consulta (meta.size_after); fora do Cloudflare tenta pelo SQLite
+    let tamanho = pd.meta && pd.meta.size_after;
+    if (!tamanho) { try { const a = await db.prepare('PRAGMA page_count').first(), b = await db.prepare('PRAGMA page_size').first(); tamanho = Object.values(a)[0] * Object.values(b)[0]; } catch (e) { tamanho = null; } }
+    const c = Object.fromEntries(cfg.results.map((x) => [x.chave, x.valor]));
+    const prox = (await db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.tamanho),0) b FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id
+      WHERE a.removido_em IS NULL AND s.status IN (${ENCERRADOS.map(() => '?').join(',')}) AND s.atualizado_em <= datetime('now', ?)`).bind(...ENCERRADOS, `-${DIAS_LIMPEZA} days`).first());
+    return json({ tamanho, limite: 500 * 1024 * 1024, pdfs: { n: pd.results[0].n, bytes: pd.results[0].b }, removidos: { n: rm.results[0].n, bytes: rm.results[0].b },
+      pedidos: ns.results[0].n, tecnicos: nt.results[0].n, limpeza: { ativo: c.limpeza_pdf !== '0', dias: DIAS_LIMPEZA, ultima: lerJson(c.limpeza_ultima), prontos: prox } });
+  }
+  if (r0 === 'admin' && r1 === 'limpeza' && !r2 && m === 'POST') {
+    exigir(user, 'admin');
+    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('limpeza_pdf', ?)").bind(corpo.ativo ? '1' : '0').run();
+    return json({ ok: true, ativo: !!corpo.ativo });
+  }
+  if (r0 === 'admin' && r1 === 'limpeza' && r2 === 'agora' && m === 'POST') {
+    exigir(user, 'admin');
+    return json({ ok: true, ...(await limparPdfs(db, 'feita por ' + user.nome, true)) });
   }
   // avisos por e-mail: só o administrador liga/desliga e testa
   if (r0 === 'config' && r1 === 'email' && !r2 && m === 'GET') {
@@ -1688,11 +1750,11 @@ async function rota(req, env, partes) {
       db.prepare('SELECT * FROM sol_itens WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
-      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em, leitura FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
+      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em, leitura, removido_em FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
       db.prepare('SELECT id, tipo, texto, quem, origem, lido_em, lido_por, tratado_em, tratado_por, criado_em FROM avisos WHERE solicitacao_id=? ORDER BY id').bind(id),
     ]);
     // espelho anexado antes da leitura automática existir: lê agora uma vez e guarda
-    const espSemLer = anx.results.find((a) => a.tipo === 'espelho' && a.leitura == null);
+    const espSemLer = anx.results.find((a) => a.tipo === 'espelho' && a.leitura == null && !a.removido_em);
     if (espSemLer) {
       const b = await db.prepare('SELECT dados FROM anexos WHERE id=?').bind(espSemLer.id).first();
       if (b) { const l = await lerEspelhoSankhya(new Uint8Array(b.dados)); espSemLer.leitura = JSON.stringify(l); await db.prepare('UPDATE anexos SET leitura=? WHERE id=?').bind(espSemLer.leitura, espSemLer.id).run(); }
@@ -1926,8 +1988,9 @@ async function rota(req, env, partes) {
   }
   if (r0 === 'anexos' && r1 && m === 'GET') {
     const papelA = exigir(user);
-    const a = await db.prepare('SELECT a.nome, a.dados, s.tecnico_id FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10)).first();
+    const a = await db.prepare('SELECT a.nome, a.dados, a.removido_em, s.tecnico_id FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10)).first();
     if (!a || (papelA === 'tecnico' && a.tecnico_id !== user.id)) falha('Arquivo não encontrado.', 404);
+    if (a.removido_em) falha(`Este PDF foi removido em ${a.removido_em.slice(8, 10)}/${a.removido_em.slice(5, 7)}/${a.removido_em.slice(0, 4)} pela limpeza automática, para economizar espaço. Os dados do pedido continuam.`, 410);
     const bytes = a.dados instanceof ArrayBuffer ? new Uint8Array(a.dados) : new Uint8Array(a.dados);
     return new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${encodeURIComponent(a.nome || 'espelho.pdf')}"`, 'cache-control': 'no-store' } });
   }
@@ -2268,7 +2331,7 @@ async function rota(req, env, partes) {
   }
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin');
-    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, (pin_hash IS NOT NULL) tem_pin,
+    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, app_login_em, app_via, (pin_hash IS NOT NULL) tem_pin,
       (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
   }

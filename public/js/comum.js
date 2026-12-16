@@ -399,6 +399,10 @@ function escolhaComBusca(sel, { busca = 'Digite para buscar…' } = {}) {
   mostrarAtual();
   return { atualizar: mostrarAtual };
 }
+// botão "Ver" do PDF anexado; se a limpeza automática já tirou o arquivo, mostra só o aviso (o pedido continua com os dados)
+const verPdfHTML = (x) => x.removido_em
+  ? `<span class="pdf-removido" title="Removido para economizar espaço no banco">PDF removido em ${esc(String(x.removido_em).slice(8, 10) + '/' + String(x.removido_em).slice(5, 7))}</span>`
+  : `<button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>`;
 // visualizador de PDF em tela cheia, dentro do site (espelho do orçamento)
 const _pdfCache = {};
 async function urlDoPdf(id, token) {

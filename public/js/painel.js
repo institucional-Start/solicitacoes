@@ -9,6 +9,7 @@ const app = $('#app');
 
 const papel = () => (eu ? eu.papel : '');
 const ehEquipe = () => ['equipe', 'admin'].includes(papel());
+const ehAdmin = () => papel() === 'admin';
 // Diretoria: entra com a senha única, diz quem é (Spini ou Neidson), aprova/recusa e comenta
 const ehDiretor = () => papel() === 'diretor';
 const ehSup = () => papel() === 'supervisor'; // supervisor dos técnicos: confere adiantamentos, vê e comenta os pedidos
@@ -34,6 +35,12 @@ function ITENS() {
     { id: 'solicitacoes', rot: 'Início' }, { id: '__todos', rot: 'Todos os pedidos' }, { id: 'adiant', rot: 'Adiantamentos', cont: ehNeidson() ? (contAdiant.aprovar || 0) + (contAdiant.comp_aprovar || 0) || '' : '' }, { id: 'historico', rot: 'Histórico dos técnicos' }, { id: '__exportar', rot: 'Exportar planilha', soMenu: true },
     ...(EM_APP ? [] : [{ id: '__trocar', rot: 'Trocar de usuário', soMenu: true }]),
     { id: '__sair', rot: 'Sair' },
+  ];
+  // administrador: Técnicos, Usuários e Exportar ficam dentro de Administração (menu de cima mais limpo)
+  if (ehAdmin()) return [
+    { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' }, { id: '__lancar', rot: 'Lançar para técnico' }, { id: 'estoque', rot: 'Estoque da Sala' },
+    { id: 'adiant', rot: 'Adiantamentos' }, { id: 'historico', rot: 'Histórico' }, { id: 'admin', rot: 'Administração', cont: contAdmin.logins_pend || '' },
+    { id: '__senha', rot: 'Minha senha', soMenu: true }, { id: '__sair', rot: 'Sair', soMenu: true },
   ];
   return [
     { id: 'solicitacoes', rot: 'Solicitações', cont: pend || '' },
@@ -75,6 +82,12 @@ async function irPara(aba) {
   if (aba === 'estoque') telaEstoque();
   if (aba === 'historico') telaHistorico();
   if (aba === 'adiant') telaAdiantPainel();
+  if (aba === 'admin') return irPara(ehAdmin() ? ABAS_ADM[0][0] : abaInicial());
+  if (aba === 'adm-logins') telaAdmLogins();
+  if (aba === 'adm-avisos') telaAdmAvisos();
+  if (aba === 'adm-planilhas') telaAdmPlanilhas();
+  if (aba === 'adm-clientes') telaAdmClientes();
+  if (aba === 'adm-banco') telaAdmBanco();
 }
 const ROT_PAPEL = { admin: 'Administrador', equipe: 'Equipe Institucional', diretor: 'Diretoria', supervisor: 'Supervisor dos técnicos' };
 function acoesUsuario() {
@@ -105,7 +118,7 @@ function trocarUsuario() {
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
 }
-const cab = (fixo) => cabecalhoHTML({ titulo: 'Solicitações', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: abaAtual, fixo,
+const cab = (fixo) => cabecalhoHTML({ titulo: 'Solicitações', sub: ROT_PAPEL[papel()] || 'Painel', itens: ITENS(), ativo: emAdm() ? 'admin' : abaAtual, fixo,
   usuario: eu && { nome: quemAgora() || eu.nome, papel: ehDiretor() ? 'Diretoria' : ROT_PAPEL[eu.papel] || '', acoes: acoesUsuario() } });
 function ligar() {
   ligarCabecalho(app, ITENS(), ir);
@@ -669,7 +682,7 @@ function resumoEspelhoHTML(s, x) {
     : `<div class="confere">Confere com o pedido do técnico: mesmos itens e quantidades.</div>`;
   return `<div class="res-esp">
     <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao)].filter(Boolean).join(' · ')}</small></div>
-      <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button></div>
+      ${x.removido_em ? verPdfHTML(x) : `<button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button>`}</div>
     ${freteHTML(l.frete)}
     ${av}
     <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
@@ -685,7 +698,7 @@ function espelhoHTML(s) {
     ${lista.length ? resumoEspelhoHTML(s, lista[0]) : ''}
     <div class="espelho-box">
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
-        <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
+        ${verPdfHTML(x)}${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
         : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
       ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
     </div>`;
@@ -709,7 +722,7 @@ function arteHTML(s) {
     <div class="espelho-box">
       <p class="sub" style="margin:0 0 .5rem">${dica}</p>
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>Modelo · ${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
-        <button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button>${podeAnexar ? `<button class="link-sub" data-rem-mod="${x.id}">Remover</button>` : ''}</div>`).join('') : ''}
+        ${verPdfHTML(x)}${podeAnexar ? `<button class="link-sub" data-rem-mod="${x.id}">Remover</button>` : ''}</div>`).join('') : ''}
       ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="mod-arq"><button class="pilula escura peq" id="mod-env">${lista.length ? 'Anexar novo modelo' : 'Anexar modelo'}</button></div>` : ''}
       ${bt.length ? `<div class="acoes" style="margin-top:.6rem">${bt.join('')}</div>` : ''}
     </div>`;
@@ -951,6 +964,7 @@ function desenharDetalheVisao(s) {
   };
 }
 // ================= adiantamento Onfly =================
+let contAdmin = {};
 let contAdiant = {}, semAdiant = '', filtroAd = '', dadosAd = null;
 // depois de conferir/aprovar, o número do menu "Adiantamentos" acompanha
 async function atualizarContMenu() {
@@ -961,6 +975,7 @@ async function atualizarContMenu() {
 // números do menu (o que falta conferir/aprovar): carregados antes de desenhar a tela
 function carregarContAdiant() {
   if (!(ehSup() || ehDiretor() || ehEquipe())) return Promise.resolve();
+  if (ehAdmin()) chamar('admin/resumo').then((c) => { contAdmin = c; }).catch(() => {});
   return chamar('adiant/contagem').then((c) => { contAdiant = c; }).catch(() => {});
 }
 const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['enviado', 'Com o supervisor'], ['devolvido', 'Devolvidos'], ['conferido', 'Com o Neidson'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados'], ['nao_precisa', 'Não vão precisar'], ['comp', 'Com complemento']];
@@ -1399,6 +1414,19 @@ function imprimirEtiqueta(s, t, caixas) {
 
 // ---------------- páginas internas (técnicos / usuários) ----------------
 function paginaInterna(sobr, titulo, sub, extra, corpo) {
+  if (emAdm()) {
+    app.innerHTML = `${cab(true)}
+  <section class="shell secao" style="padding-top:3rem">
+    <span class="sobr borda" data-r>Só administradores</span><h1 class="h2 rev" style="margin-top:1rem">${linhas(['Administração'], 100)}</h1>
+    <nav class="adm-abas" data-r style="--d:200ms">${ABAS_ADM.map(([id, rot]) => `<button data-adm="${id}" ${id === abaAtual ? 'aria-current="page"' : ''}>${esc(rot)}${id === 'adm-logins' && contAdmin.logins_pend ? `<span class="cont">${contAdmin.logins_pend}</span>` : ''}</button>`).join('')}</nav>
+    <div class="cab-secao adm-sub"><div><h2 class="adm-tit">${esc(titulo)}</h2>${sub ? `<p class="sub" style="margin-top:.4rem;max-width:52rem">${sub}</p>` : ''}</div>
+      <div class="acoes" style="margin-top:0">${extra}</div></div>
+    ${corpo}
+  </section>${rodape()}`;
+    ligar(); ligarRodape(); $$('[data-adm]', app).forEach((b) => (b.onclick = () => irPara(b.dataset.adm)));
+    const at = $('.adm-abas [aria-current]', app); if (at) at.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return window.scrollTo(0, 0);
+  }
   app.innerHTML = `${cab(true)}
   <section class="shell secao" style="padding-top:3rem">
     <div class="cab-secao"><div><span class="sobr borda" data-r>${sobr}</span><h1 class="h2 rev">${linhas([titulo], 100)}</h1><p class="sub" data-r style="--d:250ms;margin-top:.75rem;max-width:40rem">${sub}</p></div>
@@ -1431,7 +1459,7 @@ async function telaTecnicos() {
     desenharTecnicos();
   } catch (e) { tratarErro(e); }
 }
-async function recarregarTecnicos() { tecs = await chamar('tecnicos'); desenharTecnicos(); }
+async function recarregarTecnicos() { if (abaAtual === 'adm-logins') return telaAdmLogins(); tecs = await chamar('tecnicos'); desenharTecnicos(); }
 function desenharTecnicos() {
   // aviso: pessoas da planilha PLT (equipe Spini) ainda não cadastradas ou sem código/PLT
   const porNome = new Map(tecs.map((t) => [normN(t.nome), t]));
@@ -1597,12 +1625,168 @@ function mostrarPins(novos, atualizados = 0) {
   $$('[data-i]', c).forEach((b) => (b.onclick = () => { const n = novos[+b.dataset.i]; copiar(msgAcesso(n, n.pin)); }));
 }
 
-async function telaUsuarios() {
-  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional e administradores. A diretoria (Spini e Neidson) entra com o próprio login e senha do Monitorados.', '',
+// ---------- Administração (só administradores): abas com tudo o que só o administrador faz ----------
+const ABAS_ADM = [['tecnicos', 'Técnicos e GMs'], ['usuarios', 'Usuários'], ['adm-logins', 'Logins do app'], ['adm-avisos', 'Avisos'], ['adm-planilhas', 'Planilhas e relatórios'], ['adm-clientes', 'Base de clientes'], ['adm-banco', 'Banco de dados']];
+const emAdm = () => ehAdmin() && ABAS_ADM.some((a) => a[0] === abaAtual);
+const tamTxt = (b) => (b == null ? '—' : b >= 1024 * 1024 ? (b / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+const chaveLigaHTML = (id, ligado) => `<button type="button" class="chave-liga ${ligado ? 'on' : ''}" id="${id}" role="switch" aria-checked="${ligado}"><span></span></button>`;
+
+// situação de cada técnico no login pelo app Painel Start
+function situacaoLogin(t) {
+  if (!t.ativo) return ['inativo', 'Inativo (não entra)', 'cz'];
+  if (!t.usuario) return ['pend', 'Falta o usuário de login', 'am'];
+  if (t.app_via === 'mon') return ['ok', 'Entra nos 3 sistemas', 'ok'];
+  if (t.app_via === 'sol') return ['sol', 'Só nas Solicitações', 'az'];
+  return ['nunca', 'Ainda não entrou pelo app', 'cz'];
+}
+let filtroLog = '';
+async function telaAdmLogins() {
+  paginaInterna('', 'Conferir logins do app', 'Quem consegue entrar pelo Painel Start e o que falta em cada cadastro. Quem tem Monitorados fica ligado sozinho no primeiro login; quem não tem precisa do "Usuário de login do app" preenchido e da senha das Solicitações.', '',
+    `<div class="adm-nums" id="lg-nums"></div><div class="chips" id="lg-filtros" style="margin:1.25rem 0 1rem"></div>
+    <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Técnico</th><th>Usuário de login</th><th>Senha Solicitações</th><th>Último login pelo app</th><th>Situação</th><th></th></tr></thead><tbody id="lg-tb"><tr><td colspan="6" class="sub">Carregando…</td></tr></tbody></table></div>`);
+  try { tecs = await chamar('tecnicos'); } catch (e) { return tratarErro(e); }
+  const L = tecs.map((t) => ({ t, s: situacaoLogin(t) }));
+  const n = (k) => L.filter((x) => x.s[0] === k).length;
+  contAdmin.logins_pend = n('pend');
+  $('#lg-nums').innerHTML = [['ok', 'Entram nos 3 sistemas'], ['sol', 'Só nas Solicitações'], ['pend', 'Falta o usuário de login'], ['nunca', 'Ainda não entraram']]
+    .map(([k, r]) => `<div class="${k === 'pend' && n(k) ? 'am' : ''}"><b>${n(k)}</b><span>${r}</span></div>`).join('');
+  const FL = [['', 'Ativos'], ['pend', 'Com pendência'], ['sol', 'Só Solicitações'], ['nunca', 'Nunca entraram'], ['inativo', 'Inativos']];
+  const desenhar = () => {
+    $('#lg-filtros').innerHTML = FL.map(([k, r]) => `<button class="chip ${filtroLog === k ? 'ativo' : ''}" data-f="${k}">${r} <span class="n">${k ? n(k) : L.filter((x) => x.t.ativo).length}</span></button>`).join('');
+    $$('#lg-filtros [data-f]').forEach((b) => (b.onclick = () => { filtroLog = b.dataset.f; desenhar(); }));
+    const lista = L.filter((x) => (filtroLog ? x.s[0] === filtroLog : x.t.ativo)).sort((a, b) => (a.s[0] === 'pend' ? -1 : 0) - (b.s[0] === 'pend' ? -1 : 0) || a.t.nome.localeCompare(b.t.nome));
+    $('#lg-tb').innerHTML = lista.map(({ t, s }) => `<tr><td><b>${esc(t.nome)}</b><div class="sub">${[t.papel || 'Técnico', t.cod].filter(Boolean).map(esc).join(' · ')}</div></td>
+      <td>${t.usuario ? `<span class="mono">${esc(t.usuario)}</span>` : '<span class="sub">—</span>'}</td>
+      <td>${t.tem_pin ? '<span class="ok-tx">✓ tem</span>' : '<span class="sub">sem senha</span>'}</td>
+      <td>${t.app_login_em ? fmtDataHora(t.app_login_em) : '<span class="sub">nunca</span>'}</td>
+      <td><span class="st-lg ${s[2]}">${s[1]}</span></td>
+      <td class="num"><button class="pilula contorno peq" data-ed="${t.id}">${s[0] === 'pend' ? 'Preencher' : 'Editar'}</button></td></tr>`).join('') || '<tr><td colspan="6" class="sub">Ninguém neste filtro.</td></tr>';
+    $$('#lg-tb [data-ed]').forEach((b) => (b.onclick = () => editarTecnico(tecs.find((t) => t.id === +b.dataset.ed))));
+  };
+  desenhar();
+}
+
+function telaAdmAvisos() {
+  paginaInterna('', 'Avisos', 'E-mails e notificações que o site manda, e as regras de aviso de pedido repetido e brinde.', '',
     `<div class="bloco" id="cfg-email"><div class="topo-b"><h3>Avisos por e-mail</h3></div><p class="sub">Carregando…</p></div>
     <div class="bloco" id="cfg-push"><div class="topo-b"><h3>Notificações no celular</h3></div><p class="sub">Carregando…</p></div>
-        <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>
-    <div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
+    <div class="bloco" id="cfg-regras"><div class="topo-b"><h3>Avisos de pedido repetido e brinde</h3></div><p class="sub">Carregando…</p></div>`);
+  desenharCfgEmail(); desenharCfgRegras(); desenharCfgPush();
+}
+
+function telaAdmPlanilhas() {
+  const hoje = new Date(Date.now() - 3 * 3600e3), dow = (hoje.getUTCDay() + 6) % 7;
+  const seg = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate() - dow)).toISOString().slice(0, 10);
+  const semanas = Array.from({ length: 10 }, (_, i) => somaDiasISO(seg, 7 - i * 7)); // próxima semana e as 9 anteriores
+  paginaInterna('', 'Planilhas e relatórios', 'Arquivos para baixar e mandar para quem precisar.', '',
+    `<div class="adm-lista">
+      <div class="adm-lin"><div class="tx"><b>Planilha de todos os pedidos</b><p>Excel (.xlsx), um item por linha, com situação, técnico, cliente e produto.</p></div>${pilula('Baixar planilha', { id: 'pl-xlsx', cls: 'escura' })}</div>
+      <div class="adm-lin"><div class="tx"><b>Adiantamentos da semana (PDF)</b><p>Resumo da semana para a diretoria: valores pedidos e aprovados de cada técnico, com a logo da Start. Abre pronto para salvar em PDF.</p></div>
+        <select id="pl-sem" style="width:auto;border-radius:9999px">${semanas.map((x, i) => `<option value="${x}" ${i === 0 ? 'selected' : ''}>Semana de ${diaMes(x)} a ${diaMes(somaDiasISO(x, 4))}</option>`).join('')}</select>
+        ${pilula('Gerar PDF', { id: 'pl-pdf', cls: 'escura' })}</div>
+    </div>`);
+  $('#pl-xlsx').onclick = exportar;
+  $('#pl-pdf').onclick = () => pdfAdiantamentos($('#pl-sem').value);
+}
+// relatório semanal dos adiantamentos: abre uma página pronta para imprimir / "Salvar como PDF"
+async function pdfAdiantamentos(semana) {
+  const jan = window.open('', '_blank');
+  if (!jan) return toast('O navegador bloqueou a janela. Libere os pop-ups deste site e tente de novo.', 'erro');
+  jan.document.write('<p style="font-family:Arial;padding:2rem">Montando o relatório…</p>');
+  let d; try { d = await chamar('adiant/semana?semana=' + semana); } catch (e) { jan.close(); return tratarErro(e); }
+  const real = (v) => (v == null ? '—' : brl(v)), num = (v) => Number(v || 0);
+  const linhas = d.linhas.slice().sort((a, b) => a.tecnico.nome.localeCompare(b.tecnico.nome));
+  const st = (l) => (l.adiant ? l.adiant.status : 'falta');
+  const conta = (k) => linhas.filter((l) => st(l) === k).length;
+  const comAd = linhas.filter((l) => l.adiant && l.adiant.status !== 'nao_precisa');
+  const aprov = comAd.filter((l) => l.adiant.status === 'aprovado');
+  const soma = (ls, f) => ls.reduce((t, l) => t + num(f(l.adiant)), 0);
+  const compAprov = (a) => (a.comps || []).filter((c) => c.status === 'aprovado').reduce((t, c) => t + num(c.dir_valor != null ? c.dir_valor : c.total), 0);
+  const totAprov = aprov.reduce((t, l) => t + num(l.adiant.valor_final) + compAprov(l.adiant), 0);
+  const cor = { aprovado: 'vd', recusado: 'vm', devolvido: 'vm', enviado: 'am', conferido: 'am', falta: 'cz', nao_precisa: 'cz' };
+  const rotSt = (l) => { const a = l.adiant, k = st(l); if (k === 'aprovado' && a.total != null && Math.abs(num(a.valor_final) - num(a.total)) > 0.005) return 'Aprovado com ajuste'; return (ST_AD[k] || [k])[0]; };
+  const corpo = linhas.map((l, i) => {
+    const a = l.adiant, k = st(l), z = i % 2 ? ' class="z"' : '';
+    const nome = `<td class="b">${esc(l.tecnico.nome)}</td>`;
+    if (!a || k === 'nao_precisa') return `<tr${z}>${nome}<td>—</td><td colspan="8" class="cz">${k === 'nao_precisa' ? 'Não vai precisar nesta semana' + (a.nao_motivo ? ' · ' + esc(({ ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' })[a.nao_motivo] || a.nao_motivo) : '') + (a.nao_txt ? ' — ' + esc(a.nao_txt) : '') : 'Ainda não respondeu'}</td><td class="${cor[k]}">${esc(rotSt(l))}</td></tr>`;
+    const comp = compAprov(a);
+    return `<tr${z}>${nome}<td>${esc(a.sup_por ? nomeCurto(a.sup_por).split(' ')[0] : '—')}</td>
+      <td>${esc((a.cidades || []).join(', ')) || '—'}${a.rota && a.rota.alterada ? `<div class="alt">Rota alterada${a.rota.ordem_just ? ': ' + esc(a.rota.ordem_just) : ''}</div>` : ''}</td>
+      <td class="r">${a.rota && a.rota.km ? Math.round(a.rota.km).toLocaleString('pt-BR') : '—'}</td><td class="r">${real(a.comb)}</td><td class="r">${real(a.alim)}</td><td class="r">${real(a.hotel)}</td><td class="r">${real(a.outros)}</td>
+      <td class="r">${real(a.total)}</td><td class="r b">${k === 'aprovado' ? real(num(a.valor_final) + comp) : '—'}${comp ? `<div class="cz" style="font-weight:400">inclui complemento ${brl(comp)}</div>` : ''}</td><td class="${cor[k] || ''}">${esc(rotSt(l))}</td></tr>`;
+  }).join('');
+  const km = comAd.reduce((t, l) => t + num(l.adiant.rota && l.adiant.rota.km), 0);
+  const agora = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const ini = diaMes(semana), fim = diaMes(somaDiasISO(semana, 4)) + '/' + semana.slice(0, 4);
+  jan.document.open();
+  jan.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>Adiantamentos Onfly - semana ${ini.replace('/', '-')} a ${fim.replace(/\//g, '-')}</title><style>
+  @page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{margin:0;font-family:Calibri,Arial,sans-serif;color:#0b1633;font-size:12px}
+  .top{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0b1633;padding-bottom:10px}.top h1{margin:0;font-size:21px}.top .s{color:#6b7690;font-size:12px;margin-top:3px}.top img{height:46px}
+  .nums{display:flex;gap:8px;margin:14px 0}.n{flex:1;border:1px solid #dfe3ea;border-radius:9px;padding:8px 10px}.n b{font-size:17px;display:block}.n span{font-size:11px;color:#6b7690}
+  table{width:100%;border-collapse:collapse}th{background:#0b1633;color:#fff;text-align:left;padding:6px 7px;font-size:11.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}td{border:1px solid #dfe3ea;padding:5px 7px;vertical-align:top}
+  tr.z td{background:#f4f6fa;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr{page-break-inside:avoid}thead{display:table-header-group}.r{text-align:right;white-space:nowrap}.b{font-weight:700}
+  .vd{color:#17803d}.am{color:#9a6b00}.vm{color:#b3261e}.cz{color:#6b7690}.alt{color:#b3261e;font-size:10.5px;font-weight:700}
+  .tot td{font-weight:700;background:#fff7e0;border-top:2px solid #0b1633;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rod{margin-top:10px;font-size:10.5px;color:#6b7690}@media screen{body{max-width:1240px;margin:24px auto;padding:0 24px 80px}}.barra{position:fixed;bottom:18px;right:18px;font-family:Arial}.barra button{font-size:14px;padding:10px 18px;border-radius:99px;border:0;background:#0b1633;box-shadow:0 6px 20px rgba(0,0,0,.25);color:#fff;cursor:pointer}
+  @media print{.barra{display:none}}</style></head><body>
+  <div class="barra"><button onclick="print()">Salvar em PDF / imprimir</button></div>
+  <div class="top"><div><h1>Adiantamentos Onfly · semana de ${ini} a ${fim}</h1><div class="s">Resumo para a diretoria · gerado em ${agora}</div></div><img src="${location.origin}/img/logo-start.png" alt="Start Química"></div>
+  <div class="nums"><div class="n"><b>${linhas.length}</b><span>técnicos na semana</span></div><div class="n"><b class="vd">${conta('aprovado')}</b><span>aprovados</span></div>
+    <div class="n"><b class="am">${conta('enviado') + conta('conferido')}</b><span>esperando aprovação</span></div><div class="n"><b>${conta('nao_precisa')}</b><span>não vão precisar</span></div>
+    <div class="n"><b>${conta('falta')}</b><span>ainda não responderam</span></div><div class="n"><b>${brl(totAprov)}</b><span>total aprovado</span></div><div class="n"><b>${brl(soma(aprov, (a) => a.comb))}</b><span>combustível aprovado (pedido)</span></div></div>
+  <table><thead><tr><th>Técnico</th><th>Conferido por</th><th>Cidades da semana</th><th class="r">Km</th><th class="r">Combustível</th><th class="r">Alimentação</th><th class="r">Hotel</th><th class="r">Outros</th><th class="r">Pedido</th><th class="r">Aprovado</th><th>Situação</th></tr></thead>
+  <tbody>${corpo}<tr class="tot"><td colspan="3">Total da semana (${comAd.length} com pedido)</td><td class="r">${Math.round(km).toLocaleString('pt-BR')}</td><td class="r">${brl(soma(comAd, (a) => a.comb))}</td><td class="r">${brl(soma(comAd, (a) => a.alim))}</td><td class="r">${brl(soma(comAd, (a) => a.hotel))}</td><td class="r">${brl(soma(comAd, (a) => a.outros))}</td><td class="r">${brl(soma(comAd, (a) => a.total))}</td><td class="r">${brl(totAprov)}</td><td></td></tr></tbody></table>
+  <div class="rod">Combustível sugerido = km ÷ ${d.km_por_litro || 9} km/L × preço do litro + 15%. "Aprovado" é o valor final (com ajuste do supervisor ou do Neidson, quando houve) mais os complementos aprovados.</div>
+  <script>document.querySelector('img').addEventListener('load',()=>setTimeout(()=>print(),300));<\/script></body></html>`);
+  jan.document.close();
+}
+
+async function telaAdmClientes() {
+  paginaInterna('', 'Base de clientes', 'Quando o técnico digita o código ou o nome do cliente, o site sugere a partir desta base. Atualize com a planilha de parceiros exportada do Sankhya.',
+    pilula('Atualizar base', { id: 'cl-atu', cls: 'escura' }), '<div class="adm-nums" id="cl-nums"><div><b>…</b><span>Carregando</span></div></div>');
+  $('#cl-atu').onclick = baseClientes;
+  try {
+    const c = await chamar('clientes/info');
+    $('#cl-nums').innerHTML = `<div><b>${Number(c.qtd || 0).toLocaleString('pt-BR')}</b><span>clientes na base</span></div><div><b>${c.em ? fmtDataHora(c.em) : '—'}</b><span>última atualização</span></div><div><b>${Number(c.extra || 0).toLocaleString('pt-BR')}</b><span>clientes novos cadastrados pelos técnicos</span></div>`;
+  } catch (e) { tratarErro(e); }
+}
+
+async function telaAdmBanco() {
+  paginaInterna('', 'Banco de dados', 'Espaço usado no banco do site (plano grátis do Cloudflare: até 500 MB por banco) e a limpeza automática dos PDFs.', '', '<div class="adm-g" id="bd"><p class="sub">Carregando…</p></div>');
+  let d; try { d = await chamar('admin/banco'); } catch (e) { return tratarErro(e); }
+  const usado = d.tamanho, pct = (b) => (usado ? Math.max(0.6, (b / d.limite) * 100) : 0);
+  const outros = usado ? Math.max(0, usado - d.pdfs.bytes) : null;
+  const u = d.limpeza.ultima;
+  $('#bd').innerHTML = `<div class="bloco adm-box"><span class="sobr">Espaço usado</span>
+      <div class="adm-big">${usado ? tamTxt(usado) : '—'} <small>de 500 MB</small></div>
+      <div class="adm-barra">${usado ? `<i style="width:${pct(d.pdfs.bytes)}%;background:var(--amarelo)"></i><i style="width:${pct(outros)}%;background:#7fa2e8"></i>` : ''}</div>
+      <div class="adm-leg"><span style="--c:var(--amarelo)">PDFs de espelho e modelo: ${tamTxt(d.pdfs.bytes)}</span><span style="--c:#7fa2e8">Pedidos e cadastros: ${tamTxt(outros)}</span>${usado ? `<span style="--c:#e3e2df">Livre: ${tamTxt(d.limite - usado)} (${Math.round((1 - usado / d.limite) * 100)}%)</span>` : ''}</div>
+      <div class="adm-tab"><div><span>Pedidos guardados</span><b>${d.pedidos.toLocaleString('pt-BR')}</b></div><div><span>PDFs guardados</span><b>${d.pdfs.n.toLocaleString('pt-BR')}</b></div>
+        <div><span>PDFs já removidos pela limpeza</span><b>${d.removidos.n.toLocaleString('pt-BR')} · ${tamTxt(d.removidos.bytes)}</b></div><div><span>Técnicos e GMs cadastrados</span><b>${d.tecnicos.toLocaleString('pt-BR')}</b></div></div>
+      ${usado ? '' : '<p class="sub" style="margin-top:.75rem">O tamanho total aparece quando o site está no Cloudflare.</p>'}</div>
+    <div class="bloco adm-box"><span class="sobr">Limpeza dos PDFs</span>
+      <div class="adm-tab"><div><span>Limpeza automática</span>${chaveLigaHTML('bd-lig', d.limpeza.ativo)}</div>
+        <div><span>Apaga o PDF de pedidos encerrados há mais de</span><b>${d.limpeza.dias} dias</b></div>
+        <div><span>Última limpeza</span><b>${u ? `${fmtDataHora(u.quando)} · ${u.n} PDF${u.n === 1 ? '' : 's'} · ${tamTxt(u.bytes)}` : 'ainda não rodou'}</b></div>
+        <div><span>Prontos para sair agora</span><b>${d.limpeza.prontos.n} PDF${d.limpeza.prontos.n === 1 ? '' : 's'} · ${tamTxt(d.limpeza.prontos.b)}</b></div>
+        <div><span>Quando roda</span><b>${d.limpeza.ativo ? 'uma vez por dia, sozinha' : 'desligada'}</b></div></div>
+      <p class="sub" style="margin-top:.9rem">Encerrado = entregue, recusado ou cancelado. O pedido continua com itens, datas, histórico e os números lidos do espelho; só o arquivo do PDF sai. O espaço liberado é reaproveitado pelos próximos PDFs.</p>
+      <div class="acoes">${d.limpeza.prontos.n ? pilula('Limpar agora', { id: 'bd-agora', cls: 'contorno' }) : ''}</div></div>`;
+  $('#bd-lig').onclick = async () => {
+    const novo = !d.limpeza.ativo;
+    if (!(await confirmar(novo ? 'Ligar a limpeza automática? Uma vez por dia, o PDF dos pedidos encerrados há mais de 12 dias é apagado. O pedido continua.' : 'Desligar a limpeza automática? Os PDFs ficam guardados até ligar de novo, e o banco vai crescendo.', { titulo: novo ? 'Ligar limpeza' : 'Desligar limpeza', ok: novo ? 'Ligar' : 'Desligar' }))) return;
+    try { await chamar('admin/limpeza', { metodo: 'POST', corpo: { ativo: novo } }); toast(novo ? 'Limpeza ligada.' : 'Limpeza desligada.', 'ok'); telaAdmBanco(); } catch (e) { tratarErro(e); }
+  };
+  const ag = $('#bd-agora');
+  if (ag) ag.onclick = async () => {
+    if (!(await confirmar(`Apagar agora o PDF de <b>${d.limpeza.prontos.n}</b> pedido(s) encerrado(s) há mais de 12 dias (${tamTxt(d.limpeza.prontos.b)})? Os pedidos continuam, mas esses PDFs não poderão mais ser abertos. Não dá para desfazer.`, { titulo: 'Limpar PDFs agora', ok: 'Apagar os PDFs', perigo: true }))) return;
+    try { const r = await chamar('admin/limpeza/agora', { metodo: 'POST' }); toast(`${r.n} PDF(s) removido(s).`, 'ok'); telaAdmBanco(); } catch (e) { tratarErro(e); }
+  };
+}
+
+async function telaUsuarios() {
+  paginaInterna('Acessos', 'Usuários', 'Equipe Institucional e administradores. A diretoria (Spini e Neidson) entra com o próprio login e senha do Monitorados.', '',
+    `<div class="bloco"><div class="topo-b"><h3>Novo usuário</h3></div>
     <form id="f-u"><div class="linha"><div><label>Nome</label><input type="text" id="u-nome" required placeholder="Ex.: José Nelson"></div>
       <div><label>Login</label><input type="text" id="u-login" required autocapitalize="none" placeholder="ex.: jose.nelson"></div></div>
     <div class="linha"><div><label>Papel</label><select id="u-papel"><option value="equipe">Equipe Institucional</option><option value="admin">Administrador</option></select></div>
@@ -1610,7 +1794,6 @@ async function telaUsuarios() {
       <div><label>Senha inicial (mín. 6)</label><div class="campo-senha"><input type="password" id="u-senha" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false"><button type="button" class="mostrar">Mostrar</button></div></div></div>
     <div class="acoes">${pilula('Criar usuário', { tipo: 'submit' })}</div></form></div>
     <div class="cartao-tab tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th></th></tr></thead><tbody id="tu"></tbody></table></div>`);
-  desenharCfgEmail(); desenharCfgRegras(); desenharCfgPush();
   // supervisor: escolhe o login de técnico dele (o adiantamento dele vai direto para o Neidson)
   $('#u-papel').addEventListener('change', async () => {
     const sel = $('#u-papel'), box = $('#u-tec-box');

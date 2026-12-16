@@ -314,7 +314,7 @@ function espelhoTecHTML(s) {
   const ct = s.contestacao;
   return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
     <div class="espelho-box">
-      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${lista[0].id}" data-nome="${esc(lista[0].nome)}">Ver</button></div>`
+      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span>${verPdfHTML(lista[0])}</div>`
         : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
       ${ct ? `<div class="aviso" style="margin-top:.75rem"><b>Você contestou:</b> ${esc(ct.texto)}<br><span class="sub">${fmtDataHora(ct.quando)} · a equipe foi avisada</span></div>` : ''}
       ${podeContestar ? `<div class="acoes" style="margin-top:.75rem"><button class="pilula contorno peq" id="contestar">${ct ? 'Contestar de novo' : 'Algo errado? Contestar o espelho'}</button></div>` : ''}
@@ -326,7 +326,7 @@ function modeloTecHTML(s) {
   if (!s.arte) return '';
   const m = (s.anexos || []).filter((x) => x.tipo === 'modelo')[0];
   return `<span class="rot-campo" style="margin-top:1.5rem">Modelo do adesivo</span>
-    <div class="espelho-box">${m ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(m.nome)}</b><small>${esc(TXT_ARTE[s.arte] || '')}</small></span><button class="pilula clara peq" data-ver-esp="${m.id}" data-nome="${esc(m.nome)}">Ver</button></div>`
+    <div class="espelho-box">${m ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(m.nome)}</b><small>${esc(TXT_ARTE[s.arte] || '')}</small></span>${verPdfHTML(m)}</div>`
       : `<p class="sub" style="margin:0">${s.arte === 'sala' ? 'O adesivo já estava na sala.' : 'A equipe ainda vai anexar o modelo. Quando anexar, ele aparece aqui para você conferir.'}</p>`}</div>`;
 }
 function ligarEspelhoTec(s, raiz) {

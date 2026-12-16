@@ -53,6 +53,12 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 - `schema.sql` cria as tabelas num banco novo. Nas atualizações, a própria API ajusta o banco sozinha ao iniciar (sem perder dados).
 - `migrations/` guarda os ajustes já aplicados, como referência.
 - As chaves das notificações (VAPID) são geradas pelo site na primeira vez e ficam no banco.
+- **Espaço**: no plano grátis do Cloudflare cada banco D1 tem até 500 MB (5 GB somando todos os bancos da conta). O que mais pesa são os PDFs de espelho e modelo, guardados dentro do banco. O tamanho aparece em **Administração > Banco de dados** (ou no Cloudflare: Storage & Databases > D1 > `amostras`).
+- **Limpeza dos PDFs**: uma vez por dia o site apaga o arquivo PDF (espelho e modelo) dos pedidos encerrados (entregues, recusados ou cancelados) há mais de 12 dias. O pedido fica inteiro (itens, datas, histórico e os números lidos do espelho); no lugar do botão "Ver" aparece "PDF removido em dd/mm". Liga e desliga em **Administração > Banco de dados**, onde também dá para limpar na hora.
+
+## Administração (só administradores)
+O menu de cima do administrador tem Solicitações, Lançar para técnico, Estoque da Sala, Adiantamentos, Histórico e **Administração**. Minha senha e Sair ficam no menu do nome (canto direito). A equipe continua com Técnicos e Exportar no menu de cima.
+Abas da Administração: **Técnicos e GMs**, **Usuários**, **Logins do app** (quem entra pelo Painel Start, o último login e quem está sem usuário de login; o número amarelo no menu conta esses), **Avisos** (e-mail, notificações, pedido repetido e brinde), **Planilhas e relatórios** (planilha de todos os pedidos e o PDF semanal dos adiantamentos, com a logo da Start), **Base de clientes** e **Banco de dados**.
 
 ## Logins
 - **Técnico/GM**: usuário e senha (os mesmos do Monitorados). Depois de 5 erros, o login trava por 15 minutos.
@@ -78,7 +84,7 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 O GM pode fazer o pedido no código de qualquer técnico ativo ("Para quem é o pedido?"). O pedido aparece na lista do técnico com **"Lançado por GM Fulano"** e segue a mesma aprovação.
 
 ## Avisos por e-mail
-Vão para institucional@startquimica.com.br (Resend): nova solicitação (técnico, quem lançou, cliente, itens em tabela, observação), aprovado, recusado, ajuste no modelo do adesivo, espelho contestado e entrega com problema. O admin liga ou desliga em **Configurações** e pode mandar um e-mail de teste.
+Vão para institucional@startquimica.com.br (Resend): nova solicitação (técnico, quem lançou, cliente, itens em tabela, observação), aprovado, recusado, ajuste no modelo do adesivo, espelho contestado e entrega com problema. O admin liga ou desliga em **Administração > Avisos** e pode mandar um e-mail de teste.
 - O remetente é `onboarding@resend.dev`. Por isso o Gmail pode esconder a logo até clicar em **"Mostrar imagens"**.
 - As notificações no celular estão prontas no código, mas em espera.
 
