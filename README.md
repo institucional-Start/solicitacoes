@@ -59,7 +59,7 @@ Depois de mudar qualquer variável: **Deployments → … → Retry deployment**
 - **Equipe e supervisores**: login próprio do painel. Supervisores dos técnicos aprovam os adiantamentos.
 - **Diretoria**: `neidson` ou `spini` com a senha do Monitorados, no mesmo formulário da equipe (site e app). Cada diretor entra com o próprio login; a antiga senha única da diretoria foi desativada.
 - **App Painel.Start**: um login só para os 3 sistemas. Tocar em **Sair** dentro das Solicitações tira a pessoa do app e dos 3 sistemas e volta ao Painel deslogado.
-- No cadastro do técnico, preencha o **Usuário do Monitorados** para o login do app ligar as contas.
+- No cadastro do técnico, o campo **Usuário de login do app** liga as contas. Com Monitorados: o mesmo usuário do Monitorados. Sem Monitorados: crie um usuário (ex.: nome.sobrenome); o técnico entra no app com ele e a senha das Solicitações, e o app abre só as Solicitações.
 
 ## Adiantamento da semana (Onfly) e rota
 - O técnico informa as cidades da semana. A **partida** vem da cidade do cadastro; se ele estiver em outra cidade, troca só para aquela semana.

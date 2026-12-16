@@ -853,7 +853,14 @@ async function rota(req, env, partes) {
     }
     // 3) técnico: confere no Monitorados
     const mo = await conferirMonitorados(env, usuario, senha);
-    if (!mo) await errado();
+    if (!mo) {
+      // técnico sem Monitorados: entra com o "usuário de login" do cadastro e a senha das Solicitações (só nas Solicitações)
+      const ts = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
+      if (!ts || !ts.pin_hash || !igual((await hashSenha(senha, ts.pin_salt)).hash, ts.pin_hash)) await errado();
+      await limparFalhas(db, chave);
+      const tk = await criarToken(env, { t: 'tec', id: ts.id, cod: ts.cod, nome: ts.nome }, HORAS_APP);
+      return json({ tipo: 'tecnico', so_solicitacoes: true, token: tk, usuario: { id: ts.id, cod: ts.cod, nome: ts.nome, gm: ts.gm, diretor: ts.diretor, papel: ts.papel || 'Técnico' } });
+    }
     await limparFalhas(db, chave);
     let t = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
     if (!t) {

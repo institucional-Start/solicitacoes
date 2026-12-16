@@ -125,7 +125,7 @@ window.addEventListener('message', async (e) => {
         localStorage.removeItem(painel ? 'tok_tec' : 'tok_painel'); localStorage.removeItem(painel ? 'tok_tec_user' : 'tok_painel_user');
         localStorage.setItem(painel ? 'tok_painel' : 'tok_tec', JSON.stringify(r.token)); localStorage.setItem(painel ? 'tok_painel_user' : 'tok_tec_user', JSON.stringify(r.usuario));
       } catch {}
-      avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: true, nome: r.usuario.quem || r.usuario.nome, entrada: painel ? 'painel' : 'tecnico', perfil: painel ? r.usuario.papel : 'tecnico' });
+      avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: true, nome: r.usuario.quem || r.usuario.nome, entrada: painel ? 'painel' : 'tecnico', perfil: painel ? r.usuario.papel : 'tecnico', so_sol: !!r.so_solicitacoes });
       location.replace(painel ? '/painel.html' : '/');
     } catch (er) { avisarApp({ tipo: 'painel:login-ok', site: 'solicitacoes', ok: false, erro: er.message }); }
   }
