@@ -1460,3 +1460,5 @@ html,body{max-width:100%;overscroll-behavior-x:none}
 .pdf-removido{font-size:.78rem;color:var(--muted);background:var(--surface);border-radius:9999px;padding:.3rem .75rem;white-space:nowrap}
 .porta-xlsx{margin-top:.8rem}
 .adm-backup{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:1.5rem}@media (max-width:900px){.adm-backup{flex-direction:column;align-items:flex-start}}
+.ad-din.trav output{display:block;padding:.8rem .9rem .8rem 2.4rem;text-align:right;border-radius:var(--r-ctrl);background:#eef1f6;border:1px dashed #c9d2e3;font-weight:700;color:var(--ink);font-size:.95rem;min-height:2.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ad-sug-comb{margin-top:.9rem}

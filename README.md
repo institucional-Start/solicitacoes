@@ -73,7 +73,8 @@ Abas da Administração: **Técnicos e GMs**, **Usuários**, **Logins do app** (
 - O técnico informa as cidades da semana. A **partida** vem da cidade do cadastro; se ele estiver em outra cidade, troca só para aquela semana.
 - A rota é calculada por cidade (HeiGIT/openrouteservice: `api.heigit.org`, até 2000 rotas por dia no plano grátis) e aparece no mapa.
 - O site sugere a **melhor ordem**. O técnico pode mudar a ordem (por urgência, por exemplo), mas precisa contar o motivo. O supervisor e o Neidson veem a marca **"rota alterada"** e a rota sugerida.
-- **Combustível sugerido** = km ÷ 9 km/L × preço do litro (o técnico informa) + 15% de margem. O técnico pode usar o sugerido ou outro valor.
+- **Preço do litro** é obrigatório para calcular a rota.
+- **Combustível sugerido** = km ÷ 9 km/L × preço do litro + 15% de margem. Aparece travado (só o resultado do cálculo). Embaixo, em **Valor que vou pedir**, o técnico coloca o que quiser (o sugerido, mais ou menos), sem precisar justificar. Sem a rota calculada, ele precisa explicar como chegou no valor.
 - Aviso na tela: deixar o tanque cheio toda sexta-feira.
 
 - **Planilha da semana (Excel)**: um técnico por linha, com os GMs dele, situação, cidades, valores pedidos e aprovados. Quem ainda não pediu vem primeiro. Baixa pelo botão **Baixar planilha da semana** em Adiantamentos, pelo atalho na tela inicial do Neidson e pela notificação de quarta às 17h (abre o botão de baixar).

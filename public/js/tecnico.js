@@ -640,10 +640,11 @@ function formAdiantTec(corpo, a) {
       ${M.rota_ativa ? `<p class="sub">O site calcula a rota da semana (ida e volta, na menor ordem) e sugere o combustível com média de ${M.km_por_litro} km/L + ${Math.round((M.margem || 0) * 100)}% de margem.</p>
         <label>Cidade de partida <span class="obrig">*</span></label><div class="ad-busca-cid"><input type="text" id="ad-part" maxlength="80" placeholder="Digite a cidade…" autocomplete="off" value="${esc(F.partida)}"><div class="ad-sug oculto" id="ad-part-sug"></div></div>
         <p class="sub" style="font-size:.82rem;margin-top:.3rem">${M.cidade_cadastro ? `A cidade do seu cadastro é <b>${esc(M.cidade_cadastro)}</b>. Se nesta semana você sair de outra cidade, troque aqui (vale só para esta semana).` : 'Digite a cidade de onde você sai nesta semana.'}</p>
-        <div class="ad-lin"><span>Preço do litro<small>o que você está pagando</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
+        <div class="ad-lin"><span>Preço do litro <span class="obrig">*</span><small>obrigatório para calcular a rota</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
         <button type="button" class="pilula escura peq" id="ad-calc">Calcular rota</button>
         <div id="ad-rota"></div>` : ''}
-      ${linhaV('comb', 'Combustível da semana')}
+      ${M.rota_ativa ? `<div class="ad-lin ad-sug-comb"><span>Combustível sugerido<small id="ad-sugc-d">resultado do cálculo da rota</small></span><div class="ad-din trav"><i>R$</i><output id="ad-sugc">—</output></div></div>
+      ${linhaV('comb', 'Valor que vou pedir', 'pode ser o sugerido, mais ou menos')}` : linhaV('comb', 'Combustível da semana')}
       <div class="ad-just oculto" id="ad-cj"><label id="ad-cj-l">Por que o valor é diferente do estimado? <span class="obrig">*</span></label><textarea id="ad-cj-t" rows="2" maxlength="300" placeholder="Ex.: vou ficar rodando dentro de Londrina nos dias de visita">${esc(F.combJust)}</textarea></div></div>
     <label>Observação (opcional)</label><textarea id="ad-obs" rows="2" maxlength="300" placeholder="Ex.: treinamento no cliente X na quinta">${esc(F.obs)}</textarea>
     <div class="ad-tot"><span><small>Total do adiantamento</small><span id="ad-tot-d"></span></span><b id="ad-tot">R$ 0,00</b></div>
@@ -664,9 +665,10 @@ function formAdiantTec(corpo, a) {
     $('#ad-tot-d', corpo).textContent = `RDV ${reais(rdv)} + combustível ${reais(v('comb'))}`;
     $('#ad-just', corpo).classList.toggle('oculto', !(v('outros') > 0));
     if (M.rota_ativa) {
-      const calc = combCalc(), dif = v('comb') > 0 && (calc == null || Math.abs(v('comb') - calc) >= 1);
-      $('#ad-cj', corpo).classList.toggle('oculto', !dif);
-      $('#ad-cj-l', corpo).innerHTML = (calc == null ? 'Sem a rota calculada: como chegou no valor do combustível?' : `O sugerido é ${reais(calc)}. Por que o seu valor é diferente?`) + ' <span class="obrig">*</span>';
+      const calc = combCalc(), semRota = v('comb') > 0 && calc == null;
+      const sc = $('#ad-sugc', corpo); if (sc) { sc.textContent = calc == null ? '—' : fmt(calc); $('#ad-sugc-d', corpo).textContent = calc != null ? 'resultado do cálculo da rota' : lerReais(F.preco) > 0 ? 'toque em Calcular rota' : 'informe o preço do litro e calcule a rota'; }
+      $('#ad-cj', corpo).classList.toggle('oculto', !semRota);
+      $('#ad-cj-l', corpo).innerHTML = 'Sem a rota calculada: como chegou no valor do combustível? <span class="obrig">*</span>';
     }
   };
   // combustível estimado: km da rota ÷ 9 km/L × preço do litro
@@ -678,6 +680,7 @@ function formAdiantTec(corpo, a) {
   const calcular = async (ordem, b) => {
     if (!F.cids.length) return toast('Marque as cidades da semana primeiro.', 'erro');
     if (!String(F.partida || '').trim()) { $('#ad-part', corpo).focus(); return toast('Informe a cidade de partida.', 'erro'); }
+    if (!(lerReais(F.preco) > 0)) { const pi = $('#ad-preco', corpo); pi.classList.add('erro'); pi.focus(); return toast('Informe o preço do litro antes de calcular a rota.', 'erro'); }
     const t0 = b ? b.textContent : ''; if (b) { b.disabled = true; b.textContent = 'Calculando…'; }
     try {
       const antes = combCalc();
@@ -749,7 +752,7 @@ function formAdiantTec(corpo, a) {
   campoCliente($('#ad-cli', corpo), F.cli, (c) => { F.cli = c; });
   if (M.rota_ativa) {
     $('#ad-cj-t', corpo).oninput = (e) => { F.combJust = e.target.value; e.target.classList.remove('erro'); };
-    $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; desenharRotaCalc(); };
+    $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; e.target.classList.remove('erro'); desenharRotaCalc(); };
     $('#ad-preco', corpo).onblur = (e) => { const n = lerReais(e.target.value); if (e.target.value && Number.isFinite(n)) e.target.value = fmt(n); };
     // cidade de partida: a do cadastro já vem preenchida; pode trocar só nesta semana (sugestões do IBGE)
     const pSug = $('#ad-part-sug', corpo), pIn = $('#ad-part', corpo);
@@ -775,7 +778,7 @@ function formAdiantTec(corpo, a) {
     const calc = M.rota_ativa ? combCalc() : null;
     if (M.rota_ativa && F.rota && !rotaOk() && n.comb > 0) return toast('As cidades mudaram: calcule a rota de novo.', 'erro');
     if (M.rota_ativa && F.rota && n.comb > 0 && !(lerReais(F.preco) > 0)) { $('#ad-preco', corpo).focus(); return toast('Informe o preço do litro.', 'erro'); }
-    if (M.rota_ativa && n.comb > 0 && (calc == null || Math.abs(n.comb - calc) >= 1) && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
+    if (M.rota_ativa && n.comb > 0 && calc == null && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
     if (M.rota_ativa && F.ordemEdit) return toast('Toque em "Recalcular com esta ordem" (ou em Cancelar) antes de enviar.', 'erro');
     if (M.rota_ativa && rotaOk() && alterada() && !F.ordemJust.trim()) { const t = $('#ad-oj', corpo); if (t) { t.classList.add('erro'); t.focus(); } return toast('Você mudou a ordem da rota: conte o motivo.', 'erro'); }
     if (!(n.alim + n.hotel + n.outros + n.comb > 0)) return toast('Preencha os valores (ou toque em "Não vou precisar nesta semana").', 'erro');

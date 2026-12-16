@@ -1324,8 +1324,8 @@ async function rota(req, env, partes) {
     if (preco != null && (preco < 2 || preco > 20)) falha('Confira o preço do litro do combustível.');
     const combCalc = rota && preco > 0 ? combSugerido(rota.km, preco) : null;
     const combJust = txt(corpo.comb_just, 300);
-    if (env.ORS_KEY && comb > 0 && (combCalc == null || Math.abs(comb - combCalc) >= 1) && !combJust)
-      falha(combCalc == null ? 'Calcule a rota para estimar o combustível, ou explique como chegou no valor.' : `O combustível sugerido pela rota é ${brl(combCalc)}. Como você mudou o valor, conte o motivo.`);
+    // com a rota calculada o técnico pede o valor que quiser (o sugerido fica registrado ao lado); sem a rota, explica como chegou no valor
+    if (env.ORS_KEY && comb > 0 && combCalc == null && !combJust) falha('Calcule a rota para ver o combustível sugerido, ou explique como chegou no valor.');
     const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
     if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
     const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
