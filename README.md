@@ -75,6 +75,7 @@ Abas da Administração: **Técnicos e GMs**, **Usuários**, **Logins do app** (
 - Aviso na tela: deixar o tanque cheio toda sexta-feira.
 
 - **Planilha da semana (Excel)**: um técnico por linha, com os GMs dele, situação, cidades, valores pedidos e aprovados. Quem ainda não pediu vem primeiro. Baixa pelo botão **Baixar planilha da semana** em Adiantamentos, pelo atalho na tela inicial do Neidson e pela notificação de quarta às 17h (abre o botão de baixar).
+- **Usuário de login do app**: preenchido uma vez para todos os técnicos com o mesmo usuário do Monitorados (ex.: `charliton.gomes`). Só o usuário fica no site; a senha continua sendo a do Monitorados. GMs não precisam (entram pelas Solicitações).
 - **GMs de cada técnico**: ficam no campo GM do cadastro do técnico (ex.: `AGUIMAR SANT (5099); MARCELO CELESTINO (8726)`). Foram carregados uma vez da planilha de referência da equipe Spini (nov/2026); depois disso a equipe muda pelo cadastro.
 
 ## Estoque da Sala

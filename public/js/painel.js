@@ -1653,6 +1653,7 @@ const chaveLigaHTML = (id, ligado) => `<button type="button" class="chave-liga $
 // situação de cada técnico no login pelo app Painel Start
 function situacaoLogin(t) {
   if (!t.ativo) return ['inativo', 'Inativo (não entra)', 'cz'];
+  if (!t.usuario && t.papel === 'GM') return ['gm', 'GM: entra pelas Solicitações', 'cz'];
   if (!t.usuario) return ['pend', 'Falta o usuário de login', 'am'];
   if (t.app_via === 'mon') return ['ok', 'Entra nos 3 sistemas', 'ok'];
   if (t.app_via === 'sol') return ['sol', 'Só nas Solicitações', 'az'];

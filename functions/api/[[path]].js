@@ -254,12 +254,6 @@ async function garantirEsquema(db) {
   // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_11'").first())) await carregarGmsRef(db);
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12'").first())) {
-    await carregarGmsRef(db, GMS_REF_2, 'gms_ref_2026_12');
-    // Emerson Pontes saiu da empresa: fica inativo (não entra mais; o histórico continua)
-    await db.prepare("UPDATE tecnicos SET ativo=0 WHERE nome='EMERSON PONTES'").run();
-  }
   // limpeza dos PDFs: o arquivo sai, a linha do anexo fica (com a data em que saiu)
   if (!ac.includes('removido_em')) await db.prepare('ALTER TABLE anexos ADD COLUMN removido_em TEXT').run();
   // último login pelo app Painel Start (para a tela "Logins do app" da Administração)
@@ -315,6 +309,14 @@ async function garantirEsquema(db) {
   }
   // Spini e Neidson têm o mesmo poder: nenhum pedido fica preso a um diretor só
   await db.prepare('UPDATE solicitacoes SET diretor=NULL WHERE diretor IS NOT NULL').run();
+  // cargas únicas de dados (depois de todas as colunas existirem)
+  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_11'").first())) await carregarGmsRef(db);
+  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='usuarios_app_2026_12'").first())) await carregarUsuariosApp(db);
+  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12'").first())) {
+    await carregarGmsRef(db, GMS_REF_2, 'gms_ref_2026_12');
+    // Emerson Pontes saiu da empresa: fica inativo (não entra mais; o histórico continua)
+    await db.prepare("UPDATE tecnicos SET ativo=0 WHERE nome='EMERSON PONTES'").run();
+  }
   esquemaOk = true;
 }
 // regra de envio: caixa fechada OU item de 10L ou mais => CIF; o resto (avulso) => FOLDER
@@ -699,6 +701,57 @@ const GMS_REF_2 = [
   [13985, 'RAFAEL FERREIRA', 'ANDRE REMIGIO (10178)'],
   [19657, 'ROGERIO DE CAMARGO FLORENCIO', 'MARCO AUREL (16392)'],
 ];
+// usuários de login do app (os mesmos do Monitorados), carga única. Só o usuário: a senha continua sendo a do Monitorados.
+const USUARIOS_APP = [
+  [17316, 'CAUA HENRIQUE OLIVEIRA DE SOUSA', 'caua.sousa'],
+  [7175, 'CHARLITON RODRIGUES GOMES', 'charliton.gomes'],
+  [null, 'DANILLO DE ARAUJO E LIMA', 'danillo.lima'],
+  [16780, 'ELIEBERTH MENDES DA SILVA', 'elieberth.silva'],
+  [16934, 'ERICK FONSECA', 'erick.santos'],
+  [19386, 'GABRIEL VINICIUS MIZAEL DE OLIVEIRA', 'gabriel.oliveira'],
+  [10969, 'GEFERSON SILVESTRE DAVI', 'geferson.davi'],
+  [14264, 'GILBERTO JOSE DE SOUZA PINTO', 'gilberto.pinto'],
+  [17040, 'HIURY DE DEUS PEREIRA', 'hiury.pereira'],
+  [17933, 'IDEUMAR MAGELA DOS SANTOS SOARES', 'ideumar.soares'],
+  [2227, 'JAIME PEREIRA', 'jaime.bernardo'],
+  [5696, 'JOAO ARTHUR SOUZA COUTO', 'joao.couto'],
+  [null, 'JOAO PAULO DOS REIS BARROS', 'joao.barros'],
+  [3577, 'JOSIMAR GOMES OLIVEIRA', 'josimar.oliveira'],
+  [4071, 'KENEDY ARAUJO DE SOUSA', 'kenedy.sousa'],
+  [1515, 'LEANDERSON', 'leanderson.silva'],
+  [7772, 'LEONARDO DA SILVA OLIVEIRA', 'leonardo.oliveira'],
+  [11242, 'MARCIO ALEXANDRO VOLMAM DA SILVA', 'marcio.silva'],
+  [4989, 'MARCIO WILLIAM MICHALISKI', 'marcio.michaliski'],
+  [4795, 'MATEUS BONFIM SANTOS DA SILVA', 'mateus.silva'],
+  [8352, 'OSVLANDO FREITAS DE CASTRO', 'osvlando.castro'],
+  [3021, 'PAULO SERGIO DOS SANTOS', 'paulo.santos'],
+  [15044, 'PAULO VICTOR CARVALHO DE SOUZA', 'paulo.carvalho'],
+  [null, 'RENE FERNANDES COSTA', 'rene.costa'],
+  [6580, 'ROBSON DAVEL ALONSO', 'robson.alonso'],
+  [3515, 'RONIERISSON FERREIRA REIS', 'ronierisson.reis'],
+  [2995, 'VAGNER CLEITON DA SILVA', 'vagner.silva'],
+  [5656, 'VANDERLEI JUNIOR EUGENIO', 'vanderlei.eugenio'],
+  [10521, 'WESLEY JUNIOR FREITAS SILVA', 'wesley.silva'],
+  [11138, 'WESLEY SANTOS SOARES', 'wesley.soares'],
+  [5352, 'WEVERTON MENDES DE ANDRADE FERREIRA', 'weverton.ferreira'],
+  [16842, 'ESTEVAO VIANA FARIA', 'estevao.faria'],
+  [10178, 'EVERTON CESAR CHAVES', 'everton.cesar'],
+  [13985, 'RAFAEL FERREIRA', 'rafael.ferreira'],
+  [16933, 'LEONARDO VIEIRA MATA DE SOUZA', 'leonardo.vieira'],
+  [19657, 'ROGERIO DE CAMARGO FLORENCIO', 'rogerio.florencio'],
+  [1527, 'WESLEY PEREIRA DA SILVA', 'wesley.pereira'], // supervisor (gestor no Monitorados)
+];
+async function carregarUsuariosApp(db) {
+  const tecs = (await db.prepare("SELECT id, cod, nome, usuario FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
+  const usados = new Set(tecs.map((t) => t.usuario).filter(Boolean)), ups = [];
+  for (const [cod, nome, usuario] of USUARIOS_APP) {
+    const t = (cod && tecs.find((x) => x.cod === cod)) || tecs.find((x) => normNome(x.nome) === normNome(nome));
+    if (!t || t.usuario || usados.has(usuario)) continue; // não troca usuário já preenchido nem repete usuário
+    usados.add(usuario); ups.push(db.prepare("UPDATE tecnicos SET usuario=? WHERE id=? AND (usuario IS NULL OR usuario='')").bind(usuario, t.id));
+  }
+  ups.push(db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('usuarios_app_2026_12', ?)").bind(String(ups.length)));
+  await db.batch(ups);
+}
 async function carregarGmsRef(db, lista = GMS_REF, chave = 'gms_ref_2026_11') {
   const tecs = (await db.prepare("SELECT id, cod, nome FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
   const ups = [];
@@ -1080,7 +1133,7 @@ async function rota(req, env, partes) {
   // ---------- Administração (só administradores) ----------
   if (r0 === 'admin' && r1 === 'resumo' && m === 'GET') {
     exigir(user, 'admin');
-    const r = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND (usuario IS NULL OR usuario='')").first();
+    const r = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' AND (usuario IS NULL OR usuario='')").first();
     return json({ logins_pend: r.n });
   }
   if (r0 === 'admin' && r1 === 'banco' && m === 'GET') {
