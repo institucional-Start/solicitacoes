@@ -1462,3 +1462,37 @@ html,body{max-width:100%;overscroll-behavior-x:none}
 .adm-backup{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:1.5rem}@media (max-width:900px){.adm-backup{flex-direction:column;align-items:flex-start}}
 .ad-din.trav output{display:block;padding:.8rem .9rem .8rem 2.4rem;text-align:right;border-radius:var(--r-ctrl);background:#eef1f6;border:1px dashed #c9d2e3;font-weight:700;color:var(--ink);font-size:.95rem;min-height:2.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ad-sug-comb{margin-top:.9rem}
+/* decisão do adiantamento: as 4 opções em grade (no celular, 2 por linha, sem estourar a caixa) */
+.ad-acao #ad-modo{display:grid;grid-template-columns:repeat(4,1fr);gap:.35rem;width:100%;border-radius:1rem;padding:.3rem}
+.ad-acao #ad-modo button{font-size:.85rem;padding:.65rem .5rem;border-radius:.8rem;white-space:nowrap;text-align:center;line-height:1.2}
+@media (max-width:640px){.ad-acao #ad-modo{grid-template-columns:1fr 1fr}.ad-acao #ad-modo button{font-size:.9rem;padding:.75rem .4rem}}
+.ad-acao #ad-campos{margin-top:.6rem}
+.ad-acao .acoes .pilula{width:100%;justify-content:center}
+@media (min-width:641px){.ad-acao .acoes .pilula{width:auto}}
+@media (max-width:640px){.ad-acao .linha>div{flex:1 1 100%!important}}
+/* janelas no celular: nunca deslizam para os lados (só rolam para baixo) */
+.fundo-modal{overflow-x:hidden}
+.modal{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom}
+.modal-corpo{min-width:0;overflow-wrap:anywhere}
+.modal-corpo img,.modal-corpo .mapa-rota,.modal-corpo .chips{max-width:100%}
+/* Adiantamentos: planilha ao lado da semana + bloco "Pendentes de aprovação" no topo */
+.ad-topo-d{display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.ad-xlsx{display:flex;align-items:center;gap:.7rem;border:2px solid var(--ink);border-radius:1rem;padding:.55rem .9rem;background:#fff;cursor:pointer;text-align:left;font:inherit;color:var(--ink)}
+.ad-xlsx:hover{background:var(--surface)}
+.ad-xlsx .ic{width:2.2rem;height:2.2rem;border-radius:.6rem;background:#1e8a50;color:#fff;font-weight:800;font-size:.72rem;display:grid;place-items:center;flex:none}
+.ad-xlsx b{display:block;font-size:.92rem}.ad-xlsx small{font-size:.75rem;color:var(--muted)}
+.ad-pend{border:2px solid var(--amarelo);background:#fffbea;border-radius:1.5rem;padding:1.2rem 1.3rem;margin-bottom:2rem}
+.ad-pend.vazio{display:flex;flex-direction:column;gap:.15rem;border-style:dashed;background:#fff;padding:1rem 1.3rem}.ad-pend.vazio span{font-size:.85rem;color:var(--muted)}
+.ad-pend-cab{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:.8rem}
+.ad-pend-cab h2{font-size:1.4rem;font-weight:600;display:flex;align-items:center;gap:.6rem}
+.ad-pend-cab h2 .cont{background:var(--amarelo);border-radius:9999px;font-size:.85rem;padding:.1rem .65rem}
+.ad-pend-tot{display:flex;align-items:center;gap:.8rem;font-size:.9rem}
+.ad-pc{background:#fff;border:1px solid var(--line);border-radius:1.1rem;padding:.9rem 1.1rem;display:grid;grid-template-columns:15rem 1fr auto;gap:1.1rem;align-items:center;margin-top:.6rem;cursor:pointer}
+.ad-pc .t b{display:block;font-size:.98rem}.ad-pc .t small{font-size:.78rem;color:var(--muted)}
+.ad-pc .c{font-size:.84rem;color:#444;margin-bottom:.35rem}
+.ad-pc .v{display:flex;gap:1.2rem;flex-wrap:wrap}.ad-pc .v div{display:flex;flex-direction:column}.ad-pc .v span{font-size:.72rem;color:var(--muted)}.ad-pc .v b{font-size:.98rem}.ad-pc .v small{font-size:.7rem;color:var(--muted)}
+.ad-pc .v .tot b{font-size:1.1rem}
+.ad-pc .b{display:flex;gap:.4rem;flex-wrap:wrap;justify-content:flex-end}
+.ad-sec-tit{font-size:1.3rem;font-weight:600;margin:0 0 .8rem}
+@media (max-width:1100px){.ad-pc{grid-template-columns:1fr}.ad-pc .b{justify-content:flex-start}}
+@media (max-width:640px){.ad-pend{padding:1rem;border-radius:1.2rem}.ad-pc .b{display:grid;grid-template-columns:1fr 1fr}.ad-pc .b .pilula{justify-content:center}.ad-xlsx{width:100%}.ad-topo-d{justify-content:flex-start;width:100%}}

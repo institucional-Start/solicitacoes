@@ -237,7 +237,7 @@ async function telaInicio() {
   $('#trocar-pin').onclick = trocarPin;
   $('#meu-hist').onclick = meuHistorico;
   $('#meu-hist-topo').onclick = meuHistorico;
-  if (!ehGM()) { $('#ir-adiant').onclick = telaAdiantTec; avisoAdiantInicio(); }
+  if (!ehGM()) { $('#ir-adiant').onclick = () => telaAdiantTec(); avisoAdiantInicio(); }
   montarCartaoApp($('#cartao-app'), (c, o = {}) => api(c, { ...o, token }));
   ligarApp((c, o = {}) => api(c, { ...o, token }), eu && eu.nome);
   // tocou numa notificação: abre a tela certa
@@ -478,14 +478,14 @@ async function avisoAdiantInicio() {
   const M = ADM, a = M.atual, sem = diaMes(M.semana), pz = diaMes(M.prazo);
   if (sub) sub.textContent = !a ? `Semana de ${sem} · falta enviar` : a.status === 'nao_precisa' ? `Semana de ${sem} · não vai precisar` : `Semana de ${sem} · ${ST_AD[a.status][0].replace(/^\S+/, (w) => w.toLowerCase())}${a.status === 'aprovado' ? ' ' + reais(a.valor_final) : ''}`;
   let h = '';
-  if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>O supervisor devolveu o seu adiantamento da semana de ${sem}</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
+  if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>Seu adiantamento da semana de ${sem} voltou para corrigir</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
   else if (!a) {
     const d = diasEntre(M.hoje, M.prazo);
     h = d > 0 ? `<div class="alerta-ad am">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`}</div><h3>Envie seu adiantamento da semana de ${sem}</h3><p>O prazo é <b>quarta, ${pz}</b>.</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`
       : `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 0 ? 'Prazo é hoje' : 'Prazo encerrado'}</div><h3>Seu adiantamento da semana de ${sem} ainda não foi enviado</h3><p>${d === 0 ? `Envie até o fim do dia de hoje, <b>quarta ${pz}</b>. Depois disso o pedido entra como <b>fora do prazo</b>.` : `O prazo era <b>quarta, ${pz}</b>. Envie o quanto antes: o pedido entra como <b>fora do prazo</b>.`}</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`;
   }
   box.innerHTML = h;
-  const b = $('[data-ad-ir]', box); if (b) b.onclick = telaAdiantTec;
+  const b = $('[data-ad-ir]', box); if (b) b.onclick = () => telaAdiantTec();
   // supervisor: a terceira porta abre o painel do supervisor com o mesmo login
   if (M.direto && !$('#ir-sup')) {
     $('.portas').insertAdjacentHTML('beforeend', `<button class="porta sup" id="ir-sup"><span class="ic">${ICONE_EQUIPE}</span><span class="tx"><b>Painel do supervisor</b><small>Aprovar os adiantamentos da equipe e acompanhar os pedidos</small></span><span class="seta">${ICONES.seta}</span></button>`);
@@ -532,7 +532,8 @@ async function telaAdiantTec(editar) {
   // pedido já enviado: mostra a situação
   const st = a.status;
   const cab = { enviado: ['Enviado', 'Aguardando aprovação do supervisor ou do Neidson. Você ainda pode alterar até alguém aprovar.'], conferido: ['Enviado', 'Aguardando aprovação.'],
-    aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.`], recusado: ['Recusado', esc(a.dir_obs || '')],
+    aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.${a.dir_por ? ` Aprovado por ${esc(nomeCurto(a.dir_por))}.` : ''}${ajustado(a) && (a.dir_obs || a.sup_obs) ? `<br>Motivo do ajuste: ${esc(a.dir_obs || a.sup_obs)}` : ''}`],
+    recusado: ['Recusado', `${esc(a.dir_obs || '')}${a.dir_por ? ` <span class="sub">(${esc(nomeCurto(a.dir_por))})</span>` : ''}`],
     nao_precisa: ['Você não vai precisar nesta semana', `${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}`] }[st];
   corpo.innerHTML = `<div class="ad-status ${ST_AD[st][1]}"><b>${cab[0]}</b><p>${cab[1]}</p></div>
     ${a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}

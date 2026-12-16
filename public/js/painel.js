@@ -407,7 +407,6 @@ async function telaVisao() {
   ligar();
   if ($('#porta-am')) $('#porta-am').onclick = () => { filtroVG = apr ? 'aprovar' : 'andamento'; desenharGradeVG(); irParaGrade(); };
   if ($('#porta-ad')) $('#porta-ad').onclick = () => irPara('adiant');
-  if ($('#porta-xlsx')) $('#porta-xlsx').onclick = () => baixarPlanilhaAdiant(contAdiant.semana || '');
   if (ehDiretor() && eu.quem) montarCartaoApp($('#cartao-app'), chamar);
   $$('[data-exportar]').forEach((b) => (b.onclick = exportar));
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
@@ -431,7 +430,7 @@ function portasDiretoriaHTML(apr, and) {
       <span class="num"><b class="tab">${ad}</b><span>${ehNeidson() ? (ad === 1 ? 'adiantamento esperando sua aprovação' : 'adiantamentos esperando sua aprovação') : (ad === 1 ? 'adiantamento esperando o Neidson' : 'adiantamentos esperando o Neidson')}</span></span>
       ${cp ? `<span class="pdir-comp">+ ${cp} ${cp === 1 ? 'complemento' : 'complementos'} ${ehNeidson() ? 'para aprovar' : 'esperando o Neidson'} · ${reais(c.comp_valor)}</span>` : ''}
       <span class="rod">${ad ? `${reais(c.valor_aprovar)} para aprovar · ` : ''}semana de ${diaMes(c.semana || '')}: ${c.aprovados || 0} aprovados${c.faltam ? ` · ${c.faltam} sem resposta` : ''}<span class="seta">${ICONES.seta}</span></span></button>
-  </div>${ehNeidson() ? `<div class="porta-xlsx" data-r style="--d:450ms"><button type="button" class="pilula contorno peq" id="porta-xlsx">Baixar a planilha dos adiantamentos da semana de ${diaMes(c.semana || '')}</button></div>` : ''}`;
+  </div>`;
 }
 const ICONE_AMOSTRA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3h6M10 3v4.5L5.5 17a2.5 2.5 0 0 0 2.2 3.7h8.6a2.5 2.5 0 0 0 2.2-3.7L14 7.5V3"/><path d="M7.5 14h9"/></svg>';
 const ICONE_DINHEIRO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>';
@@ -983,17 +982,18 @@ const FILTROS_AD = [['', 'Todos'], ['falta', 'Faltam responder'], ['aguardando',
 async function telaAdiantPainel(semana) {
   if (ehDiretor() && !eu.quem) return sair();
   if (semana) semAdiant = semana;
-  const sub = ehSup() || ehNeidson() ? 'Assim que o técnico envia, você e ' + (ehSup() ? 'o Neidson' : 'o supervisor') + ' podem decidir: quem ver primeiro aprova, ajusta o valor (com motivo), devolve para corrigir ou recusa.' + (ehSup() ? ' O adiantamento de supervisor só o Neidson decide.' : '')
+  const sub = ehSup() || ehNeidson() ? 'No topo ficam os pedidos pendentes de aprovação. Você e ' + (ehSup() ? 'o Neidson' : 'o supervisor') + ' podem decidir: quem ver primeiro aprova, ajusta, devolve ou recusa.' + (ehSup() ? ' O adiantamento de supervisor só o Neidson decide.' : '')
     : ehDiretor() ? 'Acompanhamento dos adiantamentos da semana. Quem aprova é o supervisor ou o Neidson.'
     : 'Os técnicos pedem só pelo site. Aqui vocês acompanham quem falta, copiam a mensagem de cobrança e marcam férias ou atestado.';
-  paginaInterna('Adiantamento Onfly', 'Adiantamentos', sub, `<div class="ad-sem" id="ad-sem"></div>${pilula('Baixar planilha da semana', { id: 'ad-xlsx', cls: 'escura', seta: 'baixo' })}`,
-    `<div class="ad-kp" id="ad-kp"></div><div class="chips" id="ad-filtros" style="margin:1.25rem 0 1rem"></div>
+  paginaInterna('Adiantamento Onfly', 'Adiantamentos', sub, `<div class="ad-topo-d"><div class="ad-sem" id="ad-sem"></div>
+      <button type="button" class="ad-xlsx" id="ad-xlsx"><span class="ic">XLS</span><span><b>Baixar planilha da semana</b><small>quem pediu, valores e quem falta</small></span></button></div>`,
+    `<div id="ad-pend"></div>${d0ap() ? '<h2 class="ad-sec-tit">Acompanhamento da semana</h2>' : ''}<div class="ad-kp" id="ad-kp"></div><div class="chips" id="ad-filtros" style="margin:1.25rem 0 1rem"></div>
     <input type="search" id="ad-busca" placeholder="Buscar técnico ou cidade…" style="border-radius:9999px;max-width:24rem;margin-bottom:1rem">
-    <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-graf" class="graf-bloco"></div><div id="ad-barra"></div>`);
+    <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-graf" class="graf-bloco"></div>`);
   $('#ad-busca').oninput = desenharAdiant;
   $('#ad-xlsx').onclick = () => baixarPlanilhaAdiant(semAdiant);
   graficoSemanas($('#ad-graf'));
-  if (!filtroAd) filtroAd = ehSup() ? 'aguardando' : ehNeidson() ? (!contAdiant.aprovar && contAdiant.comp_aprovar ? 'comp' : 'aguardando') : '';
+  if (!filtroAd && ehNeidson() && !contAdiant.aprovar && contAdiant.comp_aprovar) filtroAd = 'comp'; // os pendentes de aprovação ficam no bloco de cima
   await recarregarAdiant();
 }
 // planilha da semana (Excel): quem ainda não pediu aparece primeiro
@@ -1017,6 +1017,7 @@ async function recarregarAdiant() {
   try { dadosAd = await chamar('adiant/semana' + (semAdiant ? '?semana=' + semAdiant : '')); semAdiant = dadosAd.semana; desenharAdiant(); atualizarContMenu(); }
   catch (e) { tratarErro(e); }
 }
+const d0ap = () => ehSup() || ehNeidson();
 // quem decide: o supervisor ou o Neidson (quem ver primeiro). O adiantamento de supervisor só o Neidson decide.
 function podeDecidir(l) {
   const d = dadosAd, a = l && l.adiant;
@@ -1056,7 +1057,7 @@ function desenharAdiant() {
   const dif = (l) => { const a = l.adiant; if (!a || a.status === 'nao_precisa' || l.anterior == null) return ''; const v = a.valor_final, p = l.anterior; if (!p) return ''; const x = Math.round(((v - p) / p) * 100); return x ? `<span class="ad-dif ${x > 0 ? 'mais' : 'menos'}">${x > 0 ? '+' : ''}${x}%</span>` : '<span class="ad-dif">=</span>'; };
   const acoes = (l) => {
     const a = l.adiant;
-    if (podeDecidir(l)) return `<button class="pilula verde peq" data-ac="aprovar" data-id="${a.id}">✓ Aprovar</button><button class="pilula clara peq" data-abre="${l.tecnico.id}">Ajustar / devolver</button><button class="pilula contorno peq" data-abre="${l.tecnico.id}" data-foco="recusar">Recusar</button>`;
+    if (podeDecidir(l)) return '<span class="sub">no topo, em Pendentes</span>';
     if (d.pode.aprovar && st(l) === 'aguardando') return '<span class="sub">O Neidson aprova (adiantamento de supervisor)</span>';
     if (d.pode.marcar && (!a || a.status === 'devolvido') && d.semana >= d.alvo) return `${!a ? `<button class="pilula clara peq" data-cob="${l.tecnico.id}">Copiar cobrança</button>` : ''}<button class="pilula contorno peq" data-nao="${l.tecnico.id}">Férias/atestado</button>`;
     return '';
@@ -1073,12 +1074,30 @@ function desenharAdiant() {
         <span class="s">${stAdHTML(a)}${cps(l).length ? `<span class="tag-comp ${cpPend(l) ? 'pend' : ''}">${cpPend(l) ? `${cpPend(l)} complemento para aprovar` : `+ ${cps(l).length === 1 ? 'complemento' : cps(l).length + ' complementos'}`}</span>` : ''}</span>
         <span class="a">${acoes(l)}</span></div>`; }).join('')
     : '<p class="sub" style="padding:1rem 0">Nenhum técnico nesta situação.</p>';
-  // barra de ação em lote: aprovar de uma vez os que estão aguardando (o que esta pessoa pode aprovar)
-  const nApr = L.filter(podeDecidir).length, vApr = soma(podeDecidir);
-  $('#ad-barra').innerHTML = nApr ? `<div class="ad-barra"><span><b>${nApr}</b> ${nApr === 1 ? 'pedido aguardando' : 'pedidos aguardando'} aprovação · ${reais(vApr)}</span><button class="pilula amarela" id="ad-lote">✓ Aprovar todos</button></div>` : '';
+  // no topo: os pedidos pendentes de aprovação (o que esta pessoa pode decidir), cada um com os botões
+  const pend = L.filter(podeDecidir).sort((x, y) => String(x.adiant.enviado_em || '').localeCompare(String(y.adiant.enviado_em || ''))), vApr = soma(podeDecidir);
+  const boxP = $('#ad-pend');
+  if (boxP) boxP.innerHTML = !d.pode.aprovar ? '' : !pend.length ? '<div class="ad-pend vazio"><b>Nada pendente de aprovação</b><span>Quando um técnico enviar, o pedido aparece aqui.</span></div>'
+    : `<section class="ad-pend"><div class="ad-pend-cab"><h2>Pendentes de aprovação <span class="cont">${pend.length}</span></h2>
+        <div class="ad-pend-tot"><span>Total ${reais(vApr)}</span>${pend.length > 1 ? '<button class="pilula amarela peq" id="ad-lote">✓ Aprovar todos</button>' : ''}</div></div>
+      ${pend.map((l) => { const a = l.adiant, t = l.tecnico, rdv = (a.alim || 0) + (a.hotel || 0) + (a.outros || 0);
+        return `<article class="ad-pc" data-pc="${t.id}">
+          <div class="t"><b>${esc(t.nome)}</b><small>${esc([t.cidade, a.enviado_em ? 'enviado ' + fmtDataHora(a.enviado_em) : ''].filter(Boolean).join(' · '))}${a.fora_prazo ? ' · <span class="tag-rota-alt">fora do prazo</span>' : ''}</small></div>
+          <div class="m"><div class="c">${esc((a.cidades || []).join(', ')) || '—'}${a.rota && a.rota.alterada ? ' <span class="tag-rota-alt">rota alterada</span>' : ''}</div>
+            <div class="v"><div><span>RDV</span><b>${reaisCurto(rdv)}</b></div><div><span>Combustível</span><b>${reaisCurto(a.comb)}</b>${a.comb_calc != null ? `<small>sug. ${reaisCurto(a.comb_calc)}</small>` : ''}</div>
+              <div><span>Sem. passada</span><b>${l.anterior != null ? reaisCurto(l.anterior) : '—'}</b></div><div class="tot"><span>Total</span><b>${reais(a.total)}</b></div></div></div>
+          <div class="b"><button class="pilula verde peq" data-pa="aprovar" data-id="${a.id}">✓ Aprovar</button><button class="pilula contorno peq" data-pf="aj" data-t="${t.id}">Ajustar</button><button class="pilula contorno peq" data-pf="devolver" data-t="${t.id}">Devolver</button><button class="pilula contorno peq" data-pf="recusar" data-t="${t.id}">Recusar</button></div>
+        </article>`; }).join('')}</section>`;
+  $$('#ad-pend [data-pc]').forEach((el) => (el.onclick = (e) => { if (!e.target.closest('button')) abrirAdiant(+el.dataset.pc); }));
+  $$('#ad-pend [data-pf]').forEach((b) => (b.onclick = () => abrirAdiant(+b.dataset.t, b.dataset.pf)));
+  $$('#ad-pend [data-pa]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { await chamar(`adiant/${b.dataset.id}/acao`, { metodo: 'POST', corpo: { acao: 'aprovar' } }); toast('Aprovado.', 'ok'); recarregarAdiant(); }
+    catch (er) { b.disabled = false; tratarErro(er); }
+  }));
   const lote = $('#ad-lote');
   if (lote) lote.onclick = async () => {
-    if (!(await confirmar(`Aprovar os <b>${nApr}</b> pedidos como estão (${reais(vApr)})?`, { titulo: 'Aprovar todos', ok: 'Aprovar todos' }))) return;
+    if (!(await confirmar(`Aprovar os <b>${pend.length}</b> pedidos como estão (${reais(vApr)})?`, { titulo: 'Aprovar todos', ok: 'Aprovar todos' }))) return;
     try { const r = await chamar('adiant/lote', { metodo: 'POST', corpo: { acao: 'aprovar', semana: d.semana } }); toast(`${r.n} aprovados.`, 'ok'); recarregarAdiant(); } catch (e) { tratarErro(e); }
   };
   $$('#ad-lista [data-abre]').forEach((el) => (el.onclick = (e) => { e.stopPropagation(); abrirAdiant(+el.dataset.abre, el.dataset.foco); }));
@@ -1124,7 +1143,7 @@ function abrirAdiant(tid, foco) {
     ${a && a.comps && a.comps.length ? `<span class="rot-campo">Complementos <small class="sub">(só o Neidson aprova)</small></span>${compsHTML(a.comps, { acoes: d.pode.aprovar, excluir: papel() === 'admin' })}` : ''}
     <div class="ad-cmp"><div><span>Semana passada</span><b>${l.anterior != null ? reais(l.anterior) : '—'}</b></div><div><span>Média das últimas 4 aprovadas</span><b>${l.media4 != null ? reais(l.media4) : '—'}</b></div></div>
     ${pode ? `<div class="ad-acao">
-      <div class="tabs-mini" id="ad-modo"><button type="button" data-m="ok" class="ativo">✓ Aprovar</button><button type="button" data-m="aj">Ajustar e aprovar</button><button type="button" data-m="dev">Devolver</button><button type="button" data-m="rec">Recusar</button></div>
+      <div class="tabs-mini" id="ad-modo"><button type="button" data-m="ok" class="ativo">✓ Aprovar</button><button type="button" data-m="aj">Ajustar valor</button><button type="button" data-m="dev">Devolver</button><button type="button" data-m="rec">Recusar</button></div>
       <div id="ad-campos"></div>
       <div class="acoes">${pilula('Confirmar', { id: 'ad-ok', cls: 'escura' })}</div></div>` : ''}
     ${a && a.hist && a.hist.length ? `<span class="rot-campo" style="margin-top:1.25rem">Histórico</span>${histAdHTML(a.hist)}` : ''}
@@ -1154,7 +1173,8 @@ function abrirAdiant(tid, foco) {
     const f = $('#ad-v', c) || $('#ad-o', c); if (f) f.focus();
   };
   $$('#ad-modo button', c).forEach((b) => (b.onclick = () => { modo = b.dataset.m; $$('#ad-modo button', c).forEach((x) => x.classList.toggle('ativo', x === b)); campos(); }));
-  if (foco === 'devolver' || foco === 'recusar') $(`#ad-modo [data-m="${foco === 'devolver' ? 'dev' : 'rec'}"]`, c).click(); else campos();
+  const fm = { devolver: 'dev', recusar: 'rec', aj: 'aj' }[foco];
+  if (fm) { $(`#ad-modo [data-m="${fm}"]`, c).click(); setTimeout(() => { const ac = $('.ad-acao', c); if (ac) ac.scrollIntoView({ block: 'center' }); }, 80); } else campos();
   $('#ad-ok', c).onclick = async (e) => {
     const acao = { ok: 'aprovar', aj: 'aprovar', dev: 'devolver', rec: 'recusar' }[modo];
     const corpo = { acao, obs: $('#ad-o', c) ? $('#ad-o', c).value : '' };
