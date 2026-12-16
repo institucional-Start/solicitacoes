@@ -74,6 +74,9 @@ Abas da Administração: **Técnicos e GMs**, **Usuários**, **Logins do app** (
 - **Combustível sugerido** = km ÷ 9 km/L × preço do litro (o técnico informa) + 15% de margem. O técnico pode usar o sugerido ou outro valor.
 - Aviso na tela: deixar o tanque cheio toda sexta-feira.
 
+- **Planilha da semana (Excel)**: um técnico por linha, com os GMs dele, situação, cidades, valores pedidos e aprovados. Quem ainda não pediu vem primeiro. Baixa pelo botão **Baixar planilha da semana** em Adiantamentos, pelo atalho na tela inicial do Neidson e pela notificação de quarta às 17h (abre o botão de baixar).
+- **GMs de cada técnico**: ficam no campo GM do cadastro do técnico (ex.: `AGUIMAR SANT (5099); MARCELO CELESTINO (8726)`). Foram carregados uma vez da planilha de referência da equipe Spini (nov/2026); depois disso a equipe muda pelo cadastro.
+
 ## Estoque da Sala
 - Itens entram por lote e são reservados quando o pedido é aprovado. Recusa ou cancelamento libera; o carregamento do Folder dá baixa.
 - No computador, os nomes das colunas ficam presos no topo ao rolar a lista.

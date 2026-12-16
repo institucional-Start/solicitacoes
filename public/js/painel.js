@@ -407,6 +407,7 @@ async function telaVisao() {
   ligar();
   if ($('#porta-am')) $('#porta-am').onclick = () => { filtroVG = apr ? 'aprovar' : 'andamento'; desenharGradeVG(); irParaGrade(); };
   if ($('#porta-ad')) $('#porta-ad').onclick = () => irPara('adiant');
+  if ($('#porta-xlsx')) $('#porta-xlsx').onclick = () => baixarPlanilhaAdiant(contAdiant.semana || '');
   if (ehDiretor() && eu.quem) montarCartaoApp($('#cartao-app'), chamar);
   $$('[data-exportar]').forEach((b) => (b.onclick = exportar));
   $('#vg-busca').oninput = (e) => { buscaVG = e.target.value; desenharGradeVG(); };
@@ -430,7 +431,7 @@ function portasDiretoriaHTML(apr, and) {
       <span class="num"><b class="tab">${ad}</b><span>${ehNeidson() ? (ad === 1 ? 'adiantamento esperando sua aprovação' : 'adiantamentos esperando sua aprovação') : (ad === 1 ? 'adiantamento esperando o Neidson' : 'adiantamentos esperando o Neidson')}</span></span>
       ${cp ? `<span class="pdir-comp">+ ${cp} ${cp === 1 ? 'complemento' : 'complementos'} ${ehNeidson() ? 'para aprovar' : 'esperando o Neidson'} · ${reais(c.comp_valor)}</span>` : ''}
       <span class="rod">${ad ? `${reais(c.valor_aprovar)} para aprovar · ` : ''}semana de ${diaMes(c.semana || '')}: ${c.aprovados || 0} aprovados${c.faltam ? ` · ${c.faltam} sem resposta` : ''}<span class="seta">${ICONES.seta}</span></span></button>
-  </div>`;
+  </div>${ehNeidson() ? `<div class="porta-xlsx" data-r style="--d:450ms"><button type="button" class="pilula contorno peq" id="porta-xlsx">Baixar a planilha dos adiantamentos da semana de ${diaMes(c.semana || '')}</button></div>` : ''}`;
 }
 const ICONE_AMOSTRA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3h6M10 3v4.5L5.5 17a2.5 2.5 0 0 0 2.2 3.7h8.6a2.5 2.5 0 0 0 2.2-3.7L14 7.5V3"/><path d="M7.5 14h9"/></svg>';
 const ICONE_DINHEIRO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg>';
@@ -986,14 +987,32 @@ async function telaAdiantPainel(semana) {
     : ehNeidson() ? 'Os pedidos já conferidos pelo supervisor esperam a sua aprovação. Você pode aprovar, ajustar o valor (com motivo) ou recusar.'
     : ehDiretor() ? 'Acompanhamento dos adiantamentos da semana. Quem aprova é o Neidson.'
     : 'Os técnicos pedem só pelo site. Aqui vocês acompanham quem falta, copiam a mensagem de cobrança e marcam férias ou atestado.';
-  paginaInterna('Adiantamento Onfly', 'Adiantamentos', sub, '<div class="ad-sem" id="ad-sem"></div>',
+  paginaInterna('Adiantamento Onfly', 'Adiantamentos', sub, `<div class="ad-sem" id="ad-sem"></div>${pilula('Baixar planilha da semana', { id: 'ad-xlsx', cls: 'escura', seta: 'baixo' })}`,
     `<div class="ad-kp" id="ad-kp"></div><div class="chips" id="ad-filtros" style="margin:1.25rem 0 1rem"></div>
     <input type="search" id="ad-busca" placeholder="Buscar técnico ou cidade…" style="border-radius:9999px;max-width:24rem;margin-bottom:1rem">
     <div id="ad-lista"><p class="sub">Carregando…</p></div><div id="ad-graf" class="graf-bloco"></div><div id="ad-barra"></div>`);
   $('#ad-busca').oninput = desenharAdiant;
+  $('#ad-xlsx').onclick = () => baixarPlanilhaAdiant(semAdiant);
   graficoSemanas($('#ad-graf'));
   if (!filtroAd) filtroAd = ehSup() ? 'enviado' : ehNeidson() ? (!contAdiant.aprovar && contAdiant.comp_aprovar ? 'comp' : 'conferido') : '';
   await recarregarAdiant();
+}
+// planilha da semana (Excel): quem ainda não pediu aparece primeiro
+async function baixarPlanilhaAdiant(semana) {
+  try {
+    const r = await fetch('/api/adiant/planilha' + (semana ? '?semana=' + semana : ''), { headers: { authorization: 'Bearer ' + token } });
+    if (!r.ok) throw Object.assign(new Error('Não foi possível baixar a planilha.'), { status: r.status });
+    const nome = (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] || 'adiantamentos_semana.xlsx';
+    const url = URL.createObjectURL(await r.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: nome });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (e) { tratarErro(e); }
+}
+// veio da notificação de quarta: abre os adiantamentos com o botão da planilha à mão (um toque baixa)
+function oferecerPlanilhaAdiant() {
+  const c = abrirModal('Planilha da semana', `<p class="sub">Adiantamentos da semana de <b>${esc(diaMes(semAdiant || ''))}</b>: o pedido de cada técnico, o andamento e quem ainda não pediu (aparecem primeiro).</p>
+    <div class="acoes">${pilula('Baixar planilha', { id: 'op-xlsx', cls: 'escura', seta: 'baixo' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
+  $('#op-xlsx', c).onclick = () => { baixarPlanilhaAdiant(semAdiant); fecharModal(); };
 }
 async function recarregarAdiant() {
   try { dadosAd = await chamar('adiant/semana' + (semAdiant ? '?semana=' + semAdiant : '')); semAdiant = dadosAd.semana; desenharAdiant(); atualizarContMenu(); }
@@ -1857,8 +1876,10 @@ iniciarAbertura(async () => {
   catch { return sair(); }
   if (!(eu.papel === 'diretor' && !eu.quem)) ligarApp(chamar, eu.quem || eu.nome);
   const irQ = new URLSearchParams(location.search).get('ir'); // tocou numa notificação
+  const baixarQ = new URLSearchParams(location.search).get('baixar');
   if (irQ) history.replaceState(null, '', '/painel.html');
-  irPara(irQ === 'adiant' ? 'adiant' : abaInicial());
+  await irPara(irQ === 'adiant' ? 'adiant' : abaInicial());
+  if (irQ === 'adiant' && baixarQ === 'planilha') setTimeout(oferecerPlanilhaAdiant, 600);
 });
 
 

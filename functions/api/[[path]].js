@@ -254,6 +254,7 @@ async function garantirEsquema(db) {
   // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
+  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_11'").first())) await carregarGmsRef(db);
   // limpeza dos PDFs: o arquivo sai, a linha do anexo fica (com a data em que saiu)
   if (!ac.includes('removido_em')) await db.prepare('ALTER TABLE anexos ADD COLUMN removido_em TEXT').run();
   // último login pelo app Painel Start (para a tela "Logins do app" da Administração)
@@ -649,11 +650,47 @@ async function rondaAvisos(env) {
   // quarta, 17h: resumo de quem não enviou
   if (dow === 3 && hora >= 17 && !(await feito('resumo:' + hoje))) {
     const falta = (await db.prepare("SELECT t.nome FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?) ORDER BY t.nome").bind(semana).all()).results.map((t) => t.nome.split(' ')[0]);
-    const msg = falta.length ? { titulo: `Resumo de quarta: ${falta.length} ${falta.length === 1 ? 'técnico não enviou' : 'técnicos não enviaram'}`, corpo: falta.slice(0, 12).join(', ') + (falta.length > 12 ? '…' : ''), url: '/painel.html?ir=adiant' }
-      : { titulo: 'Resumo de quarta: todos enviaram o adiantamento', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}.`, url: '/painel.html?ir=adiant' };
+    const msg = falta.length ? { titulo: `Resumo de quarta: ${falta.length} ${falta.length === 1 ? 'técnico não enviou' : 'técnicos não enviaram'}`, corpo: falta.slice(0, 12).join(', ') + (falta.length > 12 ? '…' : '') + ' · Toque para baixar a planilha.', url: '/painel.html?ir=adiant&baixar=planilha' }
+      : { titulo: 'Resumo de quarta: todos enviaram o adiantamento', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}. Toque para baixar a planilha.`, url: '/painel.html?ir=adiant&baixar=planilha' };
     await notificar(env, 'resumo_quarta', [...(await alvosSupervisor(db)), 'dir:Neidson'], msg);
   }
 }
+// ---------- GMs de cada técnico (carga única a partir da planilha de referência da equipe Spini, nov/2026) ----------
+// técnico (cód. Sankhya ou nome) -> GMs com o código do GM. Depois disso a equipe muda no cadastro do técnico (campo GM).
+const GMS_REF = [
+  [7175, 'CHARLITON RODRIGUES GOMES', 'AGUIMAR SANT (5099); MARCELO CELESTINO (8726); FERNANDO AUG (3782)'],
+  [null, 'DANILLO DE ARAUJO E LIMA', 'PEDRO HENRIQ (219); CLEBER CESAR (9634); WALMIR (5591)'],
+  [10969, 'GEFERSON SILVESTRE DAVI', 'JULIO CESAR (2315); VERA LUCIA (16799)'],
+  [14264, 'GILBERTO JOSE DE SOUZA PINTO', 'LUCAS CAMPOS (15601); EDNEY MACHA (12171)'],
+  [17933, 'IDEUMAR MAGELA DOS SANTOS SOARES', 'EDNEY MACHA (12171); ALISSON (6771)'],
+  [5696, 'JOAO ARTHUR SOUZA COUTO', 'NOEL PINHEIR (12065)'],
+  [null, 'JOAO PAULO DOS REIS BARROS', 'MARCOS VINIC (1146); PEDRO HENRIQ (219); MARCELO CELESTINO (8726); LUIZ SERGIO (15793)'],
+  [4071, 'KENEDY ARAUJO DE SOUSA', 'JOB DAMIAO (10069); FELIPE TRIND (13870); BRUNO SILVA (7018)'],
+  [7772, 'LEONARDO DA SILVA OLIVEIRA', 'BRUNO SILVA (7018); OSMAIR GREME (15987); LUIZ MARCIO (13753)'],
+  [4989, 'MARCIO WILLIAM MICHALISKI', 'NOEL PINHEIR (12065)'],
+  [4795, 'MATEUS BONFIM SANTOS DA SILVA', 'ANDRE GAMA (10624); MARCOS NUNES (6815); CRISTIANO JO (15909)'],
+  [8352, 'OSVLANDO FREITAS DE CASTRO', 'MARCO AUREL (16392); ALTEREDO CAS (12687)'],
+  [3021, 'PAULO SERGIO DOS SANTOS', 'IURI COSTA R (15033)'],
+  [null, 'RENE FERNANDES COSTA', 'MARCOS VINIC (1146); PEDRO HENRIQ (219); MARCELO CELESTINO (8726); LUIZ SERGIO (15793)'],
+  [6580, 'ROBSON DAVEL ALONSO', 'FABIO FERREI (18231); FABIANO LISB (19821)'],
+  [3515, 'RONIERISSON FERREIRA REIS', 'FERNANDO AUG (3782)'],
+  [5656, 'VANDERLEI JUNIOR EUGENIO', 'ANDRE VICTOR (10253); FERNANDO CAMBRAIA (2806); NOEL PINHEIR (12065)'],
+  [2995, 'VAGNER CLEITON DA SILVA', 'NOEL PINHEIR (12065)'],
+  [1527, 'WESLEY PEREIRA DA SILVA', 'FABIO FERREI (18231); FABIANO LISB (19821); EDNEY MACHA (12171); EDIMARIO ANT (11727); ALISSON (6771)'],
+  [5352, 'WEVERTON MENDES DE ANDRADE FERREIRA', 'LUCAS CAMPOS (15601); DARLAN (4096)'],
+  [10178, 'EVERTON CESAR CHAVES', 'ANDRE REMIGIO (10178)'],
+];
+async function carregarGmsRef(db) {
+  const tecs = (await db.prepare("SELECT id, cod, nome FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
+  const ups = [];
+  for (const [cod, nome, gms] of GMS_REF) {
+    const t = (cod && tecs.find((x) => x.cod === cod)) || tecs.find((x) => normNome(x.nome) === normNome(nome));
+    if (t) ups.push(db.prepare('UPDATE tecnicos SET gm=? WHERE id=?').bind(gms, t.id));
+  }
+  ups.push(db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('gms_ref_2026_11', ?)").bind(String(ups.length)));
+  await db.batch(ups);
+}
+
 // ---------- limpeza dos PDFs (economiza espaço no banco) ----------
 const DIAS_LIMPEZA = 12, ENCERRADOS = ['concluido', 'recusado', 'cancelado'];
 const limpezaLigada = async (db) => ((await db.prepare("SELECT valor FROM config WHERE chave='limpeza_pdf'").first()) || { valor: '1' }).valor !== '0';
@@ -1237,6 +1274,39 @@ async function rota(req, env, partes) {
     const compPend = (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
     return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
       pode: { conferir: papel === 'supervisor', aprovar_sup: papel === 'supervisor', eu_tec: user.t === 'sup' ? user.id : null, aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
+  }
+  // planilha da semana (Excel): um técnico por linha, quem ainda não pediu primeiro — o Neidson baixa toda quarta
+  if (r0 === 'adiant' && r1 === 'planilha' && m === 'GET') {
+    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
+    const semana = segundaValida(url.searchParams.get('semana')) ? url.searchParams.get('semana') : semanaAlvo();
+    const [tc, ad] = await db.batch([
+      db.prepare("SELECT id, cod, nome, gm, cidade, regiao FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' ORDER BY nome"),
+      db.prepare('SELECT * FROM adiant WHERE semana=?').bind(semana),
+    ]);
+    const tecs = tc.results.slice();
+    for (const a of ad.results) if (!tecs.some((t) => t.id === a.tecnico_id)) { const t = await db.prepare('SELECT id, cod, nome, gm, cidade, regiao FROM tecnicos WHERE id=?').bind(a.tecnico_id).first(); if (t) tecs.push(t); }
+    const cps = await compsDe(db, ad.results.map((a) => a.id));
+    const ROT = { falta: 'Falta responder', enviado: 'Com o supervisor', devolvido: 'Devolvido para corrigir', conferido: 'Com o Neidson', aprovado: 'Aprovado', recusado: 'Recusado', nao_precisa: 'Não vai precisar' };
+    const ORD = { falta: 0, devolvido: 1, enviado: 2, conferido: 3, aprovado: 4, recusado: 5, nao_precisa: 6 };
+    const COR = { falta: 'vermelho', devolvido: 'vermelho', recusado: 'vermelho', enviado: 'amarelo', conferido: 'amarelo', aprovado: 'verde', nao_precisa: 't' };
+    const dataBR = (v) => { if (!v) return null; const d = new Date(String(v).replace(' ', 'T') + 'Z'); if (isNaN(d)) return null; d.setUTCHours(d.getUTCHours() - 3); return Math.floor(d.getTime() / 864e5) + 25569 + (d.getUTCHours() * 60 + d.getUTCMinutes()) / 1440; };
+    const L = tecs.map((t) => ({ t, a: lerAdiant(ad.results.find((x) => x.tecnico_id === t.id)) }))
+      .map((x) => ({ ...x, st: x.a ? x.a.status : 'falta' }))
+      .sort((p, q) => ORD[p.st] - ORD[q.st] || p.t.nome.localeCompare(q.t.nome));
+    const COLS = [['Técnico', 38, 't'], ['Cód.', 8, 'n'], ['GMs', 62, 't'], ['Situação', 22, 'st'], ['Enviado em', 16, 'dh'], ['Cidades da semana', 40, 't'], ['Km', 8, 'n'],
+      ['Combustível', 14, 'r'], ['Alimentação', 14, 'r'], ['Hotel', 12, 'r'], ['Outros', 12, 'r'], ['Pedido', 14, 'r'], ['Aprovado', 14, 'r'], ['Complemento aprovado', 21, 'r'], ['Conferido por', 18, 't'], ['Observação', 50, 't']];
+    const linhas = L.map(({ t, a, st }, i) => {
+      const comp = a ? cps.filter((c) => c.adiant_id === a.id && c.status === 'aprovado').reduce((s2, c) => s2 + (c.dir_valor != null ? c.dir_valor : c.total), 0) : 0;
+      const obs = !a ? '' : st === 'nao_precisa' ? [NAO_MOTIVOS[a.nao_motivo], a.nao_txt].filter(Boolean).join(' — ')
+        : [a.fora_prazo ? 'Fora do prazo' : '', a.rota && a.rota.alterada ? 'Rota alterada: ' + (a.rota.ordem_just || '') : '', a.dev_obs ? 'Devolvido: ' + a.dev_obs : '', a.dir_obs ? 'Neidson: ' + a.dir_obs : '', a.sup_obs ? 'Supervisor: ' + a.sup_obs : '', a.obs].filter(Boolean).join(' · ');
+      const tem = a && st !== 'nao_precisa';
+      return { fundo: i % 2, cor: COR[st], v: [t.nome, t.cod || '', t.gm || '', ROT[st] || st, a ? dataBR(a.enviado_em || a.criado_em) : null, tem ? (a.cidades || []).join(', ') : '',
+        tem && a.rota && a.rota.km ? Math.round(a.rota.km) : '', tem ? a.comb : '', tem ? a.alim : '', tem ? a.hotel : '', tem ? a.outros : '', tem ? a.total : '',
+        st === 'aprovado' ? valorFinal(a) : '', comp || '', a && a.sup_por ? a.sup_por : '', obs] };
+    });
+    return new Response(planilhaXlsx(COLS, linhas, 'Semana ' + semana.slice(8, 10) + '-' + semana.slice(5, 7)), {
+      headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="adiantamentos_semana_${semana}.xlsx"` },
+    });
   }
   // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
   if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
@@ -2358,7 +2428,7 @@ async function rota(req, env, partes) {
       if (existe) {
         if (cod && porCod.get(cod) && porCod.get(cod).id !== existe.id) { erros.push(`${nome}: o código ${cod} já é de outro técnico`); continue; }
         await db.prepare(`UPDATE tecnicos SET nome=?, cod=COALESCE(?,cod), gm=COALESCE(NULLIF(?,''),gm), diretor=COALESCE(?,diretor), telefone=COALESCE(NULLIF(?,''),telefone), ativo=1 WHERE id=?`)
-          .bind(nome, cod, txt(l.gm, 80), diretor, txt(l.telefone, 30), existe.id).run();
+          .bind(nome, cod, txt(l.gm, 400), diretor, txt(l.telefone, 30), existe.id).run();
         if (CAMPOS_TEC.some((c) => l[c] !== undefined && l[c] !== '')) {
           const c = camposTec(l);
           await db.prepare(`UPDATE tecnicos SET retira_local=COALESCE(?,retira_local), papel=?, cidade=COALESCE(NULLIF(?,''),cidade), regiao=COALESCE(NULLIF(?,''),regiao), plt_cod=COALESCE(?,plt_cod), plt_nome=COALESCE(NULLIF(?,''),plt_nome),
@@ -2386,7 +2456,7 @@ async function rota(req, env, partes) {
         try {
           r = await db.prepare(`INSERT INTO tecnicos (cod, nome, gm, diretor, telefone, pin_hash, pin_salt, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .bind(cod, nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
+            .bind(cod, nome, txt(l.gm, 400), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
         } catch (e) {
           if (/UNIQUE/i.test(String(e.message))) { atualizados++; continue; } // gravado por outro envio no mesmo instante
           throw e;
@@ -2458,7 +2528,7 @@ async function rota(req, env, partes) {
     }
     const c = camposTec(corpo);
     const r = await db.prepare(`UPDATE tecnicos SET retira_local=?, cod=?, nome=?, gm=?, diretor=?, telefone=?, ativo=?, papel=?, cidade=?, regiao=?, plt_cod=?, plt_nome=?, carga_dias=?, carga_horario=? WHERE id=?`)
-      .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
+      .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 400), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
         c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
     if (corpo.usuario !== undefined) { // usuário do Monitorados ligado a este técnico (login único do app)
@@ -2608,17 +2678,18 @@ function zipArmazenado(arquivos) { // [[nome, texto]]
 const xmlEsc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const letraCol = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 // cols: [[título, largura, tipo]] tipo t=texto, n=número, nb=número em negrito, d=data, st=situação colorida; linhas: [{ fundo: 0|1, cor, v: [...] }]
-function planilhaXlsx(cols, linhas) {
-  const KIND = { t: 0, nb: 1, d: 2, amarelo: 3, verde: 4, vermelho: 5, n: 6 }; // estilo = 1 + fundo*7 + tipo; cabeçalho = 15
-  const estilo = (tipo, fundo, cor) => 1 + fundo * 7 + KIND[tipo === 'st' ? cor : tipo];
+function planilhaXlsx(cols, linhas, aba = 'Itens') {
+  aba = String(aba).replace(/[\\/?*\[\]:']/g, '').slice(0, 31) || 'Itens';
+  const KIND = { t: 0, nb: 1, d: 2, amarelo: 3, verde: 4, vermelho: 5, n: 6, r: 7, dh: 8 }; // estilo = 1 + fundo*9 + tipo; cabeçalho = 19
+  const estilo = (tipo, fundo, cor) => 1 + fundo * 9 + KIND[tipo === 'st' ? cor : tipo];
   const cel = (ref, v, tipo, fundo, cor) => {
     const s = estilo(tipo, fundo, cor);
     if (v == null || v === '') return `<c r="${ref}" s="${s}"/>`;
-    const num = (tipo === 'n' || tipo === 'nb' || tipo === 'd') && v !== '' && isFinite(Number(v));
+    const num = ['n', 'nb', 'd', 'r', 'dh'].includes(tipo) && v !== '' && isFinite(Number(v));
     return num ? `<c r="${ref}" s="${s}"><v>${Number(v)}</v></c>` : `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
   };
   const ult = letraCol(cols.length - 1), n = linhas.length + 1;
-  const cab = `<row r="1" ht="22" customHeight="1">${cols.map((c, i) => `<c r="${letraCol(i)}1" s="15" t="inlineStr"><is><t>${xmlEsc(c[0])}</t></is></c>`).join('')}</row>`;
+  const cab = `<row r="1" ht="22" customHeight="1">${cols.map((c, i) => `<c r="${letraCol(i)}1" s="19" t="inlineStr"><is><t>${xmlEsc(c[0])}</t></is></c>`).join('')}</row>`;
   const corpo = linhas.map((l, k) => `<row r="${k + 2}">${l.v.map((v, i) => cel(letraCol(i) + (k + 2), v, cols[i][2], l.fundo, l.cor)).join('')}</row>`).join('');
   const folha = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
@@ -2628,22 +2699,22 @@ function planilhaXlsx(cols, linhas) {
   const borda = 'borderId="1" applyBorder="1"';
   // estilos de cada célula: fonte, fundo, borda fina cinza; data em dd/mm/aaaa; tudo alinhado à esquerda (números à direita)
   const xf = (font, fill, numFmt = 0, h = 'left') => `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${numFmt ? ' applyNumberFormat="1"' : ''}><alignment horizontal="${h}" vertical="center"/></xf>`;
-  const porFundo = (fill) => [xf(0, fill), xf(1, fill), xf(0, fill, 164), xf(3, fill), xf(4, fill), xf(5, fill), xf(0, fill, 0, 'right')];
+  const porFundo = (fill) => [xf(0, fill), xf(1, fill), xf(0, fill, 164), xf(3, fill), xf(4, fill), xf(5, fill), xf(0, fill, 0, 'right'), xf(0, fill, 165, 'right'), xf(0, fill, 166)];
   const estilos = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>
+<numFmts count="3"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="&quot;R$&quot; #,##0.00"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy hh:mm"/></numFmts>
 <fonts count="6"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
 <font><sz val="11"/><color rgb="FF9A6B00"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF17803D"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FFB3261E"/><name val="Calibri"/></font></fonts>
 <fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="FFF4F6FA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B1633"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFDFE3EA"/></left><right style="thin"><color rgb="FFDFE3EA"/></right><top style="thin"><color rgb="FFDFE3EA"/></top><bottom style="thin"><color rgb="FFDFE3EA"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="16"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${[...porFundo(2), ...porFundo(3)].join('')}<xf numFmtId="0" fontId="2" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>
+<cellXfs count="20"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${[...porFundo(2), ...porFundo(3)].join('')}<xf numFmtId="0" fontId="2" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   return zipArmazenado([
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Itens" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Itens!$A$1:$${ult}$${n}</definedName></definedNames></workbook>`],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(aba)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${xmlEsc(aba)}'!$A$1:$${ult}$${n}</definedName></definedNames></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ['xl/worksheets/sheet1.xml', folha],
     ['xl/styles.xml', estilos],

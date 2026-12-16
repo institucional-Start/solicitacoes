@@ -1458,3 +1458,4 @@ html,body{max-width:100%;overscroll-behavior-x:none}
 .chave-liga span{position:absolute;left:.2rem;top:.2rem;width:1.1rem;height:1.1rem;border-radius:9999px;background:#fff;transition:left .2s}
 .chave-liga.on{background:var(--verde)}.chave-liga.on span{left:1.3rem}
 .pdf-removido{font-size:.78rem;color:var(--muted);background:var(--surface);border-radius:9999px;padding:.3rem .75rem;white-space:nowrap}
+.porta-xlsx{margin-top:.8rem}
