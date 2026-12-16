@@ -602,7 +602,7 @@ async function enviarPush(db, v, sub, msg) {
 }
 // tipos de aviso que o administrador pode ligar/desligar
 const PUSH_TIPOS = { tec_adiant: 'Técnico: adiantamento aprovado, ajustado, devolvido ou recusado', tec_lembrete: 'Técnico: lembrete do prazo do adiantamento (segunda, terça e quarta)',
-  tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', sup_conferir: 'Supervisor: adiantamentos para conferir', dir_aprovar: 'Neidson: adiantamentos para aprovar',
+  tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', adiant_novo: 'Supervisor e Neidson: adiantamento enviado pelo técnico (na hora)',
   resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento' };
 async function pushLigados(db) {
   const r = await db.prepare("SELECT valor FROM config WHERE chave='push_tipos'").first();
@@ -652,12 +652,8 @@ async function rondaAvisos(env) {
       corpo: `Envie o adiantamento da semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)} pelo site.`, url: '/?ir=adiant' });
   }
   // supervisor e Neidson: o que está esperando por eles (9h e 14h)
-  for (const turno of [9, 14]) {
-    if (hora < turno || (await feito(`pendentes:${hoje}:${turno}`))) continue;
-    const c = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar FROM adiant").first();
-    if (c.conferir) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${c.conferir} ${c.conferir === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Confira as cidades e os valores dos técnicos.', url: '/?ir=supervisor' });
-    if (c.aprovar) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${c.aprovar} ${c.aprovar === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
-  }
+  // (o resumo das 9h e 14h dos adiantamentos saiu: o supervisor e o Neidson são avisados na hora em que o técnico envia)
+
   // uma vez por dia: tira o PDF (espelho e modelo) dos pedidos encerrados há mais de 12 dias, se a limpeza estiver ligada
   if (!(await feito('limpeza:' + hoje))) await limparPdfs(db, 'automática');
   // quarta, 17h: resumo de quem não enviou
@@ -1339,7 +1335,7 @@ async function rota(req, env, partes) {
     if (env.ORS_KEY && comb > 0 && combCalc == null && !combJust) falha('Calcule a rota para ver o combustível sugerido, ou explique como chegou no valor.');
     const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
     if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
-    const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
+    const status = 'enviado'; // aguardando aprovação: o supervisor ou o Neidson, quem ver primeiro (o do supervisor só o Neidson aprova)
     const primeiro = !ja || !ja.enviado_em;
     const fora = primeiro ? (hojeBR() > prazoSemana(semana) ? 1 : 0) : ja.fora_prazo;
     const vals = [status, JSON.stringify(cidades), alim, hotel, outros, outros > 0 ? just : null, comb, total, txt(corpo.obs, 300) || null, fora,
@@ -1349,7 +1345,9 @@ async function rota(req, env, partes) {
     else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, outros_cli, rota, preco_litro, comb_calc, comb_just, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
     const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
     await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}${rota && rota.alterada ? ' · rota alterada: ' + rota.ordem_just : ''}`).run();
-    await avisoPendentes(env, status === 'enviado' ? 'sup' : 'dir');
+    // aviso na hora para quem aprova: supervisores (menos ele mesmo) e o Neidson
+    const alvosAp = [...(tec.eh_supervisor ? [] : (await alvosSupervisor(db)).filter((x) => x !== alvoTec(tec.id))), 'dir:Neidson'];
+    await notificar(env, 'adiant_novo', alvosAp, { titulo: `Adiantamento ${ja && ja.status === 'devolvido' ? 'corrigido' : 'novo'}: ${tec.nome.split(' ').slice(0, 2).join(' ')}`, corpo: `${brl(total)} · semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)} · aguardando aprovação`, url: '/painel.html?ir=adiant' });
     return json({ ok: true, status });
   }
   // painel: a semana inteira (todos os técnicos, com o pedido de cada um, a semana anterior e a média)
@@ -1379,7 +1377,7 @@ async function rota(req, env, partes) {
     }
     const compPend = (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
     return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
-      pode: { conferir: papel === 'supervisor', aprovar_sup: papel === 'supervisor', eu_tec: user.t === 'sup' ? user.id : null, aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
+      pode: { conferir: false, eu_tec: user.t === 'sup' ? user.id : null, aprovar: papel === 'supervisor' || ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
   }
   // planilha da semana (Excel): um técnico por linha, quem ainda não pediu primeiro — o Neidson baixa toda quarta
   if (r0 === 'adiant' && r1 === 'planilha' && m === 'GET') {
@@ -1392,7 +1390,7 @@ async function rota(req, env, partes) {
     const tecs = tc.results.slice();
     for (const a of ad.results) if (!tecs.some((t) => t.id === a.tecnico_id)) { const t = await db.prepare('SELECT id, cod, nome, gm, cidade, regiao FROM tecnicos WHERE id=?').bind(a.tecnico_id).first(); if (t) tecs.push(t); }
     const cps = await compsDe(db, ad.results.map((a) => a.id));
-    const ROT = { falta: 'Falta responder', enviado: 'Com o supervisor', devolvido: 'Devolvido para corrigir', conferido: 'Com o Neidson', aprovado: 'Aprovado', recusado: 'Recusado', nao_precisa: 'Não vai precisar' };
+    const ROT = { falta: 'Falta responder', enviado: 'Aguardando aprovação', devolvido: 'Devolvido para corrigir', conferido: 'Aguardando aprovação', aprovado: 'Aprovado', recusado: 'Recusado', nao_precisa: 'Não vai precisar' };
     const ORD = { falta: 0, devolvido: 1, enviado: 2, conferido: 3, aprovado: 4, recusado: 5, nao_precisa: 6 };
     const COR = { falta: 'vermelho', devolvido: 'vermelho', recusado: 'vermelho', enviado: 'amarelo', conferido: 'amarelo', aprovado: 'verde', nao_precisa: 't' };
     const dataBR = (v) => { if (!v) return null; const d = new Date(String(v).replace(' ', 'T') + 'Z'); if (isNaN(d)) return null; d.setUTCHours(d.getUTCHours() - 3); return Math.floor(d.getTime() / 864e5) + 25569 + (d.getUTCHours() * 60 + d.getUTCMinutes()) / 1440; };
@@ -1400,7 +1398,7 @@ async function rota(req, env, partes) {
       .map((x) => ({ ...x, st: x.a ? x.a.status : 'falta' }))
       .sort((p, q) => ORD[p.st] - ORD[q.st] || p.t.nome.localeCompare(q.t.nome));
     const COLS = [['Técnico', 38, 't'], ['Cód.', 8, 'n'], ['GMs', 62, 't'], ['Situação', 22, 'st'], ['Enviado em', 16, 'dh'], ['Cidades da semana', 40, 't'], ['Km', 8, 'n'],
-      ['Combustível', 14, 'r'], ['Alimentação', 14, 'r'], ['Hotel', 12, 'r'], ['Outros', 12, 'r'], ['Pedido', 14, 'r'], ['Aprovado', 14, 'r'], ['Complemento aprovado', 21, 'r'], ['Conferido por', 18, 't'], ['Observação', 50, 't']];
+      ['Combustível', 14, 'r'], ['Alimentação', 14, 'r'], ['Hotel', 12, 'r'], ['Outros', 12, 'r'], ['Pedido', 14, 'r'], ['Aprovado', 14, 'r'], ['Complemento aprovado', 21, 'r'], ['Aprovado por', 18, 't'], ['Observação', 50, 't']];
     const linhas = L.map(({ t, a, st }, i) => {
       const comp = a ? cps.filter((c) => c.adiant_id === a.id && c.status === 'aprovado').reduce((s2, c) => s2 + (c.dir_valor != null ? c.dir_valor : c.total), 0) : 0;
       const obs = !a ? '' : st === 'nao_precisa' ? [NAO_MOTIVOS[a.nao_motivo], a.nao_txt].filter(Boolean).join(' — ')
@@ -1408,7 +1406,7 @@ async function rota(req, env, partes) {
       const tem = a && st !== 'nao_precisa';
       return { fundo: i % 2, cor: COR[st], v: [t.nome, t.cod || '', t.gm || '', ROT[st] || st, a ? dataBR(a.enviado_em || a.criado_em) : null, tem ? (a.cidades || []).join(', ') : '',
         tem && a.rota && a.rota.km ? Math.round(a.rota.km) : '', tem ? a.comb : '', tem ? a.alim : '', tem ? a.hotel : '', tem ? a.outros : '', tem ? a.total : '',
-        st === 'aprovado' ? valorFinal(a) : '', comp || '', a && a.sup_por ? a.sup_por : '', obs] };
+        st === 'aprovado' ? valorFinal(a) : '', comp || '', a && ['aprovado', 'recusado'].includes(st) && a.dir_por ? a.dir_por : '', obs] };
     });
     return new Response(planilhaXlsx(COLS, linhas, 'Semana ' + semana.slice(8, 10) + '-' + semana.slice(5, 7)), {
       headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="adiantamentos_semana_${semana}.xlsx"` },
@@ -1417,7 +1415,8 @@ async function rota(req, env, partes) {
   // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
   if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
     exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
-    const r = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar, SUM(CASE WHEN status='conferido' THEN COALESCE(sup_valor, total) ELSE 0 END) valor_aprovar FROM adiant").first();
+    const r = await db.prepare("SELECT SUM(status IN ('enviado','conferido')) aprovar, SUM(CASE WHEN status IN ('enviado','conferido') THEN COALESCE(sup_valor, total) ELSE 0 END) valor_aprovar FROM adiant").first();
+    r.conferir = r.aprovar; // supervisor e Neidson veem o mesmo número: aguardando aprovação
     const sem = semanaAlvo();
     const w = await db.prepare("SELECT SUM(status='aprovado') aprovados, SUM(CASE WHEN status='aprovado' THEN COALESCE(dir_valor, sup_valor, total) ELSE 0 END) valor_aprovado, COUNT(*) respostas FROM adiant WHERE semana=?").bind(sem).first();
     const nt = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM'").first();
@@ -1584,19 +1583,20 @@ async function rota(req, env, partes) {
   // conferir todos (supervisor) / aprovar todos (Neidson) de uma semana
   if (r0 === 'adiant' && r1 === 'lote' && m === 'POST') {
     const papel = exigir(user, 'supervisor', 'diretor');
+    if (papel === 'diretor' && !ehNeidson(user)) falha('Só o Neidson e o supervisor aprovam os adiantamentos.', 403);
     const semana = corpo.semana;
     if (!segundaValida(semana)) falha('Semana inválida.');
-    const supAprova = corpo.acao === 'aprovar_sup', conferir = corpo.acao === 'conferir';
-    if (conferir || supAprova ? papel !== 'supervisor' : !ehNeidson(user)) falha(conferir || supAprova ? 'Só o supervisor confere.' : 'Só o Neidson aprova os adiantamentos.', 403);
-    const de = conferir || supAprova ? 'enviado' : 'conferido';
-    const rows = (await db.prepare('SELECT id FROM adiant WHERE semana=? AND status=? AND tecnico_id<>?').bind(semana, de, supAprova && user.t === 'sup' ? user.id : -1).all()).results;
-    if (!rows.length) falha(conferir ? 'Nenhum pedido para conferir nesta semana.' : 'Nenhum pedido para aprovar nesta semana.');
+    if (!['aprovar', 'aprovar_sup'].includes(corpo.acao)) falha('Ação desconhecida.');
+    const ehSupv = papel === 'supervisor';
+    // aprova todos os que esperam aprovação na semana (o supervisor não aprova o adiantamento de supervisor, nem o dele)
+    const rows = (await db.prepare(`SELECT a.id FROM adiant a LEFT JOIN tecnicos t ON t.id=a.tecnico_id WHERE a.semana=? AND a.status IN ('enviado','conferido')${ehSupv ? ' AND COALESCE(t.eh_supervisor,0)=0 AND a.tecnico_id<>?' : ''}`)
+      .bind(semana, ...(ehSupv ? [user.t === 'sup' ? user.id : -1] : [])).all()).results;
+    if (!rows.length) falha('Nenhum pedido para aprovar nesta semana.');
     const quem = nomeDeQuem(user);
     await db.batch(rows.flatMap((r) => [
-      supAprova ? db.prepare("UPDATE adiant SET status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, quem, r.id)
-      : conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
-        : db.prepare("UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='conferido'").bind(quem, r.id),
-      histAdiant(db, r.id, quem, conferir ? 'Conferiu e mandou ao Neidson' : 'Aprovou', '(todos de uma vez)')]));
+      db.prepare(`UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now')${ehSupv ? ", sup_por=?, sup_em=datetime('now')" : ''}, atualizado_em=datetime('now') WHERE id=? AND status IN ('enviado','conferido')`).bind(quem, ...(ehSupv ? [quem] : []), r.id),
+      histAdiant(db, r.id, quem, 'Aprovou', '(todos de uma vez)')]));
+    const conferir = false;
     if (conferir) await avisoPendentes(env, 'dir');
     else {
       const ts = (await db.prepare(`SELECT tecnico_id, total, sup_valor, dir_valor FROM adiant WHERE id IN (${rows.map(() => '?').join(',')})`).bind(...rows.map((r) => r.id)).all()).results;
@@ -1613,52 +1613,46 @@ async function rota(req, env, partes) {
     return json({ ok: true });
   }
   // ações num pedido: supervisor confere/ajusta/devolve; Neidson aprova/ajusta/recusa
+  // aprovar, aprovar com ajuste, devolver ou recusar: o supervisor ou o Neidson, quem ver primeiro (sem etapa de conferência).
+  // O adiantamento do próprio supervisor só o Neidson decide.
   if (r0 === 'adiant' && r1 && r2 === 'acao' && m === 'POST') {
     const papel = exigir(user, 'supervisor', 'diretor');
-    const a = await db.prepare('SELECT * FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
+    if (papel === 'diretor' && !ehNeidson(user)) falha('Só o Neidson e o supervisor aprovam os adiantamentos.', 403);
+    const a = await db.prepare('SELECT a.*, t.eh_supervisor FROM adiant a LEFT JOIN tecnicos t ON t.id=a.tecnico_id WHERE a.id=?').bind(parseInt(r1, 10) || 0).first();
     if (!a) falha('Pedido não encontrado.', 404);
-    const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
-    const sup = ['conferir', 'ajustar_sup', 'devolver', 'aprovar_sup'].includes(acao), dir = ['aprovar', 'ajustar_dir', 'recusar'].includes(acao);
-    if (!sup && !dir) falha('Ação desconhecida.');
-    if (sup && papel !== 'supervisor') falha('Só o supervisor confere os adiantamentos.', 403);
-    if (acao === 'aprovar_sup' && user.t === 'sup' && a.tecnico_id === user.id) falha('O seu próprio adiantamento é aprovado pelo Neidson.', 403);
-    if (dir && !ehNeidson(user)) falha('Só o Neidson aprova os adiantamentos.', 403);
-    if (sup && a.status !== 'enviado') falha('Este pedido não está esperando conferência.');
-    if (dir && a.status !== 'conferido') falha('Este pedido não está esperando aprovação.');
-    let sql, args, det = '';
-    if (acao === 'conferir') { sql = "status='conferido', sup_por=?, sup_em=datetime('now')"; args = [quem]; }
-    else if (acao === 'aprovar_sup') { // o supervisor viu que está tudo certo e aprova direto (com ou sem ajuste)
-      const temAj = corpo.valor !== undefined && corpo.valor !== null && corpo.valor !== '';
+    let acao = corpo.acao;
+    if (acao === 'aprovar_sup') acao = 'aprovar';
+    if (acao === 'ajustar_dir' || acao === 'ajustar_sup') acao = 'aprovar';
+    if (!['aprovar', 'devolver', 'recusar'].includes(acao)) falha('Ação desconhecida.');
+    if (papel === 'supervisor' && (a.eh_supervisor || (user.t === 'sup' && a.tecnico_id === user.id))) falha('O adiantamento do supervisor é aprovado pelo Neidson.', 403);
+    if (!['enviado', 'conferido'].includes(a.status)) falha(a.status === 'aprovado' ? 'Este adiantamento já foi aprovado.' : 'Este pedido não está esperando aprovação.', 409);
+    const obs = txt(corpo.obs, 300), quem = nomeDeQuem(user), ehSupv = papel === 'supervisor';
+    const temAj = acao === 'aprovar' && corpo.valor !== undefined && corpo.valor !== null && corpo.valor !== '';
+    let sql, args, det = '', rotH;
+    if (acao === 'aprovar') {
+      const quemSql = ehSupv ? ", sup_por=?, sup_em=datetime('now')" : '';
       if (temAj) {
         const v = dinheiro(corpo.valor, 'valor');
         if (!(v > 0)) falha('Informe o novo valor.');
         if (!obs) falha('Conte o motivo do ajuste.');
-        det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
-        sql = "status='aprovado', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem, quem];
-      } else { sql = "status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [quem, quem]; det = brl(valorFinal(a)); }
-    }
-    else if (acao === 'ajustar_sup' || acao === 'ajustar_dir') {
-      const v = dinheiro(corpo.valor, 'valor');
-      if (!(v > 0)) falha('Informe o novo valor.');
-      if (!obs) falha('Conte o motivo do ajuste.');
-      det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
-      if (acao === 'ajustar_sup') { sql = "status='conferido', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now')"; args = [v, obs, quem]; }
-      else { sql = "status='aprovado', dir_valor=?, dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem]; }
+        det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`; rotH = 'Aprovou com ajuste';
+        sql = `status='aprovado', dir_valor=?, dir_obs=?, dir_por=?, dir_em=datetime('now')${quemSql}`; args = [v, obs, quem, ...(ehSupv ? [quem] : [])];
+      } else { det = brl(valorFinal(a)); rotH = 'Aprovou'; sql = `status='aprovado', dir_por=?, dir_em=datetime('now')${quemSql}`; args = [quem, ...(ehSupv ? [quem] : [])]; }
     } else if (acao === 'devolver') {
       if (!obs) falha('Conte o que o técnico precisa corrigir.');
-      sql = "status='devolvido', dev_obs=?"; args = [obs]; det = obs;
-    } else if (acao === 'aprovar') { sql = "status='aprovado', dir_por=?, dir_em=datetime('now')"; args = [quem]; det = brl(valorFinal(a)); }
-    else { if (!obs) falha('Conte o motivo da recusa.'); sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; }
-    await db.batch([db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=?`).bind(...args, a.id),
-      histAdiant(db, a.id, quem, { conferir: 'Conferiu e mandou ao Neidson', aprovar_sup: corpo.valor ? 'Aprovou com ajuste' : 'Aprovou', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
-    // aviso no celular do técnico
+      sql = "status='devolvido', dev_obs=?"; args = [obs]; det = obs; rotH = 'Devolveu para corrigir';
+    } else {
+      if (!obs) falha('Conte o motivo da recusa.');
+      sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; rotH = 'Recusou';
+    }
+    // só muda se ainda estiver esperando (se o outro aprovou no mesmo instante, não sobrescreve)
+    const r = await db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=? AND status IN ('enviado','conferido')`).bind(...args, a.id).run();
+    if (!r.meta.changes) falha('Outra pessoa acabou de decidir este adiantamento. Atualize a tela.', 409);
+    await histAdiant(db, a.id, quem, rotH, det).run();
     const sem = `${a.semana.slice(8, 10)}/${a.semana.slice(5, 7)}`;
-    const vSup = corpo.valor ? dinheiro(corpo.valor, 'valor') : valorFinal(a);
-    const msgT = { devolver: ['Seu adiantamento voltou para corrigir', obs], aprovar: ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`],
-      aprovar_sup: [corpo.valor ? 'Seu adiantamento foi aprovado com ajuste' : 'Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(vSup)}${corpo.valor ? ' — ' + obs : ''}`],
-      ajustar_dir: ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`], recusar: ['Seu adiantamento foi recusado', obs] }[acao];
-    if (acao === 'conferir' || acao === 'ajustar_sup') await avisoPendentes(env, 'dir');
-    if (msgT) await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
+    const msgT = acao === 'devolver' ? ['Seu adiantamento voltou para corrigir', obs] : acao === 'recusar' ? ['Seu adiantamento foi recusado', obs]
+      : temAj ? ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`] : ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`];
+    await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
     return json({ ok: true });
   }
   // regras dos avisos (pedido repetido e brinde): todos leem, só o administrador muda

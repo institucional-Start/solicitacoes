@@ -710,7 +710,7 @@ function linhaItem(i, extra = '') {
   return `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
 }
 // ---------- adiantamento Onfly (técnico e painel) ----------
-const ST_AD = { enviado: ['Com o supervisor', 's-env'], devolvido: ['Devolvido para corrigir', 's-dev'], conferido: ['Com o Neidson', 's-conf'],
+const ST_AD = { enviado: ['Aguardando aprovação', 's-env'], devolvido: ['Devolvido para corrigir', 's-dev'], conferido: ['Aguardando aprovação', 's-env'],
   aprovado: ['Aprovado', 's-apr'], recusado: ['Recusado', 's-rec'], nao_precisa: ['Não vai precisar', 's-nao'], falta: ['Falta responder', 's-falta'] };
 const NAO_AD = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
 const diaMes = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');

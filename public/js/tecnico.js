@@ -488,7 +488,7 @@ async function avisoAdiantInicio() {
   const b = $('[data-ad-ir]', box); if (b) b.onclick = telaAdiantTec;
   // supervisor: a terceira porta abre o painel do supervisor com o mesmo login
   if (M.direto && !$('#ir-sup')) {
-    $('.portas').insertAdjacentHTML('beforeend', `<button class="porta sup" id="ir-sup"><span class="ic">${ICONE_EQUIPE}</span><span class="tx"><b>Painel do supervisor</b><small>Conferir os adiantamentos da equipe e acompanhar os técnicos</small></span><span class="seta">${ICONES.seta}</span></button>`);
+    $('.portas').insertAdjacentHTML('beforeend', `<button class="porta sup" id="ir-sup"><span class="ic">${ICONE_EQUIPE}</span><span class="tx"><b>Painel do supervisor</b><small>Aprovar os adiantamentos da equipe e acompanhar os pedidos</small></span><span class="seta">${ICONES.seta}</span></button>`);
     $('#ir-sup').onclick = abrirPainelSupervisor;
   }
 }
@@ -531,7 +531,7 @@ async function telaAdiantTec(editar) {
   if (formAberto) return formAdiantTec(corpo, a);
   // pedido já enviado: mostra a situação
   const st = a.status;
-  const cab = { enviado: ['Enviado', 'Aguardando o supervisor: ele aprova ou manda para o Neidson. Você ainda pode alterar até lá.'], conferido: ['Conferido', 'Aguardando a aprovação do Neidson.'],
+  const cab = { enviado: ['Enviado', 'Aguardando aprovação do supervisor ou do Neidson. Você ainda pode alterar até alguém aprovar.'], conferido: ['Enviado', 'Aguardando aprovação.'],
     aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.`], recusado: ['Recusado', esc(a.dir_obs || '')],
     nao_precisa: ['Você não vai precisar nesta semana', `${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}`] }[st];
   corpo.innerHTML = `<div class="ad-status ${ST_AD[st][1]}"><b>${cab[0]}</b><p>${cab[1]}</p></div>

@@ -70,6 +70,7 @@ Abas da Administração: **Técnicos e GMs**, **Usuários**, **Logins do app** (
 - No cadastro do técnico, o campo **Usuário de login do app** liga as contas. Com Monitorados: o mesmo usuário do Monitorados. Sem Monitorados: crie um usuário (ex.: nome.sobrenome); o técnico entra no app com ele e a senha das Solicitações, e o app abre só as Solicitações.
 
 ## Adiantamento da semana (Onfly) e rota
+- **Aprovação**: assim que o técnico envia, o pedido fica **Aguardando aprovação** e o supervisor (Wesley) e o Neidson recebem aviso no celular na hora. Quem ver primeiro decide: aprovar, aprovar com ajuste (com motivo), devolver para corrigir ou recusar. Não existe mais a etapa "com o supervisor" / "com o Neidson". O adiantamento do próprio supervisor só o Neidson decide. Complementos continuam só com o Neidson.
 - O técnico informa as cidades da semana. A **partida** vem da cidade do cadastro; se ele estiver em outra cidade, troca só para aquela semana.
 - A rota é calculada por cidade (HeiGIT/openrouteservice: `api.heigit.org`, até 2000 rotas por dia no plano grátis) e aparece no mapa.
 - O site sugere a **melhor ordem**. O técnico pode mudar a ordem (por urgência, por exemplo), mas precisa contar o motivo. O supervisor e o Neidson veem a marca **"rota alterada"** e a rota sugerida.
