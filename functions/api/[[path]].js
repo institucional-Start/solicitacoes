@@ -317,6 +317,7 @@ async function garantirEsquema(db) {
     // Emerson Pontes saiu da empresa: fica inativo (não entra mais; o histórico continua)
     await db.prepare("UPDATE tecnicos SET ativo=0 WHERE nome='EMERSON PONTES'").run();
   }
+  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12b'").first())) await carregarGmsRef(db, GMS_REF_3, 'gms_ref_2026_12b');
   // Emerson Pontes: cadastro excluído de vez (pedido da equipe, dez/2026); os pedidos antigos continuam com o nome dele
   if (!(await db.prepare("SELECT 1 FROM config WHERE chave='emerson_excluido'").first())) {
     await db.batch([db.prepare("DELETE FROM tecnicos WHERE nome='EMERSON PONTES'"), db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('emerson_excluido', '1')")]);
@@ -756,6 +757,13 @@ async function carregarUsuariosApp(db) {
   ups.push(db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('usuarios_app_2026_12', ?)").bind(String(ups.length)));
   await db.batch(ups);
 }
+// 3ª carga (dez/2026): respostas das mensagens. GM sem código na lista fica só com o nome, até alguém informar o código.
+const GMS_REF_3 = [
+  [11242, 'MARCIO ALEXANDRO VOLMAM DA SILVA', 'JULIO CESAR (2315); ZE HUMBERTO (sem código)'],
+  [16933, 'LEONARDO VIEIRA MATA DE SOUZA', 'KARLOS SILVEIRA (2828); DANIEL JOSE (10457); LUCAS CAMPOS (15601)'],
+  [11138, 'WESLEY SANTOS SOARES', 'ANDRE GAMA (10624); EDIMARIO ANT (11727)'],
+  [10521, 'WESLEY JUNIOR FREITAS SILVA', 'GLEIDSON LOIOLA (sem código)'],
+];
 async function carregarGmsRef(db, lista = GMS_REF, chave = 'gms_ref_2026_11') {
   const tecs = (await db.prepare("SELECT id, cod, nome FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
   const ups = [];
