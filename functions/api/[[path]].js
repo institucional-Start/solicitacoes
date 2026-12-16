@@ -255,6 +255,11 @@ async function garantirEsquema(db) {
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
   if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_11'").first())) await carregarGmsRef(db);
+  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12'").first())) {
+    await carregarGmsRef(db, GMS_REF_2, 'gms_ref_2026_12');
+    // Emerson Pontes saiu da empresa: fica inativo (não entra mais; o histórico continua)
+    await db.prepare("UPDATE tecnicos SET ativo=0 WHERE nome='EMERSON PONTES'").run();
+  }
   // limpeza dos PDFs: o arquivo sai, a linha do anexo fica (com a data em que saiu)
   if (!ac.includes('removido_em')) await db.prepare('ALTER TABLE anexos ADD COLUMN removido_em TEXT').run();
   // último login pelo app Painel Start (para a tela "Logins do app" da Administração)
@@ -680,14 +685,28 @@ const GMS_REF = [
   [5352, 'WEVERTON MENDES DE ANDRADE FERREIRA', 'LUCAS CAMPOS (15601); DARLAN (4096)'],
   [10178, 'EVERTON CESAR CHAVES', 'ANDRE REMIGIO (10178)'],
 ];
-async function carregarGmsRef(db) {
+// 2ª carga (dez/2026): técnicos que estavam sem GM, preenchidos pela equipe. Os marcados "MSG" ainda vão ser confirmados.
+const GMS_REF_2 = [
+  [17316, 'CAUA HENRIQUE OLIVEIRA DE SOUSA', 'BRUNO SILVA (7018); PABLO CRISTA (17923)'],
+  [16780, 'ELIEBERTH MENDES DA SILVA', 'ALTEREDO CAS (12687)'],
+  [16934, 'ERICK FONSECA', 'LUCAS CAMPOS (15601); EDNEY MACHA (12171)'],
+  [16842, 'ESTEVAO VIANA FARIA', 'FERNANDO CAMBRAIA (2806)'],
+  [19386, 'GABRIEL VINICIUS MIZAEL DE OLIVEIRA', 'BRUNO SILVA (7018); PABLO CRISTA (17923)'],
+  [17040, 'HIURY DE DEUS PEREIRA', 'MARCELO CELESTINO (8726); LUIZ SERGIO (15793); PEDRO HENRIQ (219); MARCOS VINIC (1146)'],
+  [2227, 'JAIME PEREIRA', 'MARCELO CELESTINO (8726); WALMIR (5591)'],
+  [3577, 'JOSIMAR GOMES OLIVEIRA', 'EDNEY MACHA (12171)'],
+  [15044, 'PAULO VICTOR CARVALHO DE SOUZA', 'MARCELO CELESTINO (8726); LUIZ SERGIO (15793); PEDRO HENRIQ (219); MARCOS VINIC (1146)'],
+  [13985, 'RAFAEL FERREIRA', 'ANDRE REMIGIO (10178)'],
+  [19657, 'ROGERIO DE CAMARGO FLORENCIO', 'MARCO AUREL (16392)'],
+];
+async function carregarGmsRef(db, lista = GMS_REF, chave = 'gms_ref_2026_11') {
   const tecs = (await db.prepare("SELECT id, cod, nome FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
   const ups = [];
-  for (const [cod, nome, gms] of GMS_REF) {
+  for (const [cod, nome, gms] of lista) {
     const t = (cod && tecs.find((x) => x.cod === cod)) || tecs.find((x) => normNome(x.nome) === normNome(nome));
     if (t) ups.push(db.prepare('UPDATE tecnicos SET gm=? WHERE id=?').bind(gms, t.id));
   }
-  ups.push(db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('gms_ref_2026_11', ?)").bind(String(ups.length)));
+  ups.push(db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, String(ups.length)));
   await db.batch(ups);
 }
 
