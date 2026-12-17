@@ -1,0 +1,276 @@
+/* Pedidos · Equipe Institucional — no padrão visual da Apple Store (apple.com/br/store) */
+:root{
+  --bg:#f5f5f7; --ink:#1d1d1f; --sub:#6e6e73; --cinza:#86868b; --line:#d2d2d7; --line2:#e8e8ed;
+  --azul:#0071e3; --azul-link:#0066cc; --promo:#1d1d1f;
+  --verde:#1d8f3c; --laranja:#b64400; --vermelho:#e30000;
+  --tom-amostra:#f6eaee; --tom-folder:#e8eff6; --tom-bonif:#eeebf5; --tom-retira:#f6f1e3; --tom-lancado:#e8e8ed;
+  --fonte:"SF Pro Display","SF Pro Text","Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--fonte);font-size:17px;line-height:1.47059;letter-spacing:-.022em;-webkit-font-smoothing:antialiased;font-feature-settings:"ss01","cv11"}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer}
+a{color:var(--azul-link);text-decoration:none}
+a:hover{text-decoration:underline}
+.oculto{display:none!important}
+.num{font-variant-numeric:tabular-nums}
+
+/* ================= barra global (globalnav) ================= */
+.gnav{position:sticky;top:0;z-index:50;height:44px;background:rgba(250,250,252,.8);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px)}
+.gnav-in{max-width:1024px;height:44px;margin:0 auto;padding:0 22px;display:flex;align-items:center;justify-content:space-between}
+.gnav .logo{display:flex;align-items:center;background:none;border:0;padding:0 8px 0 0;height:44px}
+.gnav .logo img{height:18px;display:block}
+.gnav .links{display:flex;gap:0;flex:1;justify-content:space-between;max-width:640px;margin:0 24px}
+.gnav .links button{background:none;border:0;padding:0 8px;height:44px;font-size:12px;letter-spacing:-.01em;color:rgba(0,0,0,.8);transition:color .2s}
+.gnav .links button:hover{color:#000}
+.gnav .dir{display:flex;align-items:center;gap:14px;font-size:12px;color:rgba(0,0,0,.8)}
+.gnav .dir button{background:none;border:0;padding:0;font-size:12px;color:rgba(0,0,0,.8);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.gnav .dir button:hover{color:#000}
+.gnav .dir .ponto{width:7px;height:7px;border-radius:50%;background:#aeaeb2;display:inline-block}
+.gnav .dir .ok .ponto{background:#30d158}
+.gnav .dir .alerta .ponto{background:#ff9f0a}
+.gnav .dir .erro .ponto{background:#ff3b30}
+.chave{display:inline-flex;align-items:center;gap:6px}
+.chave i{width:28px;height:16px;border-radius:999px;background:#d1d1d6;position:relative;transition:background .2s;display:inline-block}
+.chave i::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s}
+.chave.on i{background:#34c759}
+.chave.on i::after{transform:translateX(12px)}
+
+/* faixa de aviso (como a faixa de promoção da Apple) */
+.ribbon{background:#fff;text-align:center;font-size:14px;padding:12px 22px;color:var(--ink)}
+.ribbon a,.ribbon button{color:var(--azul-link);background:none;border:0;padding:0;font-size:14px}
+.ribbon.sim{background:#fff8ec}
+
+/* ================= cabeçalho "Loja" ================= */
+.wrap{max-width:1260px;margin:0 auto;padding:0 max(22px,calc((100vw - 1260px)/2))}
+.cab-loja{max-width:1260px;margin:0 auto;padding:56px 140px 20px 140px;display:flex;justify-content:space-between;align-items:flex-start;gap:2rem}
+.cab-loja h1{font-size:80px;line-height:1.05;font-weight:600;letter-spacing:-.015em;margin:0;color:var(--ink)}
+.cab-loja .promo{text-align:right;max-width:330px;padding-top:8px}
+.cab-loja .promo b{display:block;font-size:28px;line-height:1.14;font-weight:600;letter-spacing:.007em;color:var(--promo)}
+.cab-loja .promo a,.cab-loja .promo button{display:block;margin-left:auto;margin-top:12px;font-size:14px;line-height:1.43;color:var(--azul-link);background:none;border:0;padding:0;text-align:right}
+.cab-loja .promo a:hover,.cab-loja .promo button:hover{text-decoration:underline}
+.cab-loja .promo small{display:block;font-size:12px;color:var(--cinza);margin-top:10px}
+
+/* ================= fileira de ícones (Mac, iPhone, iPad...) ================= */
+.atalhos{max-width:1260px;margin:0 auto;padding:56px 140px 24px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.atalhos::-webkit-scrollbar{display:none}
+.atalho{flex:none;width:118px;background:none;border:0;padding:0 0 6px;display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--ink)}
+.atalho .ic{width:84px;height:84px;border-radius:20px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.06);display:flex;align-items:center;justify-content:center;transition:transform .3s cubic-bezier(0,0,.5,1),box-shadow .3s}
+.atalho:hover .ic{transform:scale(1.04);box-shadow:0 4px 14px rgba(0,0,0,.1)}
+.atalho .n{font-size:34px;font-weight:600;letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}
+.atalho .n.zero{color:#c7c7cc}
+.atalho span{font-size:14px;font-weight:600;letter-spacing:-.016em;line-height:1.29}
+
+/* ================= prateleiras ================= */
+.prat{padding:28px 0 0}
+.prat-cab{max-width:1260px;margin:0 auto;padding:0 140px}
+.prat-cab h2{font-size:24px;line-height:1.17;font-weight:600;letter-spacing:.009em;margin:0}
+.prat-cab h2 span{color:var(--cinza)}
+/* grade: todos os pedidos visíveis de uma vez, alinhados com o título */
+.trilho{max-width:1260px;margin:0 auto;padding:18px 140px 36px;display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:14px}
+.setas{max-width:1260px;margin:-28px auto 0;padding:0 140px;display:flex;justify-content:flex-end;gap:12px}
+.seta{width:36px;height:36px;border-radius:50%;border:0;background:rgba(210,210,215,.64);color:rgba(0,0,0,.56);display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1;transition:background .2s,opacity .2s}
+.seta:hover{background:rgba(223,223,227,.7);color:rgba(0,0,0,.64)}
+.seta:disabled{opacity:.35;cursor:default}
+
+/* cartão alto, colorido, como "iPhone 18 Pro / A partir de R$ ..." */
+.card{width:100%;border-radius:18px;border:0;padding:0;text-align:left;position:relative;overflow:hidden;
+  background:#fff;box-shadow:2px 4px 12px rgba(0,0,0,.08);transition:transform .3s cubic-bezier(0,0,.5,1),box-shadow .3s cubic-bezier(0,0,.5,1);display:flex;flex-direction:column}
+.card:hover{transform:scale(1.0127);box-shadow:2px 4px 16px rgba(0,0,0,.16)}
+.card.tom-amostra{background:var(--tom-amostra)}
+.card.tom-folder{background:var(--tom-folder)}
+.card.tom-bonif{background:var(--tom-bonif)}
+.card.tom-retira{background:var(--tom-retira)}
+.card.tom-lancado{background:#fff}
+.card .txt{padding:18px 20px 0}
+.card .eti{font-size:11px;line-height:1.33;font-weight:600;letter-spacing:-.01em;text-transform:uppercase;color:rgba(0,0,0,.56);display:block;margin-bottom:6px}
+.card .eti.forte{color:#a1572a}
+.card h3{font-size:19px;line-height:1.21;font-weight:600;letter-spacing:.007em;margin:0;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .preco{font-size:14px;line-height:1.43;margin-top:4px;color:var(--ink)}
+.card .vis{margin-top:auto;padding:14px 20px 18px;display:flex;flex-direction:column;gap:6px}
+.card .linha-item{background:rgba(255,255,255,.78);border-radius:10px;padding:7px 10px;font-size:12.5px;line-height:1.3;display:flex;justify-content:space-between;gap:12px}
+.card .linha-item b{font-weight:600;white-space:nowrap}
+.card .linha-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .rodape{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:rgba(0,0,0,.56);padding-top:4px}
+.card .selo{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;background:rgba(255,255,255,.75);color:var(--ink)}
+.card .selo.aviso{color:var(--laranja)}
+.card .selo.ok{color:var(--verde)}
+.card .selo.erro{color:var(--vermelho)}
+.card.vazio{background:transparent;box-shadow:none;cursor:default;border:1px dashed var(--line);grid-column:1/-1}
+.card.vazio:hover{transform:none}
+.card.vazio .txt{padding:18px 20px}
+.card.vazio p{color:var(--sub);margin:2px 0 0;font-size:14px}
+.card.vazio h3{font-size:17px}
+.card.aviso-card{cursor:default;background:#fff}
+.card.aviso-card:hover{transform:none}
+.card.aviso-card .vis{margin-top:10px}
+.card.aviso-card .linha-item{background:#fff4e5;color:#7a3700;white-space:normal}
+.card.aviso-card .linha-item span{white-space:normal}
+
+/* ================= botões (padrão Apple) ================= */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:980px;border:0;padding:11px 22px;font-size:17px;line-height:1.18;font-weight:400;letter-spacing:-.022em;background:var(--azul);color:#fff;white-space:nowrap;transition:background .15s,opacity .15s}
+.btn:hover{background:#0077ed}
+.btn:disabled{opacity:.42;cursor:default}
+.btn.sec{background:#e8e8ed;color:var(--ink)}
+.btn.sec:hover{background:#dedee3}
+.btn.verde{background:#0071e3}
+.btn.verm{background:transparent;color:var(--azul-link);padding:11px 6px}
+.btn.verm:hover{text-decoration:underline;background:transparent}
+.btn.peq{padding:8px 16px;font-size:14px}
+.link{background:none;border:0;color:var(--azul-link);padding:0}
+
+/* ================= janela de detalhe ================= */
+.fundo{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.48);display:flex;align-items:flex-start;justify-content:center;padding:44px 16px;overflow:auto;animation:fade .25s}
+.sheet{background:#fff;border-radius:18px;width:100%;max-width:1360px;box-shadow:0 11px 34px rgba(0,0,0,.16);animation:sobe .4s cubic-bezier(.25,.1,.25,1);overflow:hidden;position:relative}
+.sheet.peq{max-width:480px}
+.fechar{position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:50%;border:0;background:#e8e8ed;color:#6e6e73;font-size:22px;line-height:1;z-index:2}
+.fechar:hover{background:#dedee3;color:#1d1d1f}
+.sheet-cab{padding:48px 56px 24px}
+.sheet-cab .eti{font-size:12px;font-weight:600;letter-spacing:-.01em;text-transform:uppercase;color:var(--sub)}
+.sheet-cab h2{margin:4px 0 6px;font-size:40px;line-height:1.1;font-weight:600;letter-spacing:0}
+.sheet-cab .de{color:var(--sub);font-size:17px}
+.sheet-corpo{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);border-top:1px solid var(--line2)}
+.sheet-corpo .esq{padding:28px 56px 36px;display:flex;flex-direction:column;gap:22px}
+.sheet-corpo .dir{background:var(--bg);display:flex;flex-direction:column;border-left:1px solid var(--line2)}
+.pdf{flex:1;border:0;width:100%;min-height:max(640px,72vh);background:var(--bg)}
+.email-conf{background:var(--bg);border-radius:14px;padding:16px 18px}
+.email-linha{display:flex;gap:10px;align-items:center;font-size:14px;margin-bottom:8px}
+.email-linha span{color:var(--sub);min-width:60px}
+.email-linha .link{margin-left:auto;font-size:13px}
+.email-corpo{white-space:pre-wrap;font-family:inherit;font-size:14px;line-height:1.5;background:#fff;border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin:0 0 10px}
+.pdf-bts{display:flex;gap:18px;align-items:center}
+.pdf-bts button{background:none;border:0;padding:0;font:inherit;color:var(--azul-link);cursor:pointer}
+.pdf-bts button:disabled,.pdf-bts a[aria-disabled]{opacity:.4;pointer-events:none}
+.pdf-bts a,.pdf-bts button{font-size:13px}
+.pdf-cheio{position:fixed;inset:0;z-index:200;background:#1d1d1f;display:flex;flex-direction:column;animation:sobe .25s}
+.pdf-cheio-cab{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:12px 22px;color:#f5f5f7;font-size:14px}
+.pdf-cheio-cab span{display:flex;gap:18px;align-items:center}
+.pdf-cheio-cab a{color:#2997ff}
+.pdf-cheio-cab button{background:#f5f5f7;color:#1d1d1f;border:0;border-radius:980px;padding:7px 16px;font:inherit;cursor:pointer}
+.pdf-cheio iframe{flex:1;border:0;width:100%}
+.pdf-paginas{padding:14px;display:flex;flex-direction:column;gap:10px;cursor:zoom-in}
+.pdf-paginas img{width:100%;height:auto;display:block;background:#fff;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.pdf-carregando{padding:40px 10px;text-align:center;color:var(--sub);font-size:14px}
+.pdf-dica{text-align:center;font-size:12px;color:var(--sub)}
+.pdf-cheio .zoom{display:flex;gap:8px}
+.pdf-cheio .zoom button{width:38px;height:34px;padding:0;font-size:20px}
+.pdf-rolagem{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;background:#2c2c2e}
+.pdf-folhas{width:100%;padding:10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;transition:width .2s}
+.pdf-folhas img{width:100%;height:auto;display:block;background:#fff}
+.pdf-rod{padding:12px 20px;font-size:12px;color:var(--sub);display:flex;justify-content:space-between;gap:1rem;border-top:1px solid var(--line2)}
+.sheet-rod{position:sticky;bottom:0;background:rgba(255,255,255,.9);backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--line2);padding:16px 56px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sheet-rod .esp{margin-right:auto;font-size:14px;color:var(--sub);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bloco h4{margin:0 0 10px;font-size:21px;font-weight:600;letter-spacing:.011em;color:var(--ink)}
+.info{display:grid;grid-template-columns:110px 1fr;gap:6px 16px;font-size:14px;margin:0}
+.info dt{color:var(--sub)}
+.info dd{margin:0}
+.aviso-box,.erro-box,.ok-box{border-radius:12px;padding:12px 16px;font-size:14px;line-height:1.43}
+.aviso-box{background:#fff4e5;color:#7a3700}
+.erro-box{background:#fff0f0;color:#9c0000}
+.ok-box{background:#effaf2;color:#155c2a}
+table.itens{width:100%;border-collapse:collapse;font-size:14px}
+table.itens th{font-size:12px;font-weight:600;color:var(--sub);text-align:left;padding:0 6px 8px;border-bottom:1px solid var(--line)}
+table.itens td{padding:12px 6px;border-bottom:1px solid var(--line2);vertical-align:middle}
+table.itens td.r,table.itens th.r{text-align:right;white-space:nowrap}
+table.itens .cod{color:var(--cinza);font-size:12px;display:block}
+table.itens tr.removido td{opacity:.35;text-decoration:line-through}
+table.itens input[type=number]{width:70px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;text-align:right;background:#fff}
+table.itens tfoot td{border-bottom:0}
+.rm{border:0;background:none;color:var(--cinza);font-size:20px;padding:0 4px;line-height:1}
+.rm:hover{color:var(--vermelho)}
+.linha-incluir{display:flex;gap:10px;align-items:center;margin-top:14px}
+.linha-incluir input{border:1px solid var(--line);border-radius:12px;padding:9px 12px;width:140px;background:#fff;font-size:14px}
+.seg{display:inline-flex;background:#e8e8ed;border-radius:9px;padding:2px;gap:2px}
+.seg button{border:0;background:none;border-radius:7px;padding:6px 14px;font-size:14px}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.14);font-weight:500}
+.campo{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--sub)}
+.campo input,.campo select{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fff;color:var(--ink);font-size:17px;outline:none;transition:border .15s,box-shadow .15s}
+.campo input:focus,.campo select:focus{border-color:var(--azul);box-shadow:0 0 0 4px rgba(0,125,250,.6)}
+.hist{list-style:none;margin:0;padding:0;font-size:12px;color:var(--sub)}
+.hist li{padding:4px 0}
+.hist b{color:var(--ink);font-weight:600}
+.check{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--ink)}
+.check input{width:18px;height:18px;accent-color:var(--azul)}
+.carregando{opacity:.55;pointer-events:none}
+
+/* ================= login (como o "Iniciar sessão" da Apple) ================= */
+.login{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:#fff}
+.login-cx{width:100%;max-width:480px;text-align:center}
+.login-cx img{height:40px;margin-bottom:28px}
+.login-cx h1{font-size:48px;margin:0;font-weight:600;letter-spacing:-.003em;line-height:1.08}
+.login-cx p{color:var(--sub);margin:12px 0 36px;font-size:21px;line-height:1.38}
+.login-cx form{display:flex;flex-direction:column;gap:12px;text-align:left;max-width:360px;margin:0 auto}
+.login-cx .btn{margin-top:12px;padding:14px}
+.login-cx small{display:block;margin-top:24px;color:var(--cinza);font-size:12px}
+
+/* ================= rodapé ================= */
+.rodape-pg{background:var(--bg);border-top:1px solid var(--line);margin-top:40px}
+.rodape-pg div{max-width:980px;margin:0 auto;padding:18px 22px 28px;font-size:12px;line-height:1.33;color:var(--sub)}
+
+/* ================= avisos (toast) ================= */
+#toasts{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:120;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{background:rgba(29,29,31,.92);color:#fff;border-radius:14px;padding:12px 18px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.25);animation:sobe .3s;max-width:min(92vw,560px);backdrop-filter:blur(10px)}
+.toast.erro{background:rgba(190,0,20,.94)}
+.toast.ok{background:rgba(29,29,31,.92)}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes sobe{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+
+/* ================= telas menores ================= */
+@media (max-width:1068px){
+  .cab-loja,.atalhos,.prat-cab,.setas{padding-left:max(22px,calc((100vw - 692px)/2));padding-right:max(22px,calc((100vw - 692px)/2))}
+  .trilho{padding-left:max(22px,calc((100vw - 692px)/2));padding-right:max(22px,calc((100vw - 692px)/2))}
+  .cab-loja h1{font-size:64px}
+  .gnav .links{display:none}
+}
+@media (max-width:734px){
+  .cab-loja{flex-direction:column;padding-top:36px}
+  .cab-loja h1{font-size:48px}
+  .cab-loja .promo{text-align:left;max-width:none}
+  .cab-loja .promo b{font-size:21px}
+  .cab-loja .promo a,.cab-loja .promo button{text-align:left;margin-left:0}
+  .trilho{grid-template-columns:1fr}
+  .card h3{font-size:24px}
+  .sheet-corpo{grid-template-columns:1fr}
+  .sheet-corpo .dir{border-left:0}
+  .sheet-cab{padding:48px 22px 20px}
+  .sheet-cab h2{font-size:32px}
+  .sheet-corpo .esq,.sheet-rod{padding-left:22px;padding-right:22px}
+  .gnav .dir .txt{display:none}
+  /* janela do pedido no celular: tela cheia, nada sai para os lados */
+  .fundo{padding:0}
+  .sheet{border-radius:0;min-height:100%;max-width:100%;box-shadow:none}
+  .sheet-cab{padding:56px 20px 18px}
+  .sheet-cab h2{font-size:26px;overflow-wrap:anywhere}
+  .sheet-cab .de{font-size:15px}
+  .sheet-corpo .esq{padding:20px 20px 24px;gap:20px;min-width:0}
+  .sheet-corpo .dir{border-top:1px solid var(--line2)}
+  .info{grid-template-columns:84px minmax(0,1fr);font-size:14px}
+  .info dd{overflow-wrap:anywhere}
+  table.itens,table.itens tbody,table.itens tfoot{display:block;width:100%}
+  table.itens thead{display:none}
+  table.itens tr{display:grid;grid-template-columns:auto auto 1fr auto auto;align-items:center;column-gap:10px;padding:12px 0;border-bottom:1px solid var(--line2)}
+  table.itens td{border:0;padding:0}
+  table.itens td.prod{grid-column:1/-1;padding-bottom:10px;font-size:15px;overflow-wrap:anywhere}
+  table.itens td.vol{color:var(--sub);font-size:13px}
+  table.itens td.pr{text-align:right;color:var(--sub);font-size:13px}
+  table.itens td.pr::after{content:" un."}
+  table.itens td.tot{font-weight:600}
+  table.itens input[type=number]{width:72px;font-size:16px;padding:8px}
+  table.itens .rm{width:34px;height:34px;font-size:20px}
+  table.itens tfoot tr{display:flex;justify-content:flex-end;gap:12px;border:0;padding-top:10px}
+  table.itens tfoot td:empty{display:none}
+  .linha-incluir{display:grid;grid-template-columns:1fr 76px;gap:8px}
+  .linha-incluir input{font-size:16px;min-width:0;width:auto !important}
+  .linha-incluir button{grid-column:1/-1}
+  .pdf-rod{flex-wrap:wrap;padding:12px 20px}
+  .pdf-bts{gap:20px;width:100%;justify-content:flex-end}
+  .pdf-bts #pdf-aba{display:none}
+  .sheet-rod{padding:12px 20px calc(12px + env(safe-area-inset-bottom));gap:10px}
+  .sheet-rod .esp{width:100%;margin-right:0}
+  .sheet-rod .esp input{flex:1;min-width:0 !important;font-size:16px}
+  .sheet-rod .esp{flex-wrap:nowrap}
+  .sheet-rod .btn{flex:1}
+  .pdf-cheio-cab{padding:10px 14px calc(10px);padding-top:calc(10px + env(safe-area-inset-top))}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
