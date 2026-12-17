@@ -603,7 +603,8 @@ async function enviarPush(db, v, sub, msg) {
 // tipos de aviso que o administrador pode ligar/desligar
 const PUSH_TIPOS = { tec_adiant: 'Técnico: adiantamento aprovado, ajustado, devolvido ou recusado', tec_lembrete: 'Técnico: lembrete do prazo do adiantamento (segunda, terça e quarta)',
   tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', adiant_novo: 'Supervisor e Neidson: adiantamento enviado pelo técnico (na hora)',
-  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento' };
+  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento',
+  dir_equipe: 'Diretoria: pedido de amostra aprovado ou recusado pela equipe no lugar dela' };
 async function pushLigados(db) {
   const r = await db.prepare("SELECT valor FROM config WHERE chave='push_tipos'").first();
   const v = r ? lerJson(r.valor) || {} : {};
@@ -2030,18 +2031,21 @@ async function rota(req, env, partes) {
       pode('equipe', 'admin'); exigeArte('modelo', 'aprov_modelo');
       arte = 'sala'; nomeAcao = 'O adesivo já tem na sala'; detalhe = obs || 'Pula a arte e a gráfica e segue como Folder';
     } else if (acao === 'aprovar') {
-      pode('diretor', 'admin');
+      pode('diretor', 'admin', 'equipe'); // equipe: só em situação especial, no lugar da diretoria (com motivo, fica registrado)
+      if (papel === 'equipe' && !obs) falha('Escreva por que a equipe está aprovando no lugar da diretoria.');
       if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a equipe anexar o espelho do orçamento.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
       for (const k of ['cif', 'folder']) if (st[k] === 'lancado') st[k] = 'aprovado'; // Folder ainda não separado continua em "Pedido" até a equipe separar
-      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(quem); aprovadoAgora = true; nomeAcao = 'Aprovou';
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria)` : quem); aprovadoAgora = true;
+      nomeAcao = papel === 'equipe' ? 'Aprovou no lugar da diretoria' : 'Aprovou';
       if (corpo.imprimir && st.cif && papel === 'diretor' && user.quem === PEDE_IMPRESSAO) { // diretor pediu o espelho impresso na mesa dele (só um aviso para a equipe)
         sets.push('imprimir=?'); args.push(JSON.stringify({ quem, quando: agoraTxt() }));
         detalhe = [obs, 'Pediu o espelho impresso na mesa'].filter(Boolean).join(' · ');
       }
     } else if (acao === 'recusar') {
-      pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
+      pode('diretor', 'admin', 'equipe'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
+      if (papel === 'equipe' && s.status !== 'aguardando_aprovacao') falha('A equipe só recusa no lugar da diretoria quando o pedido está aguardando aprovação.');
       if (!obs) falha('Informe o motivo da recusa.');
-      sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = 'Recusou';
+      sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = papel === 'equipe' ? 'Recusou no lugar da diretoria' : 'Recusou';
     } else if (acao === 'confirmar') {
       pode('equipe', 'admin'); exigeParte('aprovado'); avancar('confirmado'); nomeAcao = `Confirmou no sistema a parte ${ROT_PARTE[parte]}`;
     } else if (acao === 'carregar') {
@@ -2096,15 +2100,20 @@ async function rota(req, env, partes) {
     if (acao === 'carregar' && parte === 'folder') await baixarPedido(db, id, quem);
     // aviso no celular do técnico: pedido aprovado e saiu para entrega
     if (acao === 'aprovar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} foi aprovado`, corpo: `${ROT_TIPO_PED[s.tipo] || 'Pedido'} aprovado pela diretoria.`, url: '/?ir=pedido&id=' + id });
+    if (papel === 'equipe' && ['aprovar', 'recusar'].includes(acao)) { // a diretoria fica sabendo quando a equipe decide no lugar dela
+      const dirN = QUEM_DIRETOR.find((q) => q.toLowerCase() === String(s.diretor || '').toLowerCase());
+      const alvos = dirN ? ['dir:' + dirN] : QUEM_DIRETOR.map((q) => 'dir:' + q);
+      await notificar(env, 'dir_equipe', alvos, { titulo: `Pedido #${id} ${acao === 'aprovar' ? 'aprovado' : 'recusado'} pela equipe`, corpo: `${quem}, no lugar da diretoria: ${txt(obs, 120)}`, url: '/painel.html?ir=pedido&id=' + id });
+    }
     if (acao === 'carregar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} saiu para entrega`, corpo: parte && s.st_cif && s.st_folder ? `A parte ${ROT_PARTE[parte]} foi liberada para o carregamento.` : 'Liberado para o carregamento.', url: '/?ir=pedido&id=' + id });
     // avisos por e-mail para a equipe Institucional
     const link = new URL(req.url).origin + '/painel.html';
     const camposE = [['Técnico', `<b>${escH(s.tecnico_nome)}</b>${s.tecnico_cod ? ` ${codEmail(s.tecnico_cod)}` : ''}`], ['Tipo', escH(ROT_TIPO_PED[s.tipo] || s.tipo)]];
     const aviso = (assunto, etiqueta, cor, titulo, mensagens, extra = []) => avisarEmail(env, assunto, { etiqueta, cor, titulo, campos: [...camposE, ...extra], mensagens: mensagens.filter(Boolean) }, link);
     if (acao === 'aprovar') aviso(`Pedido #${id} aprovado por ${quem}`, 'Aprovado', 'verde', `Pedido #${id} aprovado`,
-      [s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? '<b>Pediu o espelho impresso na mesa dele.</b>' : ''], [['Aprovado por', escH(quem)]]);
+      [s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? '<b>Pediu o espelho impresso na mesa dele.</b>' : ''], [['Aprovado por', escH(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria) — ${obs}` : quem)]]);
     if (acao === 'recusar_modelo') aviso(`Pedido #${id}: ajuste no modelo do adesivo`, 'Ajuste no modelo', 'laranja', `Pedido #${id} · ajuste no modelo do adesivo`, [`<b>${escH(quem)} pediu:</b> ${escH(obs)}`]);
-    if (acao === 'recusar') aviso(`Pedido #${id} recusado por ${quem}`, 'Recusado', 'vermelho', `Pedido #${id} recusado`, [`<b>Motivo:</b> ${escH(obs)}`], [['Recusado por', escH(quem)]]);
+    if (acao === 'recusar') aviso(`Pedido #${id} recusado por ${quem}`, 'Recusado', 'vermelho', `Pedido #${id} recusado`, [`<b>Motivo:</b> ${escH(obs)}`], [['Recusado por', escH(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria)` : quem)]]);
     if (acao === 'contestar') aviso(`Espelho contestado · pedido #${id}`, 'Espelho contestado', 'laranja', `Pedido #${id} · espelho contestado`, [`<b>O técnico escreveu:</b> ${escH(obs)}`]);
     if (acao === 'entregar' && !corpo.completo) aviso(`Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, 'Entrega com problema', 'vermelho', `Pedido #${id} · entrega com problema (${ROT_PARTE[parte]})`,
       [corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : '']);

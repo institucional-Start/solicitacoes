@@ -780,6 +780,14 @@ function barraAprovacaoHTML(s) {
   return `<div class="barra-aprova"><div class="tx"><b>${ehDiretor() ? 'Aguardando a sua aprovação' : 'Aguardando aprovação · você pode aprovar como administrador'}</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
     <div class="bts"><button class="no" data-a="recusar">Recusar</button><button class="ok" data-a="aprovar">✓ Aprovar pedido</button></div></div>`;
 }
+// equipe: aprovar ou recusar no lugar da diretoria (situação especial, com motivo; fica registrado e o diretor é avisado)
+function aprovaEquipeHTML(s) {
+  if (papel() !== 'equipe' || s.status !== 'aguardando_aprovacao' || s.arte === 'aprov_modelo') return '';
+  const dir = s.diretor ? esc(s.diretor.charAt(0).toUpperCase() + s.diretor.slice(1)) : 'a diretoria';
+  return `<div class="eq-aprova"><div class="tx"><b>Situação especial: a diretoria não pode responder?</b>
+    <small>A equipe pode aprovar ou recusar no lugar da diretoria, só em caso específico. Fica registrado quem decidiu e o motivo, e ${s.diretor ? 'o diretor ' + dir : 'a diretoria'} recebe um aviso.</small></div>
+    <div class="bts"><button type="button" class="pilula contorno peq no" data-a="recusar_eq">Recusar</button><button type="button" class="pilula contorno peq" data-a="aprovar_eq">Aprovar no lugar da diretoria</button></div></div>`;
+}
 // uma linha do registro de avisos do pedido (com quem tratou, quando a equipe marcou)
 const msgAvisoHTML = (a) => `<div class="msg ${a.tipo}"><small>${ICO_AVISO[a.tipo] || '💬'} ${esc(a.quem)}${a.tipo === 'trava' ? ' travou' : a.tipo === 'destrava' ? ' destravou' : ''} · ${fmtDataHora(a.criado_em)}</small>${a.texto ? (a.tipo === 'trava' ? '<b>Motivo:</b> ' : '') + esc(a.texto) : ''}${a.tratado_em ? `<span class="trat">✓ Tratado por ${esc(a.tratado_por || '')} · ${fmtDataHora(a.tratado_em)}</span>` : ''}</div>`;
 // comentários dos diretores (a equipe vê no pedido; o técnico não)
@@ -798,6 +806,20 @@ async function excluirSolicitacao(id) {
 async function acao(id, nome, parte) {
   if (nome === 'excluir') return excluirSolicitacao(id);
   const doDetalhe = !!$('#modal');
+  if (nome === 'aprovar_eq' || nome === 'recusar_eq') { // equipe no lugar da diretoria: o motivo é obrigatório
+    const apr = nome === 'aprovar_eq', sd = cacheDet.get(+id) || {};
+    const dir = sd.diretor ? sd.diretor.charAt(0).toUpperCase() + sd.diretor.slice(1) : '';
+    const obs = await pedirNaTela({ titulo: apr ? 'Aprovar no lugar da diretoria' : 'Recusar no lugar da diretoria',
+      texto: `O pedido <b>#${id}</b>${dir ? ` (diretor: ${esc(dir)})` : ''} será ${apr ? 'aprovado' : 'recusado'} em seu nome, <b>${esc(eu.nome)}</b>. Fica registrado no histórico e ${dir ? esc(dir) + ' recebe' : 'a diretoria recebe'} um aviso.`,
+      rotulo: apr ? 'Por que a equipe está aprovando? (obrigatório)' : 'Motivo da recusa (o técnico vai ver)', longo: true, ok: apr ? 'Aprovar' : 'Recusar', perigo: !apr });
+    if (obs == null) return;
+    try {
+      await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo: { acao: apr ? 'aprovar' : 'recusar', obs } });
+      toast(apr ? 'Pedido aprovado no lugar da diretoria.' : 'Pedido recusado no lugar da diretoria.', 'ok');
+      await atualizarLista(true); if (doDetalhe) abrirDetalhe(id);
+    } catch (e) { tratarErro(e); }
+    return;
+  }
   const corpo = { acao: nome, parte };
   if (nome === 'recusar') { corpo.obs = await pedirTexto('Recusar solicitação #' + id, 'Motivo da recusa (o técnico vai ver)', { longo: true }); if (corpo.obs == null) return; }
   if (nome === 'comentar') { corpo.obs = await pedirTexto('Comentário', 'Escreva o comentário', { longo: true }); if (corpo.obs == null) return; }
@@ -903,6 +925,7 @@ function desenharDetalhe(s) {
       ${veOperacional() ? estoqueSalaHTML(s) : ''}
       ${veOperacional() ? separacaoHTML(s) : ''}
       ${ehEquipe() && s.responsavel_id && s.responsavel_id !== eu.id && EM_ANDAMENTO.includes(s.status) ? `<div class="aviso" style="margin-top:1.25rem">Este pedido está com <b>${esc(s.responsavel_nome)}</b>. Se ${esc(s.responsavel_nome.split(' ')[0])} não puder continuar, clique em <b>Assumir no lugar</b>: o pedido passa para você nas mesmas etapas e fica registrado no histórico.</div>` : ''}
+      ${aprovaEquipeHTML(s)}
       <div class="acoes" id="botoes">${acoesPossiveis(s).map((a) => `<button class="pilula ${BOTOES[a][1]} peq" data-a="${a}">${a === 'assumir' && s.responsavel_id && s.responsavel_id !== eu.id ? `Assumir no lugar de ${esc(s.responsavel_nome.split(' ')[0])}` : BOTOES[a][0]}</button>`).join('')}</div>
       <span class="rot-campo" style="margin-top:1.5rem">Histórico</span>
       ${historicoHTML(s.historico)}
@@ -1913,6 +1936,8 @@ iniciarAbertura(async () => {
   if (irQ) history.replaceState(null, '', '/painel.html');
   await irPara(irQ === 'adiant' ? 'adiant' : abaInicial());
   if (irQ === 'adiant' && baixarQ === 'planilha') setTimeout(oferecerPlanilhaAdiant, 600);
+  const idQ = +new URLSearchParams(location.search).get('id') || 0; // aviso de pedido: abre o pedido
+  if (irQ === 'pedido' && idQ) setTimeout(() => abrirDetalhe(idQ), 400);
 });
 
 

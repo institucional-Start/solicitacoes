@@ -1496,3 +1496,21 @@ html,body{max-width:100%;overscroll-behavior-x:none}
 .ad-sec-tit{font-size:1.3rem;font-weight:600;margin:0 0 .8rem}
 @media (max-width:1100px){.ad-pc{grid-template-columns:1fr}.ad-pc .b{justify-content:flex-start}}
 @media (max-width:640px){.ad-pend{padding:1rem;border-radius:1.2rem}.ad-pc .b{display:grid;grid-template-columns:1fr 1fr}.ad-pc .b .pilula{justify-content:center}.ad-xlsx{width:100%}.ad-topo-d{justify-content:flex-start;width:100%}}
+
+/* equipe aprova no lugar da diretoria (situação especial): visível, mas mais discreto que a barra da diretoria */
+.eq-aprova{margin-top:1.5rem;border:1px solid #ead9a8;background:#fffaf0;border-radius:14px;padding:.9rem 1rem;display:flex;gap:1rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.eq-aprova .tx{flex:1 1 20rem;min-width:0}
+.eq-aprova .tx b{display:block;font-size:.92rem;font-weight:600}
+.eq-aprova .tx small{display:block;margin-top:.2rem;font-size:.8rem;color:rgba(17,17,17,.62);line-height:1.45}
+.eq-aprova .bts{display:flex;gap:.5rem;flex-wrap:wrap}
+.eq-aprova .no{color:#b4372d;border-color:#e5b4ae}
+@media (max-width:640px){.eq-aprova .bts{width:100%}.eq-aprova .bts button{flex:1 1 auto}}
+/* celular: separação para o Sankhya em cartões (código e quantidade em cima, nome do produto na linha inteira embaixo) */
+@media (max-width:640px){
+  .sep-bloco table,.sep-bloco tbody{display:block;width:100%}
+  .sep-bloco tr{display:grid;grid-template-columns:1fr auto;gap:.3rem .75rem;align-items:center;padding:.65rem 0;border-bottom:1px solid var(--line)}
+  .sep-bloco tr:last-child{border-bottom:0}
+  .sep-bloco td{display:block;width:auto!important;padding:0!important;border:0!important;min-width:0}
+  .sep-bloco td:nth-child(2){grid-column:1/-1;grid-row:2;word-break:normal;overflow-wrap:anywhere}
+  .sep-bloco td:nth-child(3){text-align:right}
+}
