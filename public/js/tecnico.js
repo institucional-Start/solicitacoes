@@ -689,7 +689,9 @@ function formAdiantTec(corpo, a) {
       F.rota = r; F.rotaCids = [...F.cids]; F.ordemEdit = null;
       if (!alterada()) F.ordemJust = '';
       const calc = combCalc();
-      if (calc != null && (!(lerReais(F.comb) > 0) || (antes != null && Math.abs(lerReais(F.comb) - antes) < 1))) { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); }
+      // o sugerido mostra o valor exato; o "valor que vou pedir" já vem arredondado para cima, em real inteiro (sem centavos para o Neidson)
+      const cheio = calc != null ? Math.ceil(calc - 1e-9) : null;
+      if (calc != null && (!(lerReais(F.comb) > 0) || (antes != null && Math.abs(lerReais(F.comb) - antes) < 1))) { F.comb = String(cheio); $('[data-v=comb]', corpo).value = fmt(cheio); }
       desenharRota(); somar();
     } catch (er) { tratarErro(er); }
     if (b && b.isConnected) { b.disabled = false; b.textContent = t0; }
@@ -712,7 +714,7 @@ function formAdiantTec(corpo, a) {
       ${calc != null ? `<div class="rota-calc"><span>${kmTxt(F.rota.km)} km ÷ ${M.km_por_litro} km/L = ${(F.rota.km / M.km_por_litro).toFixed(1).replace('.', ',')} L × ${reais(p)} = ${reais(base)} + ${Math.round((M.margem || 0) * 100)}% de margem</span><b>${reais(calc)}</b>
         <button type="button" class="link-sub" id="ad-usar">Usar o valor sugerido</button></div>` : '<p class="sub">Informe o preço do litro para calcular o combustível sugerido.</p>'}`;
     desenharMapa($('#ad-mapa', box), F.rota);
-    const u = $('#ad-usar', box); if (u) u.onclick = () => { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); somar(); };
+    const u = $('#ad-usar', box); if (u) u.onclick = () => { const cheio = Math.ceil(calc - 1e-9); F.comb = String(cheio); $('[data-v=comb]', corpo).value = fmt(cheio); somar(); }; // arredondado para cima, sem centavos
     const bo = $('#ad-ord', box); if (bo) bo.onclick = () => { F.ordemEdit = [...F.rota.ordem]; desenharRota(); };
     const bs = $('#ad-ord-sug', box); if (bs) bs.onclick = (e) => calcular(null, e.currentTarget);
     const bc = $('#ad-ord-canc', box); if (bc) bc.onclick = () => { F.ordemEdit = null; desenharRota(); };
