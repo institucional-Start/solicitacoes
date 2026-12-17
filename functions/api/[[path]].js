@@ -1398,18 +1398,31 @@ async function rota(req, env, partes) {
     const L = tecs.map((t) => ({ t, a: lerAdiant(ad.results.find((x) => x.tecnico_id === t.id)) }))
       .map((x) => ({ ...x, st: x.a ? x.a.status : 'falta' }))
       .sort((p, q) => ORD[p.st] - ORD[q.st] || p.t.nome.localeCompare(q.t.nome));
-    const COLS = [['Técnico', 38, 't'], ['Cód.', 8, 'n'], ['GMs', 62, 't'], ['Situação', 22, 'st'], ['Enviado em', 16, 'dh'], ['Cidades da semana', 40, 't'], ['Km', 8, 'n'],
+    const COLS = [['Técnico', 38, 't'], ['Cód.', 8, 'n'], ['Situação', 22, 'st'], ['Enviado em', 16, 'dh'], ['Cidades da semana', 40, 't'], ['Km', 8, 'n'],
       ['Combustível', 14, 'r'], ['Alimentação', 14, 'r'], ['Hotel', 12, 'r'], ['Outros', 12, 'r'], ['Pedido', 14, 'r'], ['Aprovado', 14, 'r'], ['Complemento aprovado', 21, 'r'], ['Aprovado por', 18, 't'], ['Observação', 50, 't']];
     const linhas = L.map(({ t, a, st }, i) => {
       const comp = a ? cps.filter((c) => c.adiant_id === a.id && c.status === 'aprovado').reduce((s2, c) => s2 + (c.dir_valor != null ? c.dir_valor : c.total), 0) : 0;
       const obs = !a ? '' : st === 'nao_precisa' ? [NAO_MOTIVOS[a.nao_motivo], a.nao_txt].filter(Boolean).join(' — ')
         : [a.fora_prazo ? 'Fora do prazo' : '', a.rota && a.rota.alterada ? 'Rota alterada: ' + (a.rota.ordem_just || '') : '', a.dev_obs ? 'Devolvido: ' + a.dev_obs : '', a.dir_obs ? 'Neidson: ' + a.dir_obs : '', a.sup_obs ? 'Supervisor: ' + a.sup_obs : '', a.obs].filter(Boolean).join(' · ');
       const tem = a && st !== 'nao_precisa';
-      return { fundo: i % 2, cor: COR[st], v: [t.nome, t.cod || '', t.gm || '', ROT[st] || st, a ? dataBR(a.enviado_em || a.criado_em) : null, tem ? (a.cidades || []).join(', ') : '',
+      return { fundo: i % 2, cor: COR[st], v: [t.nome, t.cod || '', ROT[st] || st, a ? dataBR(a.enviado_em || a.criado_em) : null, tem ? (a.cidades || []).join(', ') : '',
         tem && a.rota && a.rota.km ? Math.round(a.rota.km) : '', tem ? a.comb : '', tem ? a.alim : '', tem ? a.hotel : '', tem ? a.outros : '', tem ? a.total : '',
         st === 'aprovado' ? valorFinal(a) : '', comp || '', a && ['aprovado', 'recusado'].includes(st) && a.dir_por ? a.dir_por : '', obs] };
     });
-    return new Response(planilhaXlsx(COLS, linhas, 'Semana ' + semana.slice(8, 10) + '-' + semana.slice(5, 7)), {
+    // topo: logo da Start, título com a semana (segunda a sexta), quando foi gerada e o resumo para o diretor
+    const fmtD = (d) => d.toISOString().slice(8, 10) + '/' + d.toISOString().slice(5, 7);
+    const seg = new Date(semana + 'T12:00:00Z'), sex = new Date(seg.getTime() + 4 * 864e5), agora = new Date(Date.now() - 3 * 36e5);
+    const conta = (...sts) => L.filter((x) => sts.includes(x.st)).length;
+    const vAprov = L.filter((x) => x.st === 'aprovado').reduce((t, x) => t + (Number(valorFinal(x.a)) || 0), 0);
+    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+    const resumo = [plural(L.length, 'técnico', 'técnicos'), `${plural(conta('aprovado'), 'aprovado', 'aprovados')} (${brl(vAprov)})`, `${conta('enviado', 'conferido')} aguardando aprovação`,
+      conta('devolvido') ? plural(conta('devolvido'), 'devolvido para corrigir', 'devolvidos para corrigir') : '', `${conta('falta')} falta responder`,
+      conta('recusado') ? plural(conta('recusado'), 'recusado', 'recusados') : '', conta('nao_precisa') ? `${conta('nao_precisa')} não ${conta('nao_precisa') === 1 ? 'vai' : 'vão'} precisar` : ''].filter(Boolean).join(' · ');
+    let logo = null;
+    try { const u = new URL('/img/logo-planilha.png', req.url); const r = await (env.ASSETS ? env.ASSETS.fetch(u) : fetch(u)); if (r.ok) logo = new Uint8Array(await r.arrayBuffer()); } catch (e) { logo = null; }
+    const topo = { titulo: `Adiantamentos Onfly — semana de ${fmtD(seg)} a ${fmtD(sex)}/${sex.getUTCFullYear()}`,
+      sub: `Start Química · equipe Institucional · gerado em ${fmtD(agora)}/${agora.getUTCFullYear()} ${agora.toISOString().slice(11, 16)}`, resumo, logo, logoW: 170, logoH: 69 };
+    return new Response(planilhaXlsxAbas([{ nome: 'Semana ' + semana.slice(8, 10) + '-' + semana.slice(5, 7), cols: COLS, linhas, topo }]), {
       headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="adiantamentos_semana_${semana}.xlsx"` },
     });
   }
@@ -2767,10 +2780,10 @@ async function rota(req, env, partes) {
 // ---------- planilha Excel (.xlsx) feita à mão: XML + zip "armazenado" (sem biblioteca) ----------
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-function zipArmazenado(arquivos) { // [[nome, texto]]
+function zipArmazenado(arquivos) { // [[nome, texto ou bytes]]
   const enc = new TextEncoder(), partes = [], centrais = []; let pos = 0;
   for (const [nome, texto] of arquivos) {
-    const n = enc.encode(nome), d = enc.encode(texto), crc = crc32(d);
+    const n = enc.encode(nome), d = texto instanceof Uint8Array ? texto : enc.encode(texto), crc = crc32(d);
     const loc = new DataView(new ArrayBuffer(30));
     [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, 0, 2], [12, 0x21, 2], [14, crc, 4], [18, d.length, 4], [22, d.length, 4], [26, n.length, 2], [28, 0, 2]]
       .forEach(([o, v, t]) => (t === 4 ? loc.setUint32(o, v, true) : loc.setUint16(o, v, true)));
@@ -2791,7 +2804,8 @@ const xmlEsc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': 
 const letraCol = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 // cols: [[título, largura, tipo]] tipo t=texto, n=número, nb=número em negrito, d=data, st=situação colorida; linhas: [{ fundo: 0|1, cor, v: [...] }]
 function planilhaXlsx(cols, linhas, aba = 'Itens') { return planilhaXlsxAbas([{ nome: aba, cols, linhas }]); }
-// várias abas no mesmo arquivo (backup): abas = [{ nome, cols, linhas }]
+// várias abas no mesmo arquivo (backup): abas = [{ nome, cols, linhas, topo? }]
+// topo (opcional): { titulo, sub, resumo, logo: bytes PNG, logoW, logoH } -> logo no canto, 3 linhas de título e a tabela começa na linha 5
 function planilhaXlsxAbas(abas) {
   const usados = new Set();
   abas = abas.map((a, k) => { let nm = String(a.nome).replace(/[\\/?*\[\]:']/g, '').slice(0, 31) || 'Aba ' + (k + 1); while (usados.has(nm)) nm = nm.slice(0, 28) + ' ' + k; usados.add(nm); return { ...a, nome: nm }; });
@@ -2803,39 +2817,58 @@ function planilhaXlsxAbas(abas) {
     const num = ['n', 'nb', 'd', 'r', 'dh'].includes(tipo) && v !== '' && isFinite(Number(v));
     return num ? `<c r="${ref}" s="${s}"><v>${Number(v)}</v></c>` : `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
   };
-  const folhas = abas.map(({ cols, linhas }) => {
-    const ult = letraCol(cols.length - 1), n = linhas.length + 1;
-    const cab = `<row r="1" ht="22" customHeight="1">${cols.map((c, i) => `<c r="${letraCol(i)}1" s="19" t="inlineStr"><is><t>${xmlEsc(c[0])}</t></is></c>`).join('')}</row>`;
-    const corpo = linhas.map((l, k) => `<row r="${k + 2}">${l.v.map((v, i) => cel(letraCol(i) + (k + 2), v, cols[i][2], l.fundo, l.cor)).join('')}</row>`).join('');
+  const folhas = abas.map(({ cols, linhas, topo }, k) => {
+    const h = topo ? 5 : 1; // linha do cabeçalho
+    const ult = letraCol(cols.length - 1), n = linhas.length + h;
+    const tit = (r, txt, st) => `<row r="${r}" ht="24" customHeight="1"><c r="C${r}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(txt || '')}</t></is></c></row>`;
+    const cimo = topo ? tit(1, topo.titulo, 20) + tit(2, topo.sub, 21) + tit(3, topo.resumo, 22) : '';
+    const cab = `<row r="${h}" ht="22" customHeight="1">${cols.map((c, i) => `<c r="${letraCol(i)}${h}" s="19" t="inlineStr"><is><t>${xmlEsc(c[0])}</t></is></c>`).join('')}</row>`;
+    const corpo = linhas.map((l, j) => `<row r="${j + h + 1}">${l.v.map((v, i) => cel(letraCol(i) + (j + h + 1), v, cols[i][2], l.fundo, l.cor)).join('')}</row>`).join('');
+    const pane = topo ? `<pane xSplit="1" ySplit="${h}" topLeftCell="B${h + 1}" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="B${h + 1}" sqref="B${h + 1}"/>`
+      : `<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>`;
+    const desenho = topo && topo.logo ? `<drawing r:id="rId1"/>` : '';
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>
+<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0">${pane}</sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="16"/><cols>${cols.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c[1]}" customWidth="1"/>`).join('')}</cols>
-<sheetData>${cab}${corpo}</sheetData><autoFilter ref="A1:${ult}${n}"/><pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+<sheetData>${cimo}${cab}${corpo}</sheetData><autoFilter ref="A${h}:${ult}${n}"/><pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${desenho}</worksheet>`;
   });
   const borda = 'borderId="1" applyBorder="1"';
   // estilos de cada célula: fonte, fundo, borda fina cinza; data em dd/mm/aaaa; tudo alinhado à esquerda (números à direita)
   const xf = (font, fill, numFmt = 0, h = 'left') => `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${numFmt ? ' applyNumberFormat="1"' : ''}><alignment horizontal="${h}" vertical="center"/></xf>`;
-  const porFundo = (fill) => [xf(0, fill), xf(1, fill), xf(0, fill, 164), xf(3, fill), xf(4, fill), xf(5, fill), xf(0, fill, 0, 'right'), xf(0, fill, 165, 'right'), xf(0, fill, 166)];
+  const porFundo = (fill) => [xf(0, fill), xf(1, fill), xf(0, fill, 164), xf(9, 6), xf(10, 5), xf(11, 7), xf(0, fill, 0, 'right'), xf(0, fill, 165, 'right'), xf(0, fill, 166)]; // situação: fundo claro da cor
+  const xt = (font) => `<xf numFmtId="0" fontId="${font}" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>`;
   const estilos = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="3"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="&quot;R$&quot; #,##0.00"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy hh:mm"/></numFmts>
-<fonts count="6"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-<font><sz val="11"/><color rgb="FF9A6B00"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF17803D"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FFB3261E"/><name val="Calibri"/></font></fonts>
-<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFF4F6FA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B1633"/><bgColor indexed="64"/></patternFill></fill></fills>
+<fonts count="12"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+<font><sz val="11"/><color rgb="FF9A6B00"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF17803D"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FFB3261E"/><name val="Calibri"/></font>
+<font><b/><sz val="15"/><color rgb="FF0B1633"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF6B6B6B"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF0B1633"/><name val="Calibri"/></font>
+<font><b/><sz val="11"/><color rgb="FF8A6100"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF17803D"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFB3261E"/><name val="Calibri"/></font></fonts>
+<fills count="8"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFF4F6FA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B1633"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4EA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF6DB"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFDECEC"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFDFE3EA"/></left><right style="thin"><color rgb="FFDFE3EA"/></right><top style="thin"><color rgb="FFDFE3EA"/></top><bottom style="thin"><color rgb="FFDFE3EA"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="20"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${[...porFundo(2), ...porFundo(3)].join('')}<xf numFmtId="0" fontId="2" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>
+<cellXfs count="23"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${[...porFundo(2), ...porFundo(3)].join('')}<xf numFmtId="0" fontId="2" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>${xt(6)}${xt(7)}${xt(8)}</cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
-  const ref = (a) => `'${xmlEsc(a.nome).replace(/'/g, "''")}'!$A$1:$${letraCol(a.cols.length - 1)}$${a.linhas.length + 1}`;
+  const ref = (a) => { const h = a.topo ? 5 : 1; return `'${xmlEsc(a.nome).replace(/'/g, "''")}'!$A$${h}:$${letraCol(a.cols.length - 1)}$${a.linhas.length + h}`; };
+  // logo: desenho com tamanho fixo (oneCellAnchor), para não esticar com a altura das linhas
+  const EMU = 9525, comLogo = abas.map((a, k) => (a.topo && a.topo.logo ? k : -1)).filter((k) => k >= 0);
+  const extras = comLogo.flatMap((k) => { const t = abas[k].topo, w = t.logoW || 170, hh = t.logoH || Math.round(w / 2.48); return [
+    [`xl/worksheets/_rels/sheet${k + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${k + 1}.xml"/></Relationships>`],
+    [`xl/drawings/drawing${k + 1}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>${6 * EMU}</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>${8 * EMU}</xdr:rowOff></xdr:from><xdr:ext cx="${w * EMU}" cy="${hh * EMU}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo Start"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w * EMU}" cy="${hh * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`],
+    [`xl/drawings/_rels/drawing${k + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo${k + 1}.png"/></Relationships>`],
+    [`xl/media/logo${k + 1}.png`, t.logo],
+  ]; });
   return zipArmazenado([
-    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${abas.map((_, k) => `<Override PartName="/xl/worksheets/sheet${k + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${comLogo.length ? '<Default Extension="png" ContentType="image/png"/>' : ''}${comLogo.map((k) => `<Override PartName="/xl/drawings/drawing${k + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${abas.map((_, k) => `<Override PartName="/xl/worksheets/sheet${k + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${abas.map((a, k) => `<sheet name="${xmlEsc(a.nome)}" sheetId="${k + 1}" r:id="rId${k + 1}"/>`).join('')}</sheets><definedNames>${abas.map((a, k) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${k}" hidden="1">${ref(a)}</definedName>`).join('')}</definedNames></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${abas.map((_, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${k + 1}.xml"/>`).join('')}<Relationship Id="rId${abas.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ...folhas.map((f, k) => [`xl/worksheets/sheet${k + 1}.xml`, f]),
     ['xl/styles.xml', estilos],
+    ...extras,
   ]);
 }
 
