@@ -645,6 +645,9 @@ function andamentoHTML(s) {
 // ---------- resumo do espelho: valores lidos do PDF do Sankhya + conferência com o que o técnico pediu ----------
 const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtdTxt = (cx, un, volUn) => [cx ? `${fmtQtd(cx)} cx` : '', un ? `${fmtQtd(un)} ${(volUn || 'un').toLowerCase()}` : ''].filter(Boolean).join(' + ') || '0';
+// unidades por caixa do catálogo (ex.: 4X5L -> 4): 1 cx pedida = 4 BB no espelho não é diferença
+const PACK = new Map();
+fetch('/data/produtos.json').then((r) => r.json()).then((ps) => ps.forEach((p) => { const n = Number(p.e && p.e.n); if (p.e && p.e.tipo === 'multi' && n > 1) PACK.set(String(p.c), n); })).catch(() => {});
 function divergencias(s, l) {
   const ped = new Map(), esp = new Map();
   for (const i of (s.clientes || []).flatMap((c) => c.itens)) {
@@ -661,7 +664,7 @@ function divergencias(s, l) {
   }
   const extras = [...esp.values()].filter((e) => !ped.has(e.cod));
   const faltam = [...ped.values()].filter((p) => p.cif && !esp.has(p.cod)); // o Folder nem sempre entra no espelho
-  const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => e.cx !== p.cx || e.un !== p.un);
+  const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => { if (e.cx === p.cx && e.un === p.un) return false; const n = PACK.get(String(e.cod)); return !(n && e.cx === 0 && Math.abs(e.un - (p.cx * n + p.un)) < 1e-9); });
   return { extras, faltam, qtd, total: extras.length + faltam.length + qtd.length };
 }
 // frete do espelho em destaque: FOB vem para a empresa e depois segue; CIF vai direto para a pessoa
