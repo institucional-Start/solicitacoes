@@ -627,7 +627,7 @@ function andamentoHTML(s) {
     const et = s['st_' + p], prox = PROX[et] && PROX[et][p];
     let corpo = '';
     const op = veOperacional();
-    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Lance a parte CX no Sankhya e anexe o <b>PDF do espelho do orçamento</b> acima. Ao anexar, a CX fica como lançada e o pedido vai para a aprovação da diretoria.</p>` : `<p class="sub">A equipe ainda vai anexar o espelho do orçamento.</p>`;
+    if (p === 'cif' && et === 'pedido') corpo += op ? `<p class="sub">Clique em <b>Gerar espelho (Sankhya)</b> acima: o espelho sai com os dados do Sankhya e o pedido vai para a aprovação da diretoria.</p>` : `<p class="sub">A equipe ainda vai gerar o espelho do orçamento.</p>`;
     const esperaArte = p === 'folder' && et === 'pedido' && s.arte && s.arte !== 'sala';
     if (esperaArte) corpo += `<p class="sub">O adesivo ainda passa pela arte e pela gráfica. Quando chegar na sala, o Folder segue daqui.</p>`;
     else if (p === 'folder' && et === 'pedido') corpo += op ? `<p class="sub">Separe os itens na sala, defina as caixas e o PLT abaixo e marque como separado${s.aprovado_em ? '. O pedido já está aprovado: ao separar, o Folder segue direto para a confirmação' : ''}.</p>` : `<p class="sub">A equipe ainda vai separar o Folder${s.aprovado_em ? '' : ps.length > 1 ? ' (não impede a aprovação: ele é separado depois)' : ''}.</p>`;
@@ -708,7 +708,8 @@ function espelhoHTML(s) {
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
         ${verPdfHTML(x)}${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
         : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
-      ${podeAnexar ? `<div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula escura peq" id="esp-env">Anexar espelho</button></div>` : ''}
+      ${podeAnexar ? `<div class="esp-envio"><button class="pilula escura peq" id="esp-gerar">${lista.length ? 'Gerar espelho de novo (Sankhya)' : 'Gerar espelho (Sankhya)'}</button><small class="sub" id="esp-gerar-txt">Puxa os dados do Sankhya pelo seu computador e anexa aqui.</small></div>
+        <details style="margin-top:.6rem"><summary class="sub" style="cursor:pointer">Anexar um PDF à mão</summary><div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula clara peq" id="esp-env">Anexar espelho</button></div></details>` : ''}
     </div>`;
 }
 // adesivo: modelo em PDF (o técnico também vê), aprovação do modelo pela diretoria, orçamento aprovado por e-mail (a equipe marca), gráfica
@@ -760,6 +761,25 @@ function ligarAndamento(s, c) {
     if (!(await confirmar('Remover este espelho do pedido?', { titulo: 'Remover espelho', ok: 'Remover', perigo: true }))) return;
     try { await chamar('anexos/' + b.dataset.remEsp, { metodo: 'DELETE' }); toast('Espelho removido. Anexe o novo espelho.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); } catch (e) { tratarErro(e); }
   }));
+  // Gerar espelho: a ponte do computador da equipe (localhost) puxa os dados do Sankhya e anexa aqui
+  const ger = $('#esp-gerar', c);
+  if (ger) ger.onclick = async () => {
+    if (/iphone|ipad|ipod|android|mobile/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+      return toast('Não é possível realizar essa ação por esse dispositivo. Gere o espelho pelo computador da empresa.', 'erro');
+    const txt = $('#esp-gerar-txt', c), antes = (s.anexos || []).filter((x) => x.tipo === 'espelho').length;
+    const w = window.open(`http://localhost:8765/ponte/gerar-espelho?sol=${s.id}&t=${encodeURIComponent(token)}`, 'gerar_espelho', 'width=520,height=380');
+    if (!w) return toast('O navegador bloqueou a janela. Permita pop-ups deste site e clique de novo.', 'erro');
+    ger.disabled = true; ger.textContent = 'Gerando espelho…'; if (txt) txt.textContent = 'Puxando os dados do Sankhya…';
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try {
+        cacheDet.delete(s.id);
+        const d = await chamar(`solicitacoes/${s.id}`);
+        if ((d.anexos || []).filter((x) => x.tipo === 'espelho').length > antes) { toast('Espelho gerado e anexado.', 'ok'); await atualizarLista(true); abrirDetalhe(s.id); return; }
+      } catch {}
+    }
+    ger.disabled = false; ger.textContent = 'Gerar espelho (Sankhya)'; if (txt) txt.textContent = 'Não apareceu: veja a mensagem na janelinha que abriu.';
+  };
   const env = $('#esp-env', c);
   if (env) env.onclick = async () => {
     const arq = $('#esp-arq', c).files[0];
