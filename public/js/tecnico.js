@@ -43,7 +43,8 @@ let TECS_GM = [];
 const gmParaOutro = () => !MODO_EQUIPE && ehGM() && !!form && +form.para_tecnico_id > 0;
 const nomeTecnicoAtual = () => (MODO_EQUIPE ? (tecnicos.find((t) => t.id == form?.tecnico_id) || {}).nome : gmParaOutro() ? (TECS_GM.find((t) => t.id == form.para_tecnico_id) || {}).nome : eu?.nome);
 
-async function sair() {
+async function sair(manual) {
+  if (manual) avisarAppSaiu();
   if (token && !MODO_EQUIPE) await desligarAppPush((c, o = {}) => api(c, { ...o, token }));
   guardar(CH_TOKEN, null); guardar(CH_TOKEN + '_user', null); token = null; eu = null;
   if (MODO_EQUIPE) location.href = '/painel.html'; else telaLogin();
@@ -66,7 +67,7 @@ function ir(id) {
   if (id === 'historico') return meuHistorico();
   if (id === 'adiant') return telaAdiantTec();
   if (id === 'painel') return (location.href = '/painel.html');
-  if (id === 'sair') return sair();
+  if (id === 'sair') return sair(true);
 }
 function montarCab(ativo, fixo) {
   const usuario = !eu || !token ? null : MODO_EQUIPE
@@ -114,9 +115,8 @@ function telaLogin() {
           <button type="button" class="acesso-painel" id="abrir-equipe" aria-expanded="false"><span><small>Não é técnico?</small><b>Equipe Institucional e diretoria</b></span><span class="bola">${ICONES.diag}</span></button>
           <form class="cartao-login equipe oculto" id="f-equipe">
             <span class="sobr" id="eq-sobr">Equipe Institucional e diretoria</span>
-            <div class="tabs-login" role="tablist"><button type="button" class="on" data-aba="equipe" role="tab">Equipe Institucional</button><button type="button" data-aba="visao" role="tab">Diretoria</button></div>
             <h2 id="eq-tit">Bem-vindo!</h2>
-            <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel.</p>
+            <p class="intro" id="eq-intro">Entre com seu login e sua senha para acessar o painel. Diretoria: o mesmo login e senha do Monitorados.</p>
             <div id="eq-login-campo"><label for="l-login">Login</label><input type="text" id="l-login" autocapitalize="none" autocomplete="username" placeholder="seu.login" required></div>
             <label for="l-senha">Senha</label><div class="campo-senha"><input type="password" id="l-senha" autocomplete="current-password" placeholder="Digite sua senha" required><button type="button" class="mostrar">Mostrar</button></div>
             ${pilula('Entrar no painel', { tipo: 'submit', cls: 'escura cheia btn', id: 'eq-entrar' })}
@@ -140,25 +140,12 @@ function telaLogin() {
   $('#abrir-equipe').onclick = () => mostrarEquipe(true);
   $('#voltar-tec').onclick = () => mostrarEquipe(false);
   if (location.hash) history.replaceState(null, '', '/');
-  // aba fixa da Diretoria: só a senha única (os diretores dizem quem são depois de entrar)
-  let abaVisao = false;
-  const trocarAba = (vg) => {
-    abaVisao = vg;
-    $$('[data-aba]').forEach((b) => b.classList.toggle('on', (b.dataset.aba === 'visao') === vg));
-    $('#eq-login-campo').classList.toggle('oculto', vg); $('#l-login').required = !vg;
-    $('#eq-tit').textContent = vg ? 'Diretoria' : 'Bem-vindo!';
-    $('#eq-intro').textContent = vg ? 'Acesso dos diretores para aprovar e acompanhar os pedidos. Digite a senha da diretoria.' : 'Entre com seu login e sua senha para acessar o painel.';
-    $('#eq-sobr').textContent = vg ? 'Acesso dos diretores' : 'Equipe Institucional e diretoria';
-    $('#eq-entrar span').textContent = vg ? 'Entrar como diretor' : 'Entrar no painel';
-    $('#l-senha').value = ''; setTimeout(() => (vg ? $('#l-senha') : $('#l-login')).focus(), 50);
-  };
-  $$('[data-aba]').forEach((b) => (b.onclick = () => trocarAba(b.dataset.aba === 'visao')));
   $('#f-equipe').onsubmit = async (e) => {
     e.preventDefault();
     const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
-      const r = abaVisao ? await api('login/visao', { metodo: 'POST', corpo: { senha: $('#l-senha').value } })
-        : await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
+      // equipe e diretoria no mesmo formulário (diretoria: login e senha do Monitorados)
+      const r = await api('login/painel', { metodo: 'POST', corpo: { login: $('#l-login').value, senha: $('#l-senha').value } });
       guardar('tok_painel', r.token); guardar('tok_painel_user', r.usuario); location.href = '/painel.html';
     } catch (er) { toast(er.message, 'erro'); b.disabled = false; }
   };
@@ -250,7 +237,7 @@ async function telaInicio() {
   $('#trocar-pin').onclick = trocarPin;
   $('#meu-hist').onclick = meuHistorico;
   $('#meu-hist-topo').onclick = meuHistorico;
-  if (!ehGM()) { $('#ir-adiant').onclick = telaAdiantTec; avisoAdiantInicio(); }
+  if (!ehGM()) { $('#ir-adiant').onclick = () => telaAdiantTec(); avisoAdiantInicio(); }
   montarCartaoApp($('#cartao-app'), (c, o = {}) => api(c, { ...o, token }));
   ligarApp((c, o = {}) => api(c, { ...o, token }), eu && eu.nome);
   // tocou numa notificação: abre a tela certa
@@ -320,20 +307,6 @@ function linhaSol(s, k) {
   </div></li>`;
 }
 // espelho do orçamento: o técnico confere o que a equipe lançou e pode contestar até a aprovação
-function espelhoTecHTML(s) {
-  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
-  if (!s.st_cif) return '';
-  const podeContestar = lista.length && ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status);
-  const ct = s.contestacao;
-  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
-    <div class="espelho-box">
-      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${lista[0].id}" data-nome="${esc(lista[0].nome)}">Ver</button></div>`
-        : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
-      ${ct ? `<div class="aviso" style="margin-top:.75rem"><b>Você contestou:</b> ${esc(ct.texto)}<br><span class="sub">${fmtDataHora(ct.quando)} · a equipe foi avisada</span></div>` : ''}
-      ${podeContestar ? `<div class="acoes" style="margin-top:.75rem"><button class="pilula contorno peq" id="contestar">${ct ? 'Contestar de novo' : 'Algo errado? Contestar o espelho'}</button></div>` : ''}
-      <div id="esp-visor"></div>
-    </div>`;
-}
 // nota fiscal do pedido (o robô anexa quando o pedido é faturado)
 function notaFiscalTecHTML(s) {
   const lista = (s.anexos || []).filter((x) => x.tipo === 'nota_fiscal');
@@ -341,12 +314,26 @@ function notaFiscalTecHTML(s) {
   return `<span class="rot-campo" style="margin-top:1.5rem">Nota fiscal</span>
     <div class="espelho-box">${lista.map((x) => `<div class="esp-item"><span class="esp-ic">NF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>Faturado · ${fmtDataHora(x.criado_em)}</small></span><button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver</button></div>`).join('')}</div>`;
 }
+function espelhoTecHTML(s) {
+  const lista = (s.anexos || []).filter((x) => x.tipo === 'espelho');
+  if (!s.st_cif) return '';
+  const podeContestar = lista.length && ['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status);
+  const ct = s.contestacao;
+  return `<span class="rot-campo" style="margin-top:1.5rem">Espelho do orçamento (CX)</span>
+    <div class="espelho-box">
+      ${lista.length ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(lista[0].nome)}</b><small>Lançado pela equipe · ${fmtDataHora(lista[0].criado_em)}</small></span>${verPdfHTML(lista[0])}</div>`
+        : '<p class="sub" style="margin:0">A equipe ainda não lançou o espelho. Quando lançar, ele aparece aqui para você conferir.</p>'}
+      ${ct ? `<div class="aviso" style="margin-top:.75rem"><b>Você contestou:</b> ${esc(ct.texto)}<br><span class="sub">${fmtDataHora(ct.quando)} · a equipe foi avisada</span></div>` : ''}
+      ${podeContestar ? `<div class="acoes" style="margin-top:.75rem"><button class="pilula contorno peq" id="contestar">${ct ? 'Contestar de novo' : 'Algo errado? Contestar o espelho'}</button></div>` : ''}
+      <div id="esp-visor"></div>
+    </div>`;
+}
 // adesivo: o técnico vê o modelo que foi para a aprovação
 function modeloTecHTML(s) {
   if (!s.arte) return '';
   const m = (s.anexos || []).filter((x) => x.tipo === 'modelo')[0];
   return `<span class="rot-campo" style="margin-top:1.5rem">Modelo do adesivo</span>
-    <div class="espelho-box">${m ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(m.nome)}</b><small>${esc(TXT_ARTE[s.arte] || '')}</small></span><button class="pilula clara peq" data-ver-esp="${m.id}" data-nome="${esc(m.nome)}">Ver</button></div>`
+    <div class="espelho-box">${m ? `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(m.nome)}</b><small>${esc(TXT_ARTE[s.arte] || '')}</small></span>${verPdfHTML(m)}</div>`
       : `<p class="sub" style="margin:0">${s.arte === 'sala' ? 'O adesivo já estava na sala.' : 'A equipe ainda vai anexar o modelo. Quando anexar, ele aparece aqui para você conferir.'}</p>`}</div>`;
 }
 function ligarEspelhoTec(s, raiz) {
@@ -498,17 +485,17 @@ async function avisoAdiantInicio() {
   const M = ADM, a = M.atual, sem = diaMes(M.semana), pz = diaMes(M.prazo);
   if (sub) sub.textContent = !a ? `Semana de ${sem} · falta enviar` : a.status === 'nao_precisa' ? `Semana de ${sem} · não vai precisar` : `Semana de ${sem} · ${ST_AD[a.status][0].replace(/^\S+/, (w) => w.toLowerCase())}${a.status === 'aprovado' ? ' ' + reais(a.valor_final) : ''}`;
   let h = '';
-  if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>O supervisor devolveu o seu adiantamento da semana de ${sem}</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
+  if (a && a.status === 'devolvido') h = `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>Devolvido para corrigir</div><h3>Seu adiantamento da semana de ${sem} voltou para corrigir</h3><p>${esc(a.dev_obs || '')}</p><button class="bt" data-ad-ir>Corrigir agora <i>${ICONES.seta}</i></button></div>`;
   else if (!a) {
     const d = diasEntre(M.hoje, M.prazo);
     h = d > 0 ? `<div class="alerta-ad am">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 1 ? 'Falta 1 dia' : `Faltam ${d} dias`}</div><h3>Envie seu adiantamento da semana de ${sem}</h3><p>O prazo é <b>quarta, ${pz}</b>.</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`
       : `<div class="alerta-ad">${ICONE_RELOGIO}<div class="l1"><span class="pulso"></span>${d === 0 ? 'Prazo é hoje' : 'Prazo encerrado'}</div><h3>Seu adiantamento da semana de ${sem} ainda não foi enviado</h3><p>${d === 0 ? `Envie até o fim do dia de hoje, <b>quarta ${pz}</b>. Depois disso o pedido entra como <b>fora do prazo</b>.` : `O prazo era <b>quarta, ${pz}</b>. Envie o quanto antes: o pedido entra como <b>fora do prazo</b>.`}</p><button class="bt" data-ad-ir>Preencher agora <i>${ICONES.seta}</i></button></div>`;
   }
   box.innerHTML = h;
-  const b = $('[data-ad-ir]', box); if (b) b.onclick = telaAdiantTec;
+  const b = $('[data-ad-ir]', box); if (b) b.onclick = () => telaAdiantTec();
   // supervisor: a terceira porta abre o painel do supervisor com o mesmo login
   if (M.direto && !$('#ir-sup')) {
-    $('.portas').insertAdjacentHTML('beforeend', `<button class="porta sup" id="ir-sup"><span class="ic">${ICONE_EQUIPE}</span><span class="tx"><b>Painel do supervisor</b><small>Conferir os adiantamentos da equipe e acompanhar os técnicos</small></span><span class="seta">${ICONES.seta}</span></button>`);
+    $('.portas').insertAdjacentHTML('beforeend', `<button class="porta sup" id="ir-sup"><span class="ic">${ICONE_EQUIPE}</span><span class="tx"><b>Painel do supervisor</b><small>Aprovar os adiantamentos da equipe e acompanhar os pedidos</small></span><span class="seta">${ICONES.seta}</span></button>`);
     $('#ir-sup').onclick = abrirPainelSupervisor;
   }
 }
@@ -551,8 +538,9 @@ async function telaAdiantTec(editar) {
   if (formAberto) return formAdiantTec(corpo, a);
   // pedido já enviado: mostra a situação
   const st = a.status;
-  const cab = { enviado: ['Enviado', 'Aguardando o supervisor: ele aprova ou manda para o Neidson. Você ainda pode alterar até lá.'], conferido: ['Conferido', 'Aguardando a aprovação do Neidson.'],
-    aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.`], recusado: ['Recusado', esc(a.dir_obs || '')],
+  const cab = { enviado: ['Enviado', 'Aguardando aprovação do supervisor ou do Neidson. Você ainda pode alterar até alguém aprovar.'], conferido: ['Enviado', 'Aguardando aprovação.'],
+    aprovado: [ajustado(a) ? 'Aprovado com ajuste' : 'Aprovado', `Valor aprovado: <b>${reais(a.valor_final)}</b>.${a.dir_por ? ` Aprovado por ${esc(nomeCurto(a.dir_por))}.` : ''}${ajustado(a) && (a.dir_obs || a.sup_obs) ? `<br>Motivo do ajuste: ${esc(a.dir_obs || a.sup_obs)}` : ''}`],
+    recusado: ['Recusado', `${esc(a.dir_obs || '')}${a.dir_por ? ` <span class="sub">(${esc(nomeCurto(a.dir_por))})</span>` : ''}`],
     nao_precisa: ['Você não vai precisar nesta semana', `${esc(NAO_AD[a.nao_motivo] || '')}${a.nao_txt ? ' — ' + esc(a.nao_txt) : ''}`] }[st];
   corpo.innerHTML = `<div class="ad-status ${ST_AD[st][1]}"><b>${cab[0]}</b><p>${cab[1]}</p></div>
     ${a.cidades.length ? `<span class="rot-campo">Cidades</span><div class="chips">${a.cidades.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : ''}
@@ -660,10 +648,11 @@ function formAdiantTec(corpo, a) {
       ${M.rota_ativa ? `<p class="sub">O site calcula a rota da semana (ida e volta, na menor ordem) e sugere o combustível com média de ${M.km_por_litro} km/L + ${Math.round((M.margem || 0) * 100)}% de margem.</p>
         <label>Cidade de partida <span class="obrig">*</span></label><div class="ad-busca-cid"><input type="text" id="ad-part" maxlength="80" placeholder="Digite a cidade…" autocomplete="off" value="${esc(F.partida)}"><div class="ad-sug oculto" id="ad-part-sug"></div></div>
         <p class="sub" style="font-size:.82rem;margin-top:.3rem">${M.cidade_cadastro ? `A cidade do seu cadastro é <b>${esc(M.cidade_cadastro)}</b>. Se nesta semana você sair de outra cidade, troque aqui (vale só para esta semana).` : 'Digite a cidade de onde você sai nesta semana.'}</p>
-        <div class="ad-lin"><span>Preço do litro<small>o que você está pagando</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
+        <div class="ad-lin"><span>Preço do litro <span class="obrig">*</span><small>obrigatório para calcular a rota</small></span><div class="ad-din"><i>R$</i><input type="text" inputmode="decimal" id="ad-preco" value="${fmt(F.preco)}" placeholder="0,00" autocomplete="off"></div></div>
         <button type="button" class="pilula escura peq" id="ad-calc">Calcular rota</button>
         <div id="ad-rota"></div>` : ''}
-      ${linhaV('comb', 'Combustível da semana')}
+      ${M.rota_ativa ? `<div class="ad-lin ad-sug-comb"><span>Combustível sugerido<small id="ad-sugc-d">resultado do cálculo da rota</small></span><div class="ad-din trav"><i>R$</i><output id="ad-sugc">—</output></div></div>
+      ${linhaV('comb', 'Valor que vou pedir', 'pode ser o sugerido, mais ou menos')}` : linhaV('comb', 'Combustível da semana')}
       <div class="ad-just oculto" id="ad-cj"><label id="ad-cj-l">Por que o valor é diferente do estimado? <span class="obrig">*</span></label><textarea id="ad-cj-t" rows="2" maxlength="300" placeholder="Ex.: vou ficar rodando dentro de Londrina nos dias de visita">${esc(F.combJust)}</textarea></div></div>
     <label>Observação (opcional)</label><textarea id="ad-obs" rows="2" maxlength="300" placeholder="Ex.: treinamento no cliente X na quinta">${esc(F.obs)}</textarea>
     <div class="ad-tot"><span><small>Total do adiantamento</small><span id="ad-tot-d"></span></span><b id="ad-tot">R$ 0,00</b></div>
@@ -684,9 +673,10 @@ function formAdiantTec(corpo, a) {
     $('#ad-tot-d', corpo).textContent = `RDV ${reais(rdv)} + combustível ${reais(v('comb'))}`;
     $('#ad-just', corpo).classList.toggle('oculto', !(v('outros') > 0));
     if (M.rota_ativa) {
-      const calc = combCalc(), dif = v('comb') > 0 && (calc == null || Math.abs(v('comb') - calc) >= 1);
-      $('#ad-cj', corpo).classList.toggle('oculto', !dif);
-      $('#ad-cj-l', corpo).innerHTML = (calc == null ? 'Sem a rota calculada: como chegou no valor do combustível?' : `O sugerido é ${reais(calc)}. Por que o seu valor é diferente?`) + ' <span class="obrig">*</span>';
+      const calc = combCalc(), semRota = v('comb') > 0 && calc == null;
+      const sc = $('#ad-sugc', corpo); if (sc) { sc.textContent = calc == null ? '—' : fmt(calc); $('#ad-sugc-d', corpo).textContent = calc != null ? 'resultado do cálculo da rota' : lerReais(F.preco) > 0 ? 'toque em Calcular rota' : 'informe o preço do litro e calcule a rota'; }
+      $('#ad-cj', corpo).classList.toggle('oculto', !semRota);
+      $('#ad-cj-l', corpo).innerHTML = 'Sem a rota calculada: como chegou no valor do combustível? <span class="obrig">*</span>';
     }
   };
   // combustível estimado: km da rota ÷ 9 km/L × preço do litro
@@ -698,6 +688,7 @@ function formAdiantTec(corpo, a) {
   const calcular = async (ordem, b) => {
     if (!F.cids.length) return toast('Marque as cidades da semana primeiro.', 'erro');
     if (!String(F.partida || '').trim()) { $('#ad-part', corpo).focus(); return toast('Informe a cidade de partida.', 'erro'); }
+    if (!(lerReais(F.preco) > 0)) { const pi = $('#ad-preco', corpo); pi.classList.add('erro'); pi.focus(); return toast('Informe o preço do litro antes de calcular a rota.', 'erro'); }
     const t0 = b ? b.textContent : ''; if (b) { b.disabled = true; b.textContent = 'Calculando…'; }
     try {
       const antes = combCalc();
@@ -705,7 +696,9 @@ function formAdiantTec(corpo, a) {
       F.rota = r; F.rotaCids = [...F.cids]; F.ordemEdit = null;
       if (!alterada()) F.ordemJust = '';
       const calc = combCalc();
-      if (calc != null && (!(lerReais(F.comb) > 0) || (antes != null && Math.abs(lerReais(F.comb) - antes) < 1))) { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); }
+      // o sugerido mostra o valor exato; o "valor que vou pedir" já vem arredondado para cima, em real inteiro (sem centavos para o Neidson)
+      const cheio = calc != null ? Math.ceil(calc - 1e-9) : null;
+      if (calc != null && (!(lerReais(F.comb) > 0) || (antes != null && Math.abs(lerReais(F.comb) - antes) < 1))) { F.comb = String(cheio); $('[data-v=comb]', corpo).value = fmt(cheio); }
       desenharRota(); somar();
     } catch (er) { tratarErro(er); }
     if (b && b.isConnected) { b.disabled = false; b.textContent = t0; }
@@ -728,7 +721,7 @@ function formAdiantTec(corpo, a) {
       ${calc != null ? `<div class="rota-calc"><span>${kmTxt(F.rota.km)} km ÷ ${M.km_por_litro} km/L = ${(F.rota.km / M.km_por_litro).toFixed(1).replace('.', ',')} L × ${reais(p)} = ${reais(base)} + ${Math.round((M.margem || 0) * 100)}% de margem</span><b>${reais(calc)}</b>
         <button type="button" class="link-sub" id="ad-usar">Usar o valor sugerido</button></div>` : '<p class="sub">Informe o preço do litro para calcular o combustível sugerido.</p>'}`;
     desenharMapa($('#ad-mapa', box), F.rota);
-    const u = $('#ad-usar', box); if (u) u.onclick = () => { F.comb = String(calc); $('[data-v=comb]', corpo).value = fmt(calc); somar(); };
+    const u = $('#ad-usar', box); if (u) u.onclick = () => { const cheio = Math.ceil(calc - 1e-9); F.comb = String(cheio); $('[data-v=comb]', corpo).value = fmt(cheio); somar(); }; // arredondado para cima, sem centavos
     const bo = $('#ad-ord', box); if (bo) bo.onclick = () => { F.ordemEdit = [...F.rota.ordem]; desenharRota(); };
     const bs = $('#ad-ord-sug', box); if (bs) bs.onclick = (e) => calcular(null, e.currentTarget);
     const bc = $('#ad-ord-canc', box); if (bc) bc.onclick = () => { F.ordemEdit = null; desenharRota(); };
@@ -769,7 +762,7 @@ function formAdiantTec(corpo, a) {
   campoCliente($('#ad-cli', corpo), F.cli, (c) => { F.cli = c; });
   if (M.rota_ativa) {
     $('#ad-cj-t', corpo).oninput = (e) => { F.combJust = e.target.value; e.target.classList.remove('erro'); };
-    $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; desenharRotaCalc(); };
+    $('#ad-preco', corpo).oninput = (e) => { e.target.value = e.target.value.replace(/[^\d.,]/g, ''); F.preco = e.target.value; e.target.classList.remove('erro'); desenharRotaCalc(); };
     $('#ad-preco', corpo).onblur = (e) => { const n = lerReais(e.target.value); if (e.target.value && Number.isFinite(n)) e.target.value = fmt(n); };
     // cidade de partida: a do cadastro já vem preenchida; pode trocar só nesta semana (sugestões do IBGE)
     const pSug = $('#ad-part-sug', corpo), pIn = $('#ad-part', corpo);
@@ -795,7 +788,7 @@ function formAdiantTec(corpo, a) {
     const calc = M.rota_ativa ? combCalc() : null;
     if (M.rota_ativa && F.rota && !rotaOk() && n.comb > 0) return toast('As cidades mudaram: calcule a rota de novo.', 'erro');
     if (M.rota_ativa && F.rota && n.comb > 0 && !(lerReais(F.preco) > 0)) { $('#ad-preco', corpo).focus(); return toast('Informe o preço do litro.', 'erro'); }
-    if (M.rota_ativa && n.comb > 0 && (calc == null || Math.abs(n.comb - calc) >= 1) && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
+    if (M.rota_ativa && n.comb > 0 && calc == null && !F.combJust.trim()) { const t = $('#ad-cj-t', corpo); t.classList.add('erro'); t.focus(); return toast(calc == null ? 'Calcule a rota ou explique como chegou no valor do combustível.' : 'O combustível está diferente do estimado: conte o motivo.', 'erro'); }
     if (M.rota_ativa && F.ordemEdit) return toast('Toque em "Recalcular com esta ordem" (ou em Cancelar) antes de enviar.', 'erro');
     if (M.rota_ativa && rotaOk() && alterada() && !F.ordemJust.trim()) { const t = $('#ad-oj', corpo); if (t) { t.classList.add('erro'); t.focus(); } return toast('Você mudou a ordem da rota: conte o motivo.', 'erro'); }
     if (!(n.alim + n.hotel + n.outros + n.comb > 0)) return toast('Preencha os valores (ou toque em "Não vou precisar nesta semana").', 'erro');
