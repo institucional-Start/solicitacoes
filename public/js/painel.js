@@ -708,7 +708,7 @@ function espelhoHTML(s) {
       ${lista.length ? lista.map((x, i) => `<div class="esp-item"><span class="esp-ic">PDF</span><span class="esp-nm"><b>${esc(x.nome)}</b><small>${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}${i === 0 && lista.length > 1 ? ' · mais recente' : ''}</small></span>
         ${verPdfHTML(x)}${podeAnexar ? `<button class="link-sub" data-rem-esp="${x.id}">Remover</button>` : ''}</div>`).join('')
         : `<p class="sub" style="margin:0">${podeAnexar ? 'Nenhum espelho anexado ainda.' : 'A equipe ainda não anexou o espelho.'}</p>`}
-      ${podeAnexar ? `<div class="esp-envio"><button class="pilula escura peq" id="esp-gerar">${lista.length ? 'Gerar espelho de novo (Sankhya)' : 'Gerar espelho (Sankhya)'}</button><small class="sub" id="esp-gerar-txt">Puxa os dados do Sankhya pelo seu computador e anexa aqui.</small></div>
+      ${podeAnexar ? `<div class="esp-envio"><button class="pilula escura peq" id="esp-gerar">${lista.length ? 'Gerar espelho de novo (Sankhya)' : 'Gerar espelho (Sankhya)'}</button><button class="pilula clara peq" id="esp-ajustar" title="Abre esse pedido no site de Pedidos: mude quantidades, inclua ou tire itens; a prévia nova volta para cá sozinha">Ajustar itens</button><small class="sub" id="esp-gerar-txt">Puxa os dados do Sankhya pelo seu computador e anexa aqui.</small></div>
         <details style="margin-top:.6rem"><summary class="sub" style="cursor:pointer">Anexar um PDF à mão</summary><div class="esp-envio"><input type="file" accept="application/pdf,.pdf" id="esp-arq"><button class="pilula clara peq" id="esp-env">Anexar espelho</button></div></details>` : ''}
     </div>`;
 }
@@ -780,6 +780,8 @@ function ligarAndamento(s, c) {
     }
     ger.disabled = false; ger.textContent = 'Gerar espelho (Sankhya)'; if (txt) txt.textContent = 'Não apareceu: veja a mensagem na janelinha que abriu.';
   };
+  const aj = $('#esp-ajustar', c);
+  if (aj) aj.onclick = () => window.open(`https://equipeinstitucional.pages.dev/?sol=${s.id}`, 'pedidos-start');
   const env = $('#esp-env', c);
   if (env) env.onclick = async () => {
     const arq = $('#esp-arq', c).files[0];

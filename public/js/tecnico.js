@@ -16,6 +16,96 @@ let minhas = [];
 const app = $('#app');
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+// ---------- busca inteligente de produtos/peças ----------
+// 1) começo de palavra (vai achando enquanto digita)  2) abreviação do catálogo (HIG = HIGIENIZADOR, DESINF. = DESINFETANTE)
+// 3) sinônimos do ramo (CLORO ~ HIPOCLORITO, SANITIZANTE ~ DESINFETANTE)  4) erro de digitação (Damerau-Levenshtein)
+// Todas as palavras digitadas precisam bater; os melhores resultados vêm primeiro.
+const GRUPOS_BUSCA = [
+  ['HIG', 'HIGIENIZADOR', 'HIGIENIZANTE', 'HIGIENICO', 'HIGIENICA', 'HIGIENE', 'HIGIENIZACAO', 'HIGIENIZAR'],
+  ['DESINF', 'DESINFETANTE', 'DESINFECCAO', 'DESINFETAR', 'SANITIZANTE', 'SANITIZACAO', 'BACTERICIDA'],
+  ['DET', 'DETERGENTE', 'DETERG'],
+  ['DESENG', 'DESENGRAXANTE', 'DESENGORDURANTE', 'DESENCRUSTANTE'],
+  ['SAB', 'SABONETE', 'SABAO'],
+  ['LAV', 'LAVANDERIA', 'LAVAGEM', 'LAVAR', 'LAVA'],
+  ['LIQ', 'LIQUIDO', 'LIQUIDA'],
+  ['DISP', 'DISPENSER', 'DISPENSADOR', 'SUPORTE'],
+  ['RESERV', 'RESERVATORIO', 'REFIL'],
+  ['AMAC', 'AMACIANTE'],
+  ['TOA', 'TOALHA'],
+  ['ALC', 'ALCOOL', 'ALCOOLICO', 'ASSEPTGEL', 'ANTISSEPTICO'],
+  ['CL', 'CLORO', 'CLORADO', 'HIPOCLORITO', 'ALVEJANTE', 'AGUA SANITARIA'],
+  ['ODOR', 'ODORIZADOR', 'AROMATIZANTE', 'AROMA', 'PERFUMADO', 'FRAGRANCIA'],
+  ['LIMP', 'LIMPADOR', 'LIMPEZA', 'LIMPA', 'MULTIUSO', 'MULTI USO'],
+  ['AUTO', 'AUTOMOTIVO', 'CARRO', 'VEICULO', 'VEICULAR'],
+  ['PISO', 'PISOS', 'CHAO', 'CERA', 'ACABAMENTO'],
+  ['MAOS', 'MAO', 'ANTISSEPTICO', 'ASSEPTGEL'],
+  ['COMPAC', 'COMPACTO'], ['EMBA', 'EMBALAGEM'], ['PO', 'POS'], ['SEC', 'SECANTE', 'SECAGEM'],
+];
+const MAPA_BUSCA = (() => { const m = new Map(); GRUPOS_BUSCA.forEach((g, i) => g.forEach((w) => w.split(' ').forEach((x) => m.set(x, (m.get(x) || new Set()).add(i))))); return m; })();
+function distDL(a, b, max) { // Damerau-Levenshtein com teto (para cedo se passar do teto)
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    let menor = 99;
+    for (let j = 1; j <= b.length; j++) {
+      const c = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      menor = Math.min(menor, d[i][j]);
+    }
+    if (menor > max) return max + 1;
+  }
+  return d[a.length][b.length];
+}
+function indiceBusca(texto) { // palavras do item + abreviações (palavras que terminam com "." ou são chave do dicionário)
+  const bruto = norm(texto);
+  const pal = bruto.split(/[^A-Z0-9]+/).filter(Boolean);
+  const abrev = new Set((bruto.match(/[A-Z]{2,}(?=[.\/])/g) || []).concat(pal.filter((w) => MAPA_BUSCA.has(w) && w.length <= 6)));
+  const grupos = new Set(); pal.forEach((w) => (MAPA_BUSCA.get(w) || []).forEach((g) => grupos.add(g)));
+  return { pal, abrev, grupos };
+}
+function notaTermo(t, ix) {
+  let best = 0;
+  for (const w of ix.pal) {
+    if (w === t) return 10;
+    if (w.startsWith(t)) best = Math.max(best, t.length >= 2 ? 8 : 5);
+    else if (ix.abrev.has(w) && w.length >= 2 && t.startsWith(w)) best = Math.max(best, 7);   // "HIGIENIZA" -> "HIG"
+    else if (t.length >= 3 && w.includes(t)) best = Math.max(best, 3);                         // no meio da palavra: "GEL" -> ASSEPTGEL
+  }
+  if (best < 7 && t.length >= 3) { // sinônimos / abreviação do dicionário
+    for (const [w, gs] of MAPA_BUSCA) if (w.length >= 2 && (w.startsWith(t) || (t.startsWith(w) && w.length >= 3)))
+      for (const g of gs) if (ix.grupos.has(g)) { best = Math.max(best, 6); break; }
+  }
+  if (!best && t.length >= 4) { // erro de digitação: 1 letra (até 7 letras), 2 letras (8 ou mais)
+    const max = t.length >= 8 ? 2 : 1;
+    for (const w of ix.pal) if (w.length >= 3) {
+      if (distDL(t, w, max) <= max) { best = 7; break; }                       // palavra inteira com erro: "DETERGEMTE"
+      if (distDL(t, w.slice(0, t.length), max) <= max) best = Math.max(best, 4); // começo da palavra com erro
+    }
+  } else if (best && best < 7 && t.length >= 5) { // achou só por abreviação: se tiver a palavra inteira com erro, ela vem antes
+    const max = t.length >= 8 ? 2 : 1;
+    for (const w of ix.pal) if (w.length >= 5 && distDL(t, w, max) <= max) { best = 7; break; }
+  }
+  return best;
+}
+// lista: itens; txt: (item) -> texto pesquisável; cod: (item) -> código. Devolve em ordem de relevância.
+function buscaInteligente(lista, termos, txt, cod) {
+  if (!termos.length) return lista;
+  const out = [];
+  for (const it of lista) {
+    if (!it._ix) it._ix = indiceBusca(txt(it));
+    let soma = 0, ok = true;
+    for (const t of termos) {
+      let n = /^\d+$/.test(t) && String(cod(it) || '').startsWith(t) ? 12 : notaTermo(t, it._ix);
+      if (!n) { ok = false; break; }
+      soma += n;
+    }
+    const p0 = it._ix.pal[0] || '';   // bônus: o item COMEÇA com a palavra (ou com a abreviação dela)
+    if (ok) out.push([soma + (p0.startsWith(termos[0]) || (it._ix.abrev.has(p0) && termos[0].startsWith(p0)) ? 2 : 0), it]);
+  }
+  return out.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+}
 
 async function carregarProdutos() {
   if (PRODUTOS.length) return;
@@ -1468,7 +1558,8 @@ function ligarBusca(el, c, area) {
       }
       const naSala = pk.forn === '__sala';
       if (naSala && !EST) { res.innerHTML = '<div class="res sub">Carregando o estoque da sala…</div>'; return; }
-      lista = PECAS.filter((p) => { const n = nomePeca(p) === p.d ? p.n : p.n + ' ' + norm(nomePeca(p)); return termos.every((t) => n.includes(t)) && (naSala ? !PECAS_CIF.includes(p.c) && dispSala('p:' + p.c) > 0 : !pk.forn || p.f === pk.forn); });
+      lista = buscaInteligente(PECAS, termos, (p) => p.d + ' ' + p.f + (nomePeca(p) === p.d ? '' : ' ' + nomePeca(p)), (p) => (p.sc ? '' : p.c))
+        .filter((p) => (naSala ? !PECAS_CIF.includes(p.c) && dispSala('p:' + p.c) > 0 : !pk.forn || p.f === pk.forn));
       if (naSala && !lista.length) { res.innerHTML = `<div class="res sub">${termos.length ? 'Nenhuma peça com esse nome tem na sala agora.' : 'A sala está sem peças disponíveis agora.'}</div>`; return; }
     } else {
       if (!termos.length && !pk.filtro) { // sem busca: mostra os produtos que o técnico mais pede (se houver)
@@ -1476,7 +1567,7 @@ function ligarBusca(el, c, area) {
         res.innerHTML = meus.length ? `<div class="res-cab">Você mais pede</div>${meus.map(linhaRes).join('')}` : '';
         return;
       }
-      lista = PRODUTOS.filter((p) => termos.every((t) => p.n.includes(t)));
+      lista = buscaInteligente(PRODUTOS, termos, (p) => p.d, (p) => p.c);
       if (pk.filtro === 'sala') { // só o que tem disponível na sala agora (itens que vão avulsos no Folder)
         if (!EST) { res.innerHTML = '<div class="res sub">Carregando o estoque da sala…</div>'; return; }
         lista = lista.filter((p) => avulsoP(p) && dispSala('p:' + p.c) > 0);
