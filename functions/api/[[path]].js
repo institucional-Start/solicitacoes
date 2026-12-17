@@ -254,11 +254,6 @@ async function garantirEsquema(db) {
   // leitura automática do espelho (valores tirados do PDF do Sankhya), guardada junto do anexo
   const ac = (await db.prepare('PRAGMA table_info(anexos)').all()).results.map((c) => c.name);
   if (!ac.includes('leitura')) await db.prepare('ALTER TABLE anexos ADD COLUMN leitura TEXT').run();
-  // limpeza dos PDFs: o arquivo sai, a linha do anexo fica (com a data em que saiu)
-  if (!ac.includes('removido_em')) await db.prepare('ALTER TABLE anexos ADD COLUMN removido_em TEXT').run();
-  // último login pelo app Painel Start (para a tela "Logins do app" da Administração)
-  const tcL = (await db.prepare('PRAGMA table_info(tecnicos)').all()).results.map((c) => c.name);
-  for (const c of ['app_login_em', 'app_via']) if (!tcL.includes(c)) await db.prepare(`ALTER TABLE tecnicos ADD COLUMN ${c} TEXT`).run();
   // comentários dos diretores (só a equipe vê; o técnico não)
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS avisos ( id INTEGER PRIMARY KEY AUTOINCREMENT, solicitacao_id INTEGER NOT NULL, tipo TEXT NOT NULL, texto TEXT, quem TEXT NOT NULL, origem TEXT, lido_em TEXT, lido_por TEXT, criado_em TEXT NOT NULL DEFAULT (datetime('now')) )"),
@@ -309,20 +304,6 @@ async function garantirEsquema(db) {
   }
   // Spini e Neidson têm o mesmo poder: nenhum pedido fica preso a um diretor só
   await db.prepare('UPDATE solicitacoes SET diretor=NULL WHERE diretor IS NOT NULL').run();
-  // cargas únicas de dados (depois de todas as colunas existirem)
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_11'").first())) await carregarGmsRef(db);
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='usuarios_app_2026_12'").first())) await carregarUsuariosApp(db);
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12'").first())) {
-    await carregarGmsRef(db, GMS_REF_2, 'gms_ref_2026_12');
-    // Emerson Pontes saiu da empresa: fica inativo (não entra mais; o histórico continua)
-    await db.prepare("UPDATE tecnicos SET ativo=0 WHERE nome='EMERSON PONTES'").run();
-  }
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12b'").first())) await carregarGmsRef(db, GMS_REF_3, 'gms_ref_2026_12b');
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='gms_ref_2026_12c'").first())) await carregarGmsRef(db, GMS_REF_4, 'gms_ref_2026_12c');
-  // Emerson Pontes: cadastro excluído de vez (pedido da equipe, dez/2026); os pedidos antigos continuam com o nome dele
-  if (!(await db.prepare("SELECT 1 FROM config WHERE chave='emerson_excluido'").first())) {
-    await db.batch([db.prepare("DELETE FROM tecnicos WHERE nome='EMERSON PONTES'"), db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('emerson_excluido', '1')")]);
-  }
   esquemaOk = true;
 }
 // regra de envio: caixa fechada OU item de 10L ou mais => CIF; o resto (avulso) => FOLDER
@@ -487,59 +468,18 @@ const escH = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&':
 async function emailLigado(env) {
   try { const r = await env.DB.prepare("SELECT valor FROM config WHERE chave='email_ativo'").first(); return !!r && r.valor === '1'; } catch { return false; }
 }
-function avisarEmail(env, assunto, conteudo, link, forcar = false) {
+function avisarEmail(env, assunto, linhas, link, forcar = false) {
   if (!env.RESEND_API_KEY) return Promise.resolve({ ok: false, erro: 'sem chave' });
-  const p = (forcar ? Promise.resolve(true) : emailLigado(env)).then((ligado) => (ligado ? enviarEmail(env, assunto, conteudo, link) : { ok: false, erro: 'desligado' }));
+  const p = (forcar ? Promise.resolve(true) : emailLigado(env)).then((ligado) => (ligado ? enviarEmail(env, assunto, linhas, link) : { ok: false, erro: 'desligado' }));
   if (env.ctx && !forcar) env.ctx.esperar(p);
   return p;
 }
-// visual do e-mail: faixa azul com a logo, quadro de informações, cliente, itens em tabela e botão (só tabelas e estilos na linha, como os clientes de e-mail exigem)
-const COR_ETQ = { amarelo: ['#f6c343', '#0b1633'], verde: ['#2fb36b', '#ffffff'], vermelho: ['#e0524a', '#ffffff'], laranja: ['#f39a3d', '#0b1633'], azul: ['#c9d3ea', '#0b1633'] };
-const ROT_E = 'padding:12px 16px;color:#6b7690;font-size:12px;text-transform:uppercase;letter-spacing:.05em;width:120px;vertical-align:top';
-const secaoE = (rot, html) => `<tr><td style="padding:16px 28px 6px">${rot ? `<div style="color:#6b7690;font-size:12px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">${rot}</div>` : ''}${html}</td></tr>`;
-// código em destaque (técnico e cliente): etiqueta azul-escura com o número em negrito
-const codEmail = (cod, margem = 6) => `<span style="display:inline-block;background:#e4ebfa;color:#0b1633;border:1px solid #c9d3ea;font-size:13px;font-weight:bold;padding:3px 10px;border-radius:999px;margin-left:${margem}px;vertical-align:middle;white-space:nowrap">Cód. ${escH(cod)}</span>`;
-// cliente e itens de um pedido (e-mail de nova solicitação)
-function clienteEmailHTML(c) {
-  const cab = c.proprio ? '<div style="font-size:15px;font-weight:bold">Para uso do próprio técnico</div>'
-    : `<div style="font-size:15px;font-weight:bold">${escH(c.nome_cliente)}</div><div style="margin-top:6px">${c.sem_cadastro ? '<span style="font-size:13px;color:#6b7690">Cliente sem cadastro</span>' : codEmail(c.cod_cliente, 0)}</div>`
-      + (c.motivo ? `<div style="font-size:14px;margin-top:8px"><b>Motivo:</b> ${escH(c.motivo)}</div>` : '')
-      + (c.finalidade === 'brinde' ? `<div style="font-size:14px;margin-top:4px"><b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas</div>` : '');
-  const td = 'padding:10px 14px;border-top:1px solid #e3e8f2';
-  const itens = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e3e8f2;border-radius:12px;font-size:14px;margin-top:10px">
-    <tr style="background:#f6f8fc"><td style="padding:10px 14px;font-size:12px;color:#6b7690;width:64px">Qtd.</td><td style="padding:10px 14px;font-size:12px;color:#6b7690;width:64px">Código</td><td style="padding:10px 14px;font-size:12px;color:#6b7690">Produto</td></tr>
-    ${c.itens.map((it) => `<tr><td style="${td};font-weight:bold;white-space:nowrap">${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'}</td><td style="${td};color:#6b7690">${it.cod_produto ? escH(it.cod_produto) : '—'}</td><td style="${td}">${escH(it.descricao)}${it.repetido ? `<div style="color:#c0392b;font-size:12px;font-weight:bold;margin-top:3px">Pedido repetido${it.motivo_rep ? ': ' + escH(it.motivo_rep) : ''}</div>` : ''}</td></tr>`).join('')}</table>`;
-  return `<div style="background:#f6f8fc;border-radius:12px;padding:14px 16px">${cab}</div>${itens}`;
-}
-// conteudo: lista de linhas (formato antigo) ou { etiqueta, cor, titulo, campos: [[rótulo, html]], secoes: [[rótulo, html]], mensagens: [html], obs }
-function emailHTML(assunto, conteudo, link) {
-  const c = Array.isArray(conteudo) ? { titulo: assunto, mensagens: conteudo } : conteudo;
-  const origem = link ? new URL(link).origin : '';
-  const [fundo, letra] = COR_ETQ[c.cor] || COR_ETQ.amarelo;
-  const quando = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(', ', ' às ');
-  const campos = (c.campos || []).filter((x) => x && x[1]);
-  return `<!doctype html><html><body style="margin:0;padding:24px 0;background:#eef1f6">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1f6"><tr><td align="center">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:100%;background:#ffffff;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#0b1633">
-  <tr><td style="background:#0b1633;padding:20px 28px">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-      <td style="vertical-align:middle">${origem ? `<img src="${origem}/img/logo-start.png" alt="Start Química" height="36" style="height:36px;width:auto;display:inline-block;vertical-align:middle;border:0">` : ''}<span style="color:#f6c343;font-size:12px;font-weight:bold;letter-spacing:.08em;text-transform:uppercase;vertical-align:middle;margin-left:${origem ? '12px' : '0'}">Solicitações</span></td>
-      ${c.etiqueta ? `<td align="right" style="vertical-align:middle"><span style="display:inline-block;background:${fundo};color:${letra};font-size:12px;font-weight:bold;padding:5px 12px;border-radius:999px">${escH(c.etiqueta)}</span></td>` : ''}
-    </tr></table>
-    <div style="color:#ffffff;font-size:23px;font-weight:bold;margin-top:16px">${escH(c.titulo || assunto)}</div>
-    <div style="color:#c9d3ea;font-size:14px;margin-top:4px">${quando}</div>
-  </td></tr>
-  ${campos.length ? `<tr><td style="padding:22px 28px 6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e3e8f2;border-radius:12px">
-    ${campos.map(([r, v], i) => `<tr><td style="${ROT_E}${i < campos.length - 1 ? ';border-bottom:1px solid #e3e8f2' : ''}">${r}</td><td style="padding:12px 16px;font-size:15px${i < campos.length - 1 ? ';border-bottom:1px solid #e3e8f2' : ''}">${v}</td></tr>`).join('')}</table></td></tr>` : ''}
-  ${(c.mensagens || []).length ? secaoE('', `<div style="font-size:15px;line-height:1.55">${c.mensagens.map((l) => `<p style="margin:6px 0">${l}</p>`).join('')}</div>`) : ''}
-  ${(c.secoes || []).map(([r, h]) => secaoE(r, h)).join('')}
-  ${c.obs ? secaoE('', `<div style="background:#fff7e0;border:1px solid #f3dc9a;border-radius:12px;padding:12px 16px;font-size:14px;color:#5c4710">${c.obs}</div>`) : ''}
-  ${link ? `<tr><td style="padding:22px 28px 26px"><a href="${link}" style="display:inline-block;background:#0b1633;color:#ffffff;font-size:15px;font-weight:bold;padding:13px 26px;border-radius:999px;text-decoration:none">Abrir no painel →</a></td></tr>` : '<tr><td style="padding:10px"></td></tr>'}
-  <tr><td style="background:#f6f8fc;padding:14px 28px;font-size:12px;color:#8a93a8">Aviso automático do site de Solicitações · Start Química · Equipe Institucional</td></tr>
-</table></td></tr></table></body></html>`;
-}
-function enviarEmail(env, assunto, conteudo, link) {
-  const html = emailHTML(assunto, conteudo, link);
+function enviarEmail(env, assunto, linhas, link) {
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0b1633;max-width:560px">
+    <p style="font-size:16px;font-weight:bold;margin:0 0 12px">${escH(assunto)}</p>
+    ${linhas.map((l) => `<p style="margin:4px 0">${l}</p>`).join('')}
+    ${link ? `<p style="margin:18px 0"><a href="${link}" style="background:#0b1633;color:#fff;padding:10px 18px;border-radius:999px;text-decoration:none">Abrir no painel</a></p>` : ''}
+    <p style="color:#888;font-size:12px;margin-top:24px">Aviso automático do site de Amostras · Start Química · Equipe Institucional</p></div>`;
   const envio = fetch('https://api.resend.com/emails', {
     method: 'POST', headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ from: env.EMAIL_DE || 'Amostras Start <onboarding@resend.dev>', to: [env.EMAIL_PARA || EMAIL_PARA], subject: assunto, html }),
@@ -602,9 +542,8 @@ async function enviarPush(db, v, sub, msg) {
 }
 // tipos de aviso que o administrador pode ligar/desligar
 const PUSH_TIPOS = { tec_adiant: 'Técnico: adiantamento aprovado, ajustado, devolvido ou recusado', tec_lembrete: 'Técnico: lembrete do prazo do adiantamento (segunda, terça e quarta)',
-  tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', adiant_novo: 'Supervisor e Neidson: adiantamento enviado pelo técnico (na hora)',
-  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento',
-  dir_equipe: 'Diretoria: pedido de amostra aprovado ou recusado pela equipe no lugar dela' };
+  tec_pedido: 'Técnico: pedido aprovado e pedido saiu para entrega', sup_conferir: 'Supervisor: adiantamentos para conferir', dir_aprovar: 'Neidson: adiantamentos para aprovar',
+  resumo_quarta: 'Supervisor e Neidson: resumo de quarta (quem não enviou)', dir_complemento: 'Neidson: pedido de complemento de adiantamento' };
 async function pushLigados(db) {
   const r = await db.prepare("SELECT valor FROM config WHERE chave='push_tipos'").first();
   const v = r ? lerJson(r.valor) || {} : {};
@@ -653,148 +592,20 @@ async function rondaAvisos(env) {
       corpo: `Envie o adiantamento da semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)} pelo site.`, url: '/?ir=adiant' });
   }
   // supervisor e Neidson: o que está esperando por eles (9h e 14h)
-  // (o resumo das 9h e 14h dos adiantamentos saiu: o supervisor e o Neidson são avisados na hora em que o técnico envia)
-
-  // uma vez por dia: tira o PDF (espelho e modelo) dos pedidos encerrados há mais de 12 dias, se a limpeza estiver ligada
-  if (!(await feito('limpeza:' + hoje))) await limparPdfs(db, 'automática');
+  for (const turno of [9, 14]) {
+    if (hora < turno || (await feito(`pendentes:${hoje}:${turno}`))) continue;
+    const c = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar FROM adiant").first();
+    if (c.conferir) await notificar(env, 'sup_conferir', await alvosSupervisor(db), { titulo: `${c.conferir} ${c.conferir === 1 ? 'adiantamento para conferir' : 'adiantamentos para conferir'}`, corpo: 'Confira as cidades e os valores dos técnicos.', url: '/?ir=supervisor' });
+    if (c.aprovar) await notificar(env, 'dir_aprovar', ['dir:Neidson'], { titulo: `${c.aprovar} ${c.aprovar === 1 ? 'adiantamento esperando' : 'adiantamentos esperando'} sua aprovação`, corpo: 'Já conferidos pelo supervisor.', url: '/painel.html?ir=adiant' });
+  }
   // quarta, 17h: resumo de quem não enviou
   if (dow === 3 && hora >= 17 && !(await feito('resumo:' + hoje))) {
     const falta = (await db.prepare("SELECT t.nome FROM tecnicos t WHERE t.ativo=1 AND COALESCE(t.papel,'')<>'GM' AND NOT EXISTS (SELECT 1 FROM adiant a WHERE a.tecnico_id=t.id AND a.semana=?) ORDER BY t.nome").bind(semana).all()).results.map((t) => t.nome.split(' ')[0]);
-    const msg = falta.length ? { titulo: `Resumo de quarta: ${falta.length} ${falta.length === 1 ? 'técnico não enviou' : 'técnicos não enviaram'}`, corpo: falta.slice(0, 12).join(', ') + (falta.length > 12 ? '…' : '') + ' · Toque para baixar a planilha.', url: '/painel.html?ir=adiant&baixar=planilha' }
-      : { titulo: 'Resumo de quarta: todos enviaram o adiantamento', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}. Toque para baixar a planilha.`, url: '/painel.html?ir=adiant&baixar=planilha' };
+    const msg = falta.length ? { titulo: `Resumo de quarta: ${falta.length} ${falta.length === 1 ? 'técnico não enviou' : 'técnicos não enviaram'}`, corpo: falta.slice(0, 12).join(', ') + (falta.length > 12 ? '…' : ''), url: '/painel.html?ir=adiant' }
+      : { titulo: 'Resumo de quarta: todos enviaram o adiantamento', corpo: `Semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)}.`, url: '/painel.html?ir=adiant' };
     await notificar(env, 'resumo_quarta', [...(await alvosSupervisor(db)), 'dir:Neidson'], msg);
   }
 }
-// ---------- GMs de cada técnico (carga única a partir da planilha de referência da equipe Spini, nov/2026) ----------
-// técnico (cód. Sankhya ou nome) -> GMs com o código do GM. Depois disso a equipe muda no cadastro do técnico (campo GM).
-const GMS_REF = [
-  [7175, 'CHARLITON RODRIGUES GOMES', 'AGUIMAR SANT (5099); MARCELO CELESTINO (8726); FERNANDO AUG (3782)'],
-  [null, 'DANILLO DE ARAUJO E LIMA', 'PEDRO HENRIQ (219); CLEBER CESAR (9634); WALMIR (5591)'],
-  [10969, 'GEFERSON SILVESTRE DAVI', 'JULIO CESAR (2315); VERA LUCIA (16799)'],
-  [14264, 'GILBERTO JOSE DE SOUZA PINTO', 'LUCAS CAMPOS (15601); EDNEY MACHA (12171)'],
-  [17933, 'IDEUMAR MAGELA DOS SANTOS SOARES', 'EDNEY MACHA (12171); ALISSON (6771)'],
-  [5696, 'JOAO ARTHUR SOUZA COUTO', 'NOEL PINHEIR (12065)'],
-  [null, 'JOAO PAULO DOS REIS BARROS', 'MARCOS VINIC (1146); PEDRO HENRIQ (219); MARCELO CELESTINO (8726); LUIZ SERGIO (15793)'],
-  [4071, 'KENEDY ARAUJO DE SOUSA', 'JOB DAMIAO (10069); FELIPE TRIND (13870); BRUNO SILVA (7018)'],
-  [7772, 'LEONARDO DA SILVA OLIVEIRA', 'BRUNO SILVA (7018); OSMAIR GREME (15987); LUIZ MARCIO (13753)'],
-  [4989, 'MARCIO WILLIAM MICHALISKI', 'NOEL PINHEIR (12065)'],
-  [4795, 'MATEUS BONFIM SANTOS DA SILVA', 'ANDRE GAMA (10624); MARCOS NUNES (6815); CRISTIANO JO (15909)'],
-  [8352, 'OSVLANDO FREITAS DE CASTRO', 'MARCO AUREL (16392); ALTEREDO CAS (12687)'],
-  [3021, 'PAULO SERGIO DOS SANTOS', 'IURI COSTA R (15033)'],
-  [null, 'RENE FERNANDES COSTA', 'MARCOS VINIC (1146); PEDRO HENRIQ (219); MARCELO CELESTINO (8726); LUIZ SERGIO (15793)'],
-  [6580, 'ROBSON DAVEL ALONSO', 'FABIO FERREI (18231); FABIANO LISB (19821)'],
-  [3515, 'RONIERISSON FERREIRA REIS', 'FERNANDO AUG (3782)'],
-  [5656, 'VANDERLEI JUNIOR EUGENIO', 'ANDRE VICTOR (10253); FERNANDO CAMBRAIA (2806); NOEL PINHEIR (12065)'],
-  [2995, 'VAGNER CLEITON DA SILVA', 'NOEL PINHEIR (12065)'],
-  [1527, 'WESLEY PEREIRA DA SILVA', 'FABIO FERREI (18231); FABIANO LISB (19821); EDNEY MACHA (12171); EDIMARIO ANT (11727); ALISSON (6771)'],
-  [5352, 'WEVERTON MENDES DE ANDRADE FERREIRA', 'LUCAS CAMPOS (15601); DARLAN (4096)'],
-  [10178, 'EVERTON CESAR CHAVES', 'ANDRE REMIGIO (10178)'],
-];
-// 2ª carga (dez/2026): técnicos que estavam sem GM, preenchidos pela equipe. Os marcados "MSG" ainda vão ser confirmados.
-const GMS_REF_2 = [
-  [17316, 'CAUA HENRIQUE OLIVEIRA DE SOUSA', 'BRUNO SILVA (7018); PABLO CRISTA (17923)'],
-  [16780, 'ELIEBERTH MENDES DA SILVA', 'ALTEREDO CAS (12687)'],
-  [16934, 'ERICK FONSECA', 'LUCAS CAMPOS (15601); EDNEY MACHA (12171)'],
-  [16842, 'ESTEVAO VIANA FARIA', 'FERNANDO CAMBRAIA (2806)'],
-  [19386, 'GABRIEL VINICIUS MIZAEL DE OLIVEIRA', 'BRUNO SILVA (7018); PABLO CRISTA (17923)'],
-  [17040, 'HIURY DE DEUS PEREIRA', 'MARCELO CELESTINO (8726); LUIZ SERGIO (15793); PEDRO HENRIQ (219); MARCOS VINIC (1146)'],
-  [2227, 'JAIME PEREIRA', 'MARCELO CELESTINO (8726); WALMIR (5591)'],
-  [3577, 'JOSIMAR GOMES OLIVEIRA', 'EDNEY MACHA (12171)'],
-  [15044, 'PAULO VICTOR CARVALHO DE SOUZA', 'MARCELO CELESTINO (8726); LUIZ SERGIO (15793); PEDRO HENRIQ (219); MARCOS VINIC (1146)'],
-  [13985, 'RAFAEL FERREIRA', 'ANDRE REMIGIO (10178)'],
-  [19657, 'ROGERIO DE CAMARGO FLORENCIO', 'MARCO AUREL (16392)'],
-];
-// usuários de login do app (os mesmos do Monitorados), carga única. Só o usuário: a senha continua sendo a do Monitorados.
-const USUARIOS_APP = [
-  [17316, 'CAUA HENRIQUE OLIVEIRA DE SOUSA', 'caua.sousa'],
-  [7175, 'CHARLITON RODRIGUES GOMES', 'charliton.gomes'],
-  [null, 'DANILLO DE ARAUJO E LIMA', 'danillo.lima'],
-  [16780, 'ELIEBERTH MENDES DA SILVA', 'elieberth.silva'],
-  [16934, 'ERICK FONSECA', 'erick.santos'],
-  [19386, 'GABRIEL VINICIUS MIZAEL DE OLIVEIRA', 'gabriel.oliveira'],
-  [10969, 'GEFERSON SILVESTRE DAVI', 'geferson.davi'],
-  [14264, 'GILBERTO JOSE DE SOUZA PINTO', 'gilberto.pinto'],
-  [17040, 'HIURY DE DEUS PEREIRA', 'hiury.pereira'],
-  [17933, 'IDEUMAR MAGELA DOS SANTOS SOARES', 'ideumar.soares'],
-  [2227, 'JAIME PEREIRA', 'jaime.bernardo'],
-  [5696, 'JOAO ARTHUR SOUZA COUTO', 'joao.couto'],
-  [null, 'JOAO PAULO DOS REIS BARROS', 'joao.barros'],
-  [3577, 'JOSIMAR GOMES OLIVEIRA', 'josimar.oliveira'],
-  [4071, 'KENEDY ARAUJO DE SOUSA', 'kenedy.sousa'],
-  [1515, 'LEANDERSON', 'leanderson.silva'],
-  [7772, 'LEONARDO DA SILVA OLIVEIRA', 'leonardo.oliveira'],
-  [11242, 'MARCIO ALEXANDRO VOLMAM DA SILVA', 'marcio.silva'],
-  [4989, 'MARCIO WILLIAM MICHALISKI', 'marcio.michaliski'],
-  [4795, 'MATEUS BONFIM SANTOS DA SILVA', 'mateus.silva'],
-  [8352, 'OSVLANDO FREITAS DE CASTRO', 'osvlando.castro'],
-  [3021, 'PAULO SERGIO DOS SANTOS', 'paulo.santos'],
-  [15044, 'PAULO VICTOR CARVALHO DE SOUZA', 'paulo.carvalho'],
-  [null, 'RENE FERNANDES COSTA', 'rene.costa'],
-  [6580, 'ROBSON DAVEL ALONSO', 'robson.alonso'],
-  [3515, 'RONIERISSON FERREIRA REIS', 'ronierisson.reis'],
-  [2995, 'VAGNER CLEITON DA SILVA', 'vagner.silva'],
-  [5656, 'VANDERLEI JUNIOR EUGENIO', 'vanderlei.eugenio'],
-  [10521, 'WESLEY JUNIOR FREITAS SILVA', 'wesley.silva'],
-  [11138, 'WESLEY SANTOS SOARES', 'wesley.soares'],
-  [5352, 'WEVERTON MENDES DE ANDRADE FERREIRA', 'weverton.ferreira'],
-  [16842, 'ESTEVAO VIANA FARIA', 'estevao.faria'],
-  [10178, 'EVERTON CESAR CHAVES', 'everton.cesar'],
-  [13985, 'RAFAEL FERREIRA', 'rafael.ferreira'],
-  [16933, 'LEONARDO VIEIRA MATA DE SOUZA', 'leonardo.vieira'],
-  [19657, 'ROGERIO DE CAMARGO FLORENCIO', 'rogerio.florencio'],
-  [1527, 'WESLEY PEREIRA DA SILVA', 'wesley.pereira'], // supervisor (gestor no Monitorados)
-];
-async function carregarUsuariosApp(db) {
-  const tecs = (await db.prepare("SELECT id, cod, nome, usuario FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
-  const usados = new Set(tecs.map((t) => t.usuario).filter(Boolean)), ups = [];
-  for (const [cod, nome, usuario] of USUARIOS_APP) {
-    const t = (cod && tecs.find((x) => x.cod === cod)) || tecs.find((x) => normNome(x.nome) === normNome(nome));
-    if (!t || t.usuario || usados.has(usuario)) continue; // não troca usuário já preenchido nem repete usuário
-    usados.add(usuario); ups.push(db.prepare("UPDATE tecnicos SET usuario=? WHERE id=? AND (usuario IS NULL OR usuario='')").bind(usuario, t.id));
-  }
-  ups.push(db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('usuarios_app_2026_12', ?)").bind(String(ups.length)));
-  await db.batch(ups);
-}
-// 3ª carga (dez/2026): respostas das mensagens. GM sem código na lista fica só com o nome, até alguém informar o código.
-const GMS_REF_3 = [
-  [11242, 'MARCIO ALEXANDRO VOLMAM DA SILVA', 'JULIO CESAR (2315); ZE HUMBERTO (sem código)'],
-  [16933, 'LEONARDO VIEIRA MATA DE SOUZA', 'KARLOS SILVEIRA (2828); DANIEL JOSE (10457); LUCAS CAMPOS (15601)'],
-  [11138, 'WESLEY SANTOS SOARES', 'ANDRE GAMA (10624); EDIMARIO ANT (11727); OSEAS SANTOS (13205)'],
-  [10521, 'WESLEY JUNIOR FREITAS SILVA', 'GLEIDSON LOIOLA (7831)'],
-];
-// correção (dez/2026): código do Gleidson Loiola e o Oséas na região do Wesley Soares
-const GMS_REF_4 = GMS_REF_3.slice(2);
-async function carregarGmsRef(db, lista = GMS_REF, chave = 'gms_ref_2026_11') {
-  const tecs = (await db.prepare("SELECT id, cod, nome FROM tecnicos WHERE COALESCE(papel,'')<>'GM'").all()).results;
-  const ups = [];
-  for (const [cod, nome, gms] of lista) {
-    const t = (cod && tecs.find((x) => x.cod === cod)) || tecs.find((x) => normNome(x.nome) === normNome(nome));
-    if (t) ups.push(db.prepare('UPDATE tecnicos SET gm=? WHERE id=?').bind(gms, t.id));
-  }
-  ups.push(db.prepare('INSERT OR REPLACE INTO config (chave, valor) VALUES (?, ?)').bind(chave, String(ups.length)));
-  await db.batch(ups);
-}
-
-// ---------- limpeza dos PDFs (economiza espaço no banco) ----------
-const DIAS_LIMPEZA = 12, ENCERRADOS = ['concluido', 'recusado', 'cancelado'];
-const limpezaLigada = async (db) => ((await db.prepare("SELECT valor FROM config WHERE chave='limpeza_pdf'").first()) || { valor: '1' }).valor !== '0';
-// apaga só o arquivo: o anexo continua listado (nome, tamanho, leitura do espelho) e o pedido fica inteiro
-async function limparPdfs(db, como, forcar) {
-  if (!forcar && !(await limpezaLigada(db))) return { n: 0, bytes: 0 };
-  const alvo = (await db.prepare(`SELECT a.id, a.solicitacao_id, a.tipo, a.tamanho FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id
-    WHERE a.removido_em IS NULL AND s.status IN (${ENCERRADOS.map(() => '?').join(',')}) AND s.atualizado_em <= datetime('now', ?)`).bind(...ENCERRADOS, `-${DIAS_LIMPEZA} days`).all()).results;
-  const bytes = alvo.reduce((t, a) => t + (a.tamanho || 0), 0);
-  for (let i = 0; i < alvo.length; i += 40) {
-    const parte = alvo.slice(i, i + 40);
-    await db.batch(parte.flatMap((a) => [
-      db.prepare("UPDATE anexos SET dados=X'', removido_em=datetime('now') WHERE id=?").bind(a.id),
-      historico(db, a.solicitacao_id, 'Sistema', a.tipo === 'modelo' ? 'PDF do modelo removido pela limpeza' : 'PDF do espelho removido pela limpeza', `Limpeza ${como}: pedido encerrado há mais de ${DIAS_LIMPEZA} dias. Os dados do pedido continuam.`),
-    ]));
-  }
-  await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('limpeza_ultima', ?)").bind(JSON.stringify({ quando: new Date().toISOString().slice(0, 19).replace('T', ' '), n: alvo.length, bytes, como })).run();
-  return { n: alvo.length, bytes };
-}
-
 // ---------- adiantamento Onfly ----------
 // semanas começam na segunda; o técnico pede a semana seguinte até a quarta (horário de Brasília)
 const BR_MS = 3 * 3600e3;
@@ -899,9 +710,9 @@ async function rota(req, env, partes) {
   await garantirEsquema(db);
   // usuário do painel excluído ou desativado perde o acesso na hora, mesmo com o login ainda aberto
   // acesso Diretor (senha única, sem usuário): vale enquanto a senha não for trocada
-  // diretoria: só vale o login individual conferido no Monitorados (a senha única da diretoria foi desativada)
   if (user && user.t === 'usr' && user.papel === 'diretor' && user.id === 0) {
-    if (user.v !== 'mon' || !QUEM_DIRETOR.includes(user.quem)) user = null;
+    const v = await db.prepare("SELECT valor FROM config WHERE chave='visao_versao'").first();
+    if (!v || v.valor !== user.v) user = null;
   } else if (user && user.t === 'usr') {
     const ok = await db.prepare('SELECT papel, login, diretor_de FROM usuarios WHERE id=? AND ativo=1').bind(user.id).first();
     if (!ok) user = null;
@@ -956,25 +767,18 @@ async function rota(req, env, partes) {
     const login = txt(corpo.login, 40).toLowerCase(), senha = String(corpo.senha || '');
     const chave = 'usr:' + login;
     if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
-    const quemDir = QUEM_DIRETOR.find((q) => q.toLowerCase() === login);
-    if (quemDir) { // diretoria: login e senha do Monitorados (neidson / spini)
-      if (!senha || !(await conferirMonitorados(env, login, senha))) { await registrarFalha(db, chave); falha('Login ou senha incorretos.', 401); }
-      await limparFalhas(db, chave);
-      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem: quemDir, v: 'mon' };
-      return json({ token: await criarToken(env, dados, 12), usuario: dados });
-    }
     const u = await db.prepare('SELECT * FROM usuarios WHERE login=? AND ativo=1').bind(login).first();
     if (!u || !igual((await hashSenha(senha, u.senha_salt)).hash, u.senha_hash)) {
       await registrarFalha(db, chave);
       falha('Login ou senha incorretos.', 401);
     }
-    if (u.papel === 'diretor') falha('A diretoria entra com o login e a senha do Monitorados (neidson ou spini).', 403);
+    if (u.papel === 'diretor') falha('Este login individual de diretor foi desativado. Use a aba Diretoria com a senha única.', 403);
     await limparFalhas(db, chave);
     const dados = { t: 'usr', id: u.id, nome: u.nome, papel: papelDe(u), diretor_de: u.diretor_de };
     return json({ token: await criarToken(env, dados, 12), usuario: dados });
   }
   // ---- login único do app Painel Start: um usuário e senha para tudo ----
-  // equipe/admin: login das Solicitações; diretoria: neidson/spini + senha do Monitorados;
+  // equipe/admin: login das Solicitações; diretoria: neidson/spini + senha da diretoria (ou a do Monitorados);
   // técnico: usuário e senha do Monitorados (conferidos lá), ligado ao cadastro do técnico pelo nome ou pelo campo "usuário"
   if (r0 === 'login' && r1 === 'app' && m === 'POST') {
     const usuario = txt(corpo.usuario, 60).toLowerCase(), senha = String(corpo.senha || '');
@@ -994,22 +798,18 @@ async function rota(req, env, partes) {
     // 2) diretoria
     const quem = QUEM_DIRETOR.find((q) => q.toLowerCase() === usuario);
     if (quem) {
-      if (!(await conferirMonitorados(env, usuario, senha))) await errado();
+      const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
+      let ok = !!c.visao_hash && igual((await hashSenha(senha, c.visao_salt)).hash, c.visao_hash);
+      if (!ok) ok = !!(await conferirMonitorados(env, usuario, senha));
+      if (!ok) await errado();
+      if (!c.visao_versao) falha('A senha da diretoria ainda não foi definida. Peça ao administrador.', 403);
       await limparFalhas(db, chave);
-      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem, v: 'mon' };
+      const dados = { t: 'usr', id: 0, nome: 'Diretoria', papel: 'diretor', quem, v: c.visao_versao };
       return json({ tipo: 'painel', token: await criarToken(env, dados, HORAS_APP), usuario: dados });
     }
     // 3) técnico: confere no Monitorados
     const mo = await conferirMonitorados(env, usuario, senha);
-    if (!mo) {
-      // técnico sem Monitorados: entra com o "usuário de login" do cadastro e a senha das Solicitações (só nas Solicitações)
-      const ts = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
-      if (!ts || !ts.pin_hash || !igual((await hashSenha(senha, ts.pin_salt)).hash, ts.pin_hash)) await errado();
-      await limparFalhas(db, chave);
-      await db.prepare("UPDATE tecnicos SET app_login_em=datetime('now'), app_via='sol' WHERE id=?").bind(ts.id).run();
-      const tk = await criarToken(env, { t: 'tec', id: ts.id, cod: ts.cod, nome: ts.nome }, HORAS_APP);
-      return json({ tipo: 'tecnico', so_solicitacoes: true, token: tk, usuario: { id: ts.id, cod: ts.cod, nome: ts.nome, gm: ts.gm, diretor: ts.diretor, papel: ts.papel || 'Técnico' } });
-    }
+    if (!mo) await errado();
     await limparFalhas(db, chave);
     let t = await db.prepare('SELECT * FROM tecnicos WHERE usuario=? AND ativo=1').bind(usuario).first();
     if (!t) {
@@ -1020,13 +820,11 @@ async function rota(req, env, partes) {
       if (ach.length === 1) { t = ach[0]; await db.prepare('UPDATE tecnicos SET usuario=? WHERE id=?').bind(usuario, t.id).run(); }
     }
     if (!t) falha(`Usuário e senha certos, mas o usuário "${usuario}" ainda não está ligado ao seu cadastro nas Solicitações. Peça para a equipe Institucional ligar (Técnicos > seu nome > Usuário do Monitorados).`, 404);
-    await db.prepare("UPDATE tecnicos SET app_login_em=datetime('now'), app_via='mon' WHERE id=?").bind(t.id).run();
     const token = await criarToken(env, { t: 'tec', id: t.id, cod: t.cod, nome: t.nome }, HORAS_APP);
     return json({ tipo: 'tecnico', token, usuario: { id: t.id, cod: t.cod, nome: t.nome, gm: t.gm, diretor: t.diretor, papel: t.papel || 'Técnico' } });
   }
   // aba Diretoria do login: só a senha única (definida pelos administradores em Usuários)
   if (r0 === 'login' && r1 === 'visao' && m === 'POST') {
-    falha('A senha única da diretoria foi desativada. Entre com o seu login e senha do Monitorados (neidson ou spini).', 410);
     const senha = String(corpo.senha || ''), chave = 'visao';
     if (await bloqueado(db, chave)) falha('Muitas tentativas erradas. Aguarde 15 minutos.', 429);
     const c = Object.fromEntries((await db.prepare("SELECT chave, valor FROM config WHERE chave IN ('visao_hash','visao_salt','visao_versao')").all()).results.map((x) => [x.chave, x.valor]));
@@ -1067,7 +865,6 @@ async function rota(req, env, partes) {
   // acesso Diretor: depois da senha, a pessoa escolhe quem é (vale para as aprovações e comentários)
   if (r0 === 'visao' && r1 === 'quem' && m === 'POST') {
     exigir(user, 'diretor');
-    falha('Cada diretor entra com o próprio login do Monitorados: não dá mais para trocar quem está acessando.', 410);
     const quem = QUEM_DIRETOR.find((q) => q === corpo.quem);
     if (!quem) falha('Escolha Spini ou Neidson.');
     const dados = { t: 'usr', id: user.id, nome: user.nome, papel: 'diretor', quem, v: user.v };
@@ -1142,58 +939,6 @@ async function rota(req, env, partes) {
     const k = Object.keys(CARTEIRAS).find((x) => x === n || x.startsWith(n) || n.startsWith(x));
     return json(k ? { [k]: CARTEIRAS[k] } : {});
   }
-  // ---------- Administração (só administradores) ----------
-  if (r0 === 'admin' && r1 === 'resumo' && m === 'GET') {
-    exigir(user, 'admin');
-    const r = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' AND (usuario IS NULL OR usuario='')").first();
-    return json({ logins_pend: r.n });
-  }
-  if (r0 === 'admin' && r1 === 'banco' && m === 'GET') {
-    exigir(user, 'admin');
-    const [pd, rm, ns, nt, cfg] = await db.batch([
-      db.prepare('SELECT COUNT(*) n, COALESCE(SUM(tamanho),0) b FROM anexos WHERE removido_em IS NULL'),
-      db.prepare('SELECT COUNT(*) n, COALESCE(SUM(tamanho),0) b FROM anexos WHERE removido_em IS NOT NULL'),
-      db.prepare('SELECT COUNT(*) n FROM solicitacoes'),
-      db.prepare('SELECT COUNT(*) n FROM tecnicos'),
-      db.prepare("SELECT chave, valor FROM config WHERE chave IN ('limpeza_pdf','limpeza_ultima')"),
-    ]);
-    // tamanho do banco: o D1 informa em cada consulta (meta.size_after); fora do Cloudflare tenta pelo SQLite
-    let tamanho = pd.meta && pd.meta.size_after;
-    if (!tamanho) { try { const a = await db.prepare('PRAGMA page_count').first(), b = await db.prepare('PRAGMA page_size').first(); tamanho = Object.values(a)[0] * Object.values(b)[0]; } catch (e) { tamanho = null; } }
-    const c = Object.fromEntries(cfg.results.map((x) => [x.chave, x.valor]));
-    const prox = (await db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(a.tamanho),0) b FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id
-      WHERE a.removido_em IS NULL AND s.status IN (${ENCERRADOS.map(() => '?').join(',')}) AND s.atualizado_em <= datetime('now', ?)`).bind(...ENCERRADOS, `-${DIAS_LIMPEZA} days`).first());
-    return json({ tamanho, limite: 500 * 1024 * 1024, pdfs: { n: pd.results[0].n, bytes: pd.results[0].b }, removidos: { n: rm.results[0].n, bytes: rm.results[0].b },
-      pedidos: ns.results[0].n, tecnicos: nt.results[0].n, limpeza: { ativo: c.limpeza_pdf !== '0', dias: DIAS_LIMPEZA, ultima: lerJson(c.limpeza_ultima), prontos: prox } });
-  }
-  // backup: um Excel com uma aba por tabela (sem senhas, sem chaves e sem o arquivo dos PDFs)
-  if (r0 === 'admin' && r1 === 'backup' && m === 'GET') {
-    exigir(user, 'admin');
-    const TABELAS = [['solicitacoes', 'Pedidos'], ['sol_clientes', 'Clientes dos pedidos'], ['sol_itens', 'Itens dos pedidos'], ['historico', 'Histórico dos pedidos'], ['avisos', 'Comentários e avisos'],
-      ['anexos', 'PDFs (só dados)'], ['tecnicos', 'Técnicos e GMs'], ['usuarios', 'Usuários'], ['adiant', 'Adiantamentos'], ['adiant_comp', 'Complementos'], ['adiant_hist', 'Histórico adiantamentos'],
-      ['estoque_itens', 'Estoque - itens'], ['estoque_movs', 'Estoque - movimentos'], ['estoque_reservas', 'Estoque - reservas'], ['clientes_novos', 'Clientes novos'], ['clientes_extra', 'Clientes extras']];
-    const FORA = new Set(['pin_hash', 'pin_salt', 'senha_hash', 'senha_salt', 'dados', 'p256dh', 'auth', 'endpoint']);
-    const abas = [];
-    for (const [tab, nome] of TABELAS) {
-      let cols; try { cols = (await db.prepare(`PRAGMA table_info(${tab})`).all()).results.map((c) => c.name).filter((c) => !FORA.has(c)); } catch (e) { continue; }
-      if (!cols.length) continue;
-      const linhas = (await db.prepare(`SELECT ${cols.map((c) => '"' + c + '"').join(', ')} FROM ${tab} ORDER BY 1`).all()).results;
-      abas.push({ nome, cols: cols.map((c) => [c, Math.min(45, Math.max(10, c.length + 2)), 't']),
-        linhas: linhas.map((l, i) => ({ fundo: i % 2, v: cols.map((c) => (l[c] == null ? '' : typeof l[c] === 'number' ? l[c] : String(l[c]).slice(0, 32000))) })) });
-    }
-    abas.forEach((a) => a.cols.forEach((c, i) => { if (a.linhas.length && a.linhas.every((l) => l.v[i] === '' || typeof l.v[i] === 'number')) c[2] = 'n'; }));
-    const hoje = hojeBR();
-    return new Response(planilhaXlsxAbas(abas), { headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="backup_solicitacoes_${hoje}.xlsx"`, 'cache-control': 'no-store' } });
-  }
-  if (r0 === 'admin' && r1 === 'limpeza' && !r2 && m === 'POST') {
-    exigir(user, 'admin');
-    await db.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('limpeza_pdf', ?)").bind(corpo.ativo ? '1' : '0').run();
-    return json({ ok: true, ativo: !!corpo.ativo });
-  }
-  if (r0 === 'admin' && r1 === 'limpeza' && r2 === 'agora' && m === 'POST') {
-    exigir(user, 'admin');
-    return json({ ok: true, ...(await limparPdfs(db, 'feita por ' + user.nome, true)) });
-  }
   // avisos por e-mail: só o administrador liga/desliga e testa
   if (r0 === 'config' && r1 === 'email' && !r2 && m === 'GET') {
     exigir(user, 'admin');
@@ -1208,7 +953,7 @@ async function rota(req, env, partes) {
   if (r0 === 'config' && r1 === 'email' && r2 === 'teste' && m === 'POST') {
     exigir(user, 'admin');
     if (!env.RESEND_API_KEY) falha('Falta a chave RESEND_API_KEY no Cloudflare (veja o passo a passo).');
-    const r = await avisarEmail(env, 'Teste de aviso · site de Solicitações', { etiqueta: 'Teste', cor: 'azul', titulo: 'Teste de aviso por e-mail', mensagens: [`E-mail de teste enviado por <b>${escH(user.nome)}</b>.`, 'Se chegou, os avisos estão funcionando.'] }, new URL(req.url).origin + '/painel.html', true);
+    const r = await avisarEmail(env, 'Teste de aviso · site de Amostras', [`E-mail de teste enviado por ${escH(user.nome)}.`, 'Se chegou, os avisos estão funcionando.'], new URL(req.url).origin + '/painel.html', true);
     if (!r.ok) falha('O Resend não aceitou o envio: ' + String(r.erro || '').slice(0, 200));
     return json({ ok: true });
   }
@@ -1332,11 +1077,11 @@ async function rota(req, env, partes) {
     if (preco != null && (preco < 2 || preco > 20)) falha('Confira o preço do litro do combustível.');
     const combCalc = rota && preco > 0 ? combSugerido(rota.km, preco) : null;
     const combJust = txt(corpo.comb_just, 300);
-    // com a rota calculada o técnico pede o valor que quiser (o sugerido fica registrado ao lado); sem a rota, explica como chegou no valor
-    if (env.ORS_KEY && comb > 0 && combCalc == null && !combJust) falha('Calcule a rota para ver o combustível sugerido, ou explique como chegou no valor.');
+    if (env.ORS_KEY && comb > 0 && (combCalc == null || Math.abs(comb - combCalc) >= 1) && !combJust)
+      falha(combCalc == null ? 'Calcule a rota para estimar o combustível, ou explique como chegou no valor.' : `O combustível sugerido pela rota é ${brl(combCalc)}. Como você mudou o valor, conte o motivo.`);
     const total = Math.round((alim + hotel + outros + comb) * 100) / 100;
     if (!(total > 0)) falha('Preencha os valores do adiantamento (ou toque em "Não vou precisar nesta semana").');
-    const status = 'enviado'; // aguardando aprovação: o supervisor ou o Neidson, quem ver primeiro (o do supervisor só o Neidson aprova)
+    const status = tec.eh_supervisor ? 'conferido' : 'enviado'; // o adiantamento do supervisor vai direto para o Neidson
     const primeiro = !ja || !ja.enviado_em;
     const fora = primeiro ? (hojeBR() > prazoSemana(semana) ? 1 : 0) : ja.fora_prazo;
     const vals = [status, JSON.stringify(cidades), alim, hotel, outros, outros > 0 ? just : null, comb, total, txt(corpo.obs, 300) || null, fora,
@@ -1346,9 +1091,7 @@ async function rota(req, env, partes) {
     else await db.prepare(`INSERT INTO adiant (tecnico_id, semana, status, cidades, alim, hotel, outros, outros_just, comb, total, obs, fora_prazo, outros_cli, rota, preco_litro, comb_calc, comb_just, enviado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))`).bind(tec.id, semana, ...vals).run();
     const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first()).id;
     await histAdiant(db, id, quem, ja && ja.status === 'devolvido' ? 'Corrigiu e reenviou' : ja && ja.status === 'enviado' ? 'Alterou o pedido' : 'Enviou o pedido', `${brl(total)} · ${cidades.join(', ')}${fora ? ' · fora do prazo' : ''}${rota && rota.alterada ? ' · rota alterada: ' + rota.ordem_just : ''}`).run();
-    // aviso na hora para quem aprova: supervisores (menos ele mesmo) e o Neidson
-    const alvosAp = [...(tec.eh_supervisor ? [] : (await alvosSupervisor(db)).filter((x) => x !== alvoTec(tec.id))), 'dir:Neidson'];
-    await notificar(env, 'adiant_novo', alvosAp, { titulo: `Adiantamento ${ja && ja.status === 'devolvido' ? 'corrigido' : 'novo'}: ${tec.nome.split(' ').slice(0, 2).join(' ')}`, corpo: `${brl(total)} · semana de ${semana.slice(8, 10)}/${semana.slice(5, 7)} · aguardando aprovação`, url: '/painel.html?ir=adiant' });
+    await avisoPendentes(env, status === 'enviado' ? 'sup' : 'dir');
     return json({ ok: true, status });
   }
   // painel: a semana inteira (todos os técnicos, com o pedido de cada um, a semana anterior e a média)
@@ -1378,59 +1121,12 @@ async function rota(req, env, partes) {
     }
     const compPend = (await db.prepare("SELECT semana, COUNT(*) n FROM adiant_comp WHERE status='enviado' GROUP BY semana").all()).results;
     return json({ semana, alvo, prazo: prazoSemana(semana), hoje: hojeBR(), linhas, comp_pendentes: compPend,
-      pode: { conferir: false, eu_tec: user.t === 'sup' ? user.id : null, aprovar: papel === 'supervisor' || ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
-  }
-  // planilha da semana (Excel): um técnico por linha, quem ainda não pediu primeiro — o Neidson baixa toda quarta
-  if (r0 === 'adiant' && r1 === 'planilha' && m === 'GET') {
-    exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
-    const semana = segundaValida(url.searchParams.get('semana')) ? url.searchParams.get('semana') : semanaAlvo();
-    const [tc, ad] = await db.batch([
-      db.prepare("SELECT id, cod, nome, gm, cidade, regiao FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM' ORDER BY nome"),
-      db.prepare('SELECT * FROM adiant WHERE semana=?').bind(semana),
-    ]);
-    const tecs = tc.results.slice();
-    for (const a of ad.results) if (!tecs.some((t) => t.id === a.tecnico_id)) { const t = await db.prepare('SELECT id, cod, nome, gm, cidade, regiao FROM tecnicos WHERE id=?').bind(a.tecnico_id).first(); if (t) tecs.push(t); }
-    const cps = await compsDe(db, ad.results.map((a) => a.id));
-    const ROT = { falta: 'Falta responder', enviado: 'Aguardando aprovação', devolvido: 'Devolvido para corrigir', conferido: 'Aguardando aprovação', aprovado: 'Aprovado', recusado: 'Recusado', nao_precisa: 'Não vai precisar' };
-    const ORD = { falta: 0, devolvido: 1, enviado: 2, conferido: 3, aprovado: 4, recusado: 5, nao_precisa: 6 };
-    const COR = { falta: 'vermelho', devolvido: 'vermelho', recusado: 'vermelho', enviado: 'amarelo', conferido: 'amarelo', aprovado: 'verde', nao_precisa: 't' };
-    const dataBR = (v) => { if (!v) return null; const d = new Date(String(v).replace(' ', 'T') + 'Z'); if (isNaN(d)) return null; d.setUTCHours(d.getUTCHours() - 3); return Math.floor(d.getTime() / 864e5) + 25569 + (d.getUTCHours() * 60 + d.getUTCMinutes()) / 1440; };
-    const L = tecs.map((t) => ({ t, a: lerAdiant(ad.results.find((x) => x.tecnico_id === t.id)) }))
-      .map((x) => ({ ...x, st: x.a ? x.a.status : 'falta' }))
-      .sort((p, q) => ORD[p.st] - ORD[q.st] || p.t.nome.localeCompare(q.t.nome));
-    const COLS = [['Técnico', 38, 't'], ['Cód.', 8, 'n'], ['Situação', 22, 'st'], ['Enviado em', 16, 'dh'], ['Cidades da semana', 40, 't'], ['Km', 8, 'n'],
-      ['Combustível', 14, 'r'], ['Alimentação', 14, 'r'], ['Hotel', 12, 'r'], ['Outros', 12, 'r'], ['Pedido', 14, 'r'], ['Aprovado', 14, 'r'], ['Complemento aprovado', 21, 'r'], ['Aprovado por', 18, 't'], ['Observação', 50, 't']];
-    const linhas = L.map(({ t, a, st }, i) => {
-      const comp = a ? cps.filter((c) => c.adiant_id === a.id && c.status === 'aprovado').reduce((s2, c) => s2 + (c.dir_valor != null ? c.dir_valor : c.total), 0) : 0;
-      const obs = !a ? '' : st === 'nao_precisa' ? [NAO_MOTIVOS[a.nao_motivo], a.nao_txt].filter(Boolean).join(' — ')
-        : [a.fora_prazo ? 'Fora do prazo' : '', a.rota && a.rota.alterada ? 'Rota alterada: ' + (a.rota.ordem_just || '') : '', a.dev_obs ? 'Devolvido: ' + a.dev_obs : '', a.dir_obs ? 'Neidson: ' + a.dir_obs : '', a.sup_obs ? 'Supervisor: ' + a.sup_obs : '', a.obs].filter(Boolean).join(' · ');
-      const tem = a && st !== 'nao_precisa';
-      return { fundo: i % 2, cor: COR[st], v: [t.nome, t.cod || '', ROT[st] || st, a ? dataBR(a.enviado_em || a.criado_em) : null, tem ? (a.cidades || []).join(', ') : '',
-        tem && a.rota && a.rota.km ? Math.round(a.rota.km) : '', tem ? a.comb : '', tem ? a.alim : '', tem ? a.hotel : '', tem ? a.outros : '', tem ? a.total : '',
-        st === 'aprovado' ? valorFinal(a) : '', comp || '', a && ['aprovado', 'recusado'].includes(st) && a.dir_por ? a.dir_por : '', obs] };
-    });
-    // topo: logo da Start, título com a semana (segunda a sexta), quando foi gerada e o resumo para o diretor
-    const fmtD = (d) => d.toISOString().slice(8, 10) + '/' + d.toISOString().slice(5, 7);
-    const seg = new Date(semana + 'T12:00:00Z'), sex = new Date(seg.getTime() + 4 * 864e5), agora = new Date(Date.now() - 3 * 36e5);
-    const conta = (...sts) => L.filter((x) => sts.includes(x.st)).length;
-    const vAprov = L.filter((x) => x.st === 'aprovado').reduce((t, x) => t + (Number(valorFinal(x.a)) || 0), 0);
-    const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
-    const resumo = [plural(L.length, 'técnico', 'técnicos'), `${plural(conta('aprovado'), 'aprovado', 'aprovados')} (${brl(vAprov)})`, `${conta('enviado', 'conferido')} aguardando aprovação`,
-      conta('devolvido') ? plural(conta('devolvido'), 'devolvido para corrigir', 'devolvidos para corrigir') : '', `${conta('falta')} falta responder`,
-      conta('recusado') ? plural(conta('recusado'), 'recusado', 'recusados') : '', conta('nao_precisa') ? `${conta('nao_precisa')} não ${conta('nao_precisa') === 1 ? 'vai' : 'vão'} precisar` : ''].filter(Boolean).join(' · ');
-    let logo = null;
-    try { const u = new URL('/img/logo-planilha.png', req.url); const r = await (env.ASSETS ? env.ASSETS.fetch(u) : fetch(u)); if (r.ok) logo = new Uint8Array(await r.arrayBuffer()); } catch (e) { logo = null; }
-    const topo = { titulo: `Adiantamentos Onfly — semana de ${fmtD(seg)} a ${fmtD(sex)}/${sex.getUTCFullYear()}`,
-      sub: `Start Química · equipe Institucional · gerado em ${fmtD(agora)}/${agora.getUTCFullYear()} ${agora.toISOString().slice(11, 16)}`, resumo, logo, logoW: 170, logoH: 69 };
-    return new Response(planilhaXlsxAbas([{ nome: 'Semana ' + semana.slice(8, 10) + '-' + semana.slice(5, 7), cols: COLS, linhas, topo }]), {
-      headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': `attachment; filename="adiantamentos_semana_${semana}.xlsx"` },
-    });
+      pode: { conferir: papel === 'supervisor', aprovar_sup: papel === 'supervisor', eu_tec: user.t === 'sup' ? user.id : null, aprovar: ehNeidson(user), marcar: papel === 'equipe' || papel === 'admin' }, km_por_litro: KM_POR_LITRO });
   }
   // números para o menu: quanto falta conferir (supervisor) e aprovar (Neidson)
   if (r0 === 'adiant' && r1 === 'contagem' && m === 'GET') {
     exigir(user, 'equipe', 'admin', 'supervisor', 'diretor');
-    const r = await db.prepare("SELECT SUM(status IN ('enviado','conferido')) aprovar, SUM(CASE WHEN status IN ('enviado','conferido') THEN COALESCE(sup_valor, total) ELSE 0 END) valor_aprovar FROM adiant").first();
-    r.conferir = r.aprovar; // supervisor e Neidson veem o mesmo número: aguardando aprovação
+    const r = await db.prepare("SELECT SUM(status='enviado') conferir, SUM(status='conferido') aprovar, SUM(CASE WHEN status='conferido' THEN COALESCE(sup_valor, total) ELSE 0 END) valor_aprovar FROM adiant").first();
     const sem = semanaAlvo();
     const w = await db.prepare("SELECT SUM(status='aprovado') aprovados, SUM(CASE WHEN status='aprovado' THEN COALESCE(dir_valor, sup_valor, total) ELSE 0 END) valor_aprovado, COUNT(*) respostas FROM adiant WHERE semana=?").bind(sem).first();
     const nt = await db.prepare("SELECT COUNT(*) n FROM tecnicos WHERE ativo=1 AND COALESCE(papel,'')<>'GM'").first();
@@ -1597,20 +1293,19 @@ async function rota(req, env, partes) {
   // conferir todos (supervisor) / aprovar todos (Neidson) de uma semana
   if (r0 === 'adiant' && r1 === 'lote' && m === 'POST') {
     const papel = exigir(user, 'supervisor', 'diretor');
-    if (papel === 'diretor' && !ehNeidson(user)) falha('Só o Neidson e o supervisor aprovam os adiantamentos.', 403);
     const semana = corpo.semana;
     if (!segundaValida(semana)) falha('Semana inválida.');
-    if (!['aprovar', 'aprovar_sup'].includes(corpo.acao)) falha('Ação desconhecida.');
-    const ehSupv = papel === 'supervisor';
-    // aprova todos os que esperam aprovação na semana (o supervisor não aprova o adiantamento de supervisor, nem o dele)
-    const rows = (await db.prepare(`SELECT a.id FROM adiant a LEFT JOIN tecnicos t ON t.id=a.tecnico_id WHERE a.semana=? AND a.status IN ('enviado','conferido')${ehSupv ? ' AND COALESCE(t.eh_supervisor,0)=0 AND a.tecnico_id<>?' : ''}`)
-      .bind(semana, ...(ehSupv ? [user.t === 'sup' ? user.id : -1] : [])).all()).results;
-    if (!rows.length) falha('Nenhum pedido para aprovar nesta semana.');
+    const supAprova = corpo.acao === 'aprovar_sup', conferir = corpo.acao === 'conferir';
+    if (conferir || supAprova ? papel !== 'supervisor' : !ehNeidson(user)) falha(conferir || supAprova ? 'Só o supervisor confere.' : 'Só o Neidson aprova os adiantamentos.', 403);
+    const de = conferir || supAprova ? 'enviado' : 'conferido';
+    const rows = (await db.prepare('SELECT id FROM adiant WHERE semana=? AND status=? AND tecnico_id<>?').bind(semana, de, supAprova && user.t === 'sup' ? user.id : -1).all()).results;
+    if (!rows.length) falha(conferir ? 'Nenhum pedido para conferir nesta semana.' : 'Nenhum pedido para aprovar nesta semana.');
     const quem = nomeDeQuem(user);
     await db.batch(rows.flatMap((r) => [
-      db.prepare(`UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now')${ehSupv ? ", sup_por=?, sup_em=datetime('now')" : ''}, atualizado_em=datetime('now') WHERE id=? AND status IN ('enviado','conferido')`).bind(quem, ...(ehSupv ? [quem] : []), r.id),
-      histAdiant(db, r.id, quem, 'Aprovou', '(todos de uma vez)')]));
-    const conferir = false;
+      supAprova ? db.prepare("UPDATE adiant SET status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, quem, r.id)
+      : conferir ? db.prepare("UPDATE adiant SET status='conferido', sup_por=?, sup_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='enviado'").bind(quem, r.id)
+        : db.prepare("UPDATE adiant SET status='aprovado', dir_por=?, dir_em=datetime('now'), atualizado_em=datetime('now') WHERE id=? AND status='conferido'").bind(quem, r.id),
+      histAdiant(db, r.id, quem, conferir ? 'Conferiu e mandou ao Neidson' : 'Aprovou', '(todos de uma vez)')]));
     if (conferir) await avisoPendentes(env, 'dir');
     else {
       const ts = (await db.prepare(`SELECT tecnico_id, total, sup_valor, dir_valor FROM adiant WHERE id IN (${rows.map(() => '?').join(',')})`).bind(...rows.map((r) => r.id)).all()).results;
@@ -1627,46 +1322,52 @@ async function rota(req, env, partes) {
     return json({ ok: true });
   }
   // ações num pedido: supervisor confere/ajusta/devolve; Neidson aprova/ajusta/recusa
-  // aprovar, aprovar com ajuste, devolver ou recusar: o supervisor ou o Neidson, quem ver primeiro (sem etapa de conferência).
-  // O adiantamento do próprio supervisor só o Neidson decide.
   if (r0 === 'adiant' && r1 && r2 === 'acao' && m === 'POST') {
     const papel = exigir(user, 'supervisor', 'diretor');
-    if (papel === 'diretor' && !ehNeidson(user)) falha('Só o Neidson e o supervisor aprovam os adiantamentos.', 403);
-    const a = await db.prepare('SELECT a.*, t.eh_supervisor FROM adiant a LEFT JOIN tecnicos t ON t.id=a.tecnico_id WHERE a.id=?').bind(parseInt(r1, 10) || 0).first();
+    const a = await db.prepare('SELECT * FROM adiant WHERE id=?').bind(parseInt(r1, 10) || 0).first();
     if (!a) falha('Pedido não encontrado.', 404);
-    let acao = corpo.acao;
-    if (acao === 'aprovar_sup') acao = 'aprovar';
-    if (acao === 'ajustar_dir' || acao === 'ajustar_sup') acao = 'aprovar';
-    if (!['aprovar', 'devolver', 'recusar'].includes(acao)) falha('Ação desconhecida.');
-    if (papel === 'supervisor' && (a.eh_supervisor || (user.t === 'sup' && a.tecnico_id === user.id))) falha('O adiantamento do supervisor é aprovado pelo Neidson.', 403);
-    if (!['enviado', 'conferido'].includes(a.status)) falha(a.status === 'aprovado' ? 'Este adiantamento já foi aprovado.' : 'Este pedido não está esperando aprovação.', 409);
-    const obs = txt(corpo.obs, 300), quem = nomeDeQuem(user), ehSupv = papel === 'supervisor';
-    const temAj = acao === 'aprovar' && corpo.valor !== undefined && corpo.valor !== null && corpo.valor !== '';
-    let sql, args, det = '', rotH;
-    if (acao === 'aprovar') {
-      const quemSql = ehSupv ? ", sup_por=?, sup_em=datetime('now')" : '';
+    const acao = corpo.acao, obs = txt(corpo.obs, 300), quem = nomeDeQuem(user);
+    const sup = ['conferir', 'ajustar_sup', 'devolver', 'aprovar_sup'].includes(acao), dir = ['aprovar', 'ajustar_dir', 'recusar'].includes(acao);
+    if (!sup && !dir) falha('Ação desconhecida.');
+    if (sup && papel !== 'supervisor') falha('Só o supervisor confere os adiantamentos.', 403);
+    if (acao === 'aprovar_sup' && user.t === 'sup' && a.tecnico_id === user.id) falha('O seu próprio adiantamento é aprovado pelo Neidson.', 403);
+    if (dir && !ehNeidson(user)) falha('Só o Neidson aprova os adiantamentos.', 403);
+    if (sup && a.status !== 'enviado') falha('Este pedido não está esperando conferência.');
+    if (dir && a.status !== 'conferido') falha('Este pedido não está esperando aprovação.');
+    let sql, args, det = '';
+    if (acao === 'conferir') { sql = "status='conferido', sup_por=?, sup_em=datetime('now')"; args = [quem]; }
+    else if (acao === 'aprovar_sup') { // o supervisor viu que está tudo certo e aprova direto (com ou sem ajuste)
+      const temAj = corpo.valor !== undefined && corpo.valor !== null && corpo.valor !== '';
       if (temAj) {
         const v = dinheiro(corpo.valor, 'valor');
         if (!(v > 0)) falha('Informe o novo valor.');
         if (!obs) falha('Conte o motivo do ajuste.');
-        det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`; rotH = 'Aprovou com ajuste';
-        sql = `status='aprovado', dir_valor=?, dir_obs=?, dir_por=?, dir_em=datetime('now')${quemSql}`; args = [v, obs, quem, ...(ehSupv ? [quem] : [])];
-      } else { det = brl(valorFinal(a)); rotH = 'Aprovou'; sql = `status='aprovado', dir_por=?, dir_em=datetime('now')${quemSql}`; args = [quem, ...(ehSupv ? [quem] : [])]; }
+        det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
+        sql = "status='aprovado', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem, quem];
+      } else { sql = "status='aprovado', sup_por=?, sup_em=datetime('now'), dir_por=?, dir_em=datetime('now')"; args = [quem, quem]; det = brl(valorFinal(a)); }
+    }
+    else if (acao === 'ajustar_sup' || acao === 'ajustar_dir') {
+      const v = dinheiro(corpo.valor, 'valor');
+      if (!(v > 0)) falha('Informe o novo valor.');
+      if (!obs) falha('Conte o motivo do ajuste.');
+      det = `${brl(valorFinal(a))} → ${brl(v)} — ${obs}`;
+      if (acao === 'ajustar_sup') { sql = "status='conferido', sup_valor=?, sup_obs=?, sup_por=?, sup_em=datetime('now')"; args = [v, obs, quem]; }
+      else { sql = "status='aprovado', dir_valor=?, dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [v, obs, quem]; }
     } else if (acao === 'devolver') {
       if (!obs) falha('Conte o que o técnico precisa corrigir.');
-      sql = "status='devolvido', dev_obs=?"; args = [obs]; det = obs; rotH = 'Devolveu para corrigir';
-    } else {
-      if (!obs) falha('Conte o motivo da recusa.');
-      sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; rotH = 'Recusou';
-    }
-    // só muda se ainda estiver esperando (se o outro aprovou no mesmo instante, não sobrescreve)
-    const r = await db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=? AND status IN ('enviado','conferido')`).bind(...args, a.id).run();
-    if (!r.meta.changes) falha('Outra pessoa acabou de decidir este adiantamento. Atualize a tela.', 409);
-    await histAdiant(db, a.id, quem, rotH, det).run();
+      sql = "status='devolvido', dev_obs=?"; args = [obs]; det = obs;
+    } else if (acao === 'aprovar') { sql = "status='aprovado', dir_por=?, dir_em=datetime('now')"; args = [quem]; det = brl(valorFinal(a)); }
+    else { if (!obs) falha('Conte o motivo da recusa.'); sql = "status='recusado', dir_obs=?, dir_por=?, dir_em=datetime('now')"; args = [obs, quem]; det = obs; }
+    await db.batch([db.prepare(`UPDATE adiant SET ${sql}, atualizado_em=datetime('now') WHERE id=?`).bind(...args, a.id),
+      histAdiant(db, a.id, quem, { conferir: 'Conferiu e mandou ao Neidson', aprovar_sup: corpo.valor ? 'Aprovou com ajuste' : 'Aprovou', ajustar_sup: 'Conferiu com ajuste', devolver: 'Devolveu para corrigir', aprovar: 'Aprovou', ajustar_dir: 'Aprovou com ajuste', recusar: 'Recusou' }[acao], det)]);
+    // aviso no celular do técnico
     const sem = `${a.semana.slice(8, 10)}/${a.semana.slice(5, 7)}`;
-    const msgT = acao === 'devolver' ? ['Seu adiantamento voltou para corrigir', obs] : acao === 'recusar' ? ['Seu adiantamento foi recusado', obs]
-      : temAj ? ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`] : ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`];
-    await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
+    const vSup = corpo.valor ? dinheiro(corpo.valor, 'valor') : valorFinal(a);
+    const msgT = { devolver: ['Seu adiantamento voltou para corrigir', obs], aprovar: ['Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(valorFinal(a))}`],
+      aprovar_sup: [corpo.valor ? 'Seu adiantamento foi aprovado com ajuste' : 'Seu adiantamento foi aprovado', `Semana de ${sem}: ${brl(vSup)}${corpo.valor ? ' — ' + obs : ''}`],
+      ajustar_dir: ['Seu adiantamento foi aprovado com ajuste', `Semana de ${sem}: ${brl(dinheiro(corpo.valor, 'valor'))} — ${obs}`], recusar: ['Seu adiantamento foi recusado', obs] }[acao];
+    if (acao === 'conferir' || acao === 'ajustar_sup') await avisoPendentes(env, 'dir');
+    if (msgT) await notificar(env, 'tec_adiant', [alvoTec(a.tecnico_id)], { titulo: msgT[0], corpo: msgT[1], url: '/?ir=adiant' });
     return json({ ok: true });
   }
   // regras dos avisos (pedido repetido e brinde): todos leem, só o administrador muda
@@ -1869,13 +1570,14 @@ async function rota(req, env, partes) {
       }
       {
         const link = new URL(req.url).origin + '/painel.html';
-        const rotT = grupo.arte ? 'Adesivos' : ROT_TIPO_PED[tipo] || tipo;
-        avisarEmail(env, `Nova solicitação #${id} · ${rotT} · ${tec.nome}`, {
-          etiqueta: 'Nova solicitação', cor: 'amarelo', titulo: `Pedido #${id} · ${rotT}`,
-          campos: [['Técnico', `<b>${escH(tec.nome)}</b>${tec.cod ? ` ${codEmail(tec.cod)}` : ''}`], ['Lançado por', lancadoPor ? escH(lancadoPor) : ''], ['Tipo', escH(rotT)]],
-          secoes: clientes.map((c, i) => [c.proprio ? 'Itens' : clientes.length > 1 ? `Cliente ${i + 1}` : 'Cliente e itens', clienteEmailHTML(c)]),
-          obs: txt(corpo.observacao) ? `<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}` : '',
-        }, link);
+        const linhas = [`<b>Técnico:</b> ${escH(tec.nome)}${tec.cod ? ' · ' + tec.cod : ''}`, ...(lancadoPor ? [`<b>Lançado por:</b> ${escH(lancadoPor)}`] : []), `<b>Tipo:</b> ${escH(ROT_TIPO_PED[tipo] || tipo)}`];
+        for (const c of clientes) {
+          linhas.push(c.proprio ? '<b>Para uso do próprio técnico</b>' : `<b>Cliente:</b> ${escH(c.nome_cliente)}${c.sem_cadastro ? ' (sem cadastro)' : ' · ' + escH(c.cod_cliente)}${c.motivo ? ' — ' + escH(c.motivo) : ''}`);
+          if (c.finalidade === 'brinde') linhas.push(`<b>Brinde:</b> ${escH(BRINDE_OCASIAO[c.brinde_ocasiao])} · ${c.brinde_pessoas} pessoas · ${escH(BRINDE_PORTE[c.brinde_porte])} · ${c.brinde_un} un. pedidas`);
+          for (const it of c.itens) linhas.push(`&nbsp;&nbsp;• ${Number(it.qtd)} ${it.unidade === 'CX' ? 'CX' : 'UN'} — ${it.cod_produto ? escH(it.cod_produto) + ' ' : ''}${escH(it.descricao)}${it.repetido ? ` <b style="color:#c0392b">(pedido repetido${it.motivo_rep ? ': ' + escH(it.motivo_rep) : ''})</b>` : ''}`);
+        }
+        if (txt(corpo.observacao)) linhas.push(`<b>Observação:</b> ${escH(txt(corpo.observacao, 1000))}`);
+        avisarEmail(env, `Nova solicitação #${id} · ${grupo.arte ? 'Adesivos' : ROT_TIPO_PED[tipo] || tipo} · ${tec.nome}`, linhas, link);
       }
       ids.push(id);
     }
@@ -1934,11 +1636,11 @@ async function rota(req, env, partes) {
       db.prepare('SELECT * FROM sol_itens WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT * FROM historico WHERE solicitacao_id=? ORDER BY id').bind(id),
       db.prepare('SELECT id, cod, nome, gm, diretor, telefone, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario FROM tecnicos WHERE id=?').bind(s.tecnico_id),
-      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em, leitura, removido_em FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
+      db.prepare('SELECT id, tipo, nome, tamanho, enviado_por, criado_em, leitura FROM anexos WHERE solicitacao_id=? ORDER BY id DESC').bind(id),
       db.prepare('SELECT id, tipo, texto, quem, origem, lido_em, lido_por, tratado_em, tratado_por, criado_em FROM avisos WHERE solicitacao_id=? ORDER BY id').bind(id),
     ]);
     // espelho anexado antes da leitura automática existir: lê agora uma vez e guarda
-    const espSemLer = anx.results.find((a) => a.tipo === 'espelho' && a.leitura == null && !a.removido_em);
+    const espSemLer = anx.results.find((a) => a.tipo === 'espelho' && a.leitura == null);
     if (espSemLer) {
       const b = await db.prepare('SELECT dados FROM anexos WHERE id=?').bind(espSemLer.id).first();
       if (b) { const l = await lerEspelhoSankhya(new Uint8Array(b.dados)); espSemLer.leitura = JSON.stringify(l); await db.prepare('UPDATE anexos SET leitura=? WHERE id=?').bind(espSemLer.leitura, espSemLer.id).run(); }
@@ -2021,15 +1723,13 @@ async function rota(req, env, partes) {
       avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
     } else if (acao === 'aprovar' && s.arte && s.arte !== 'sala') {
-      pode('diretor', 'admin', 'equipe'); exigeArte('aprov_modelo'); // equipe: só em situação especial, no lugar da diretoria
-      if (papel === 'equipe' && !obs) falha('Escreva por que a equipe está aprovando no lugar da diretoria.');
+      pode('diretor', 'admin'); exigeArte('aprov_modelo');
       arte = 'orcamento'; aprovadoAgora = true;
-      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria)` : user.nome);
-      nomeAcao = papel === 'equipe' ? 'Aprovou o modelo do adesivo no lugar da diretoria' : 'Aprovou o modelo do adesivo'; detalhe = obs || 'Segue para o orçamento da gráfica';
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou o modelo do adesivo'; detalhe = obs || 'Segue para o orçamento da gráfica';
     } else if (acao === 'recusar_modelo') {
-      pode('diretor', 'admin', 'equipe'); exigeArte('aprov_modelo');
+      pode('diretor', 'admin'); exigeArte('aprov_modelo');
       if (!obs) falha('Conte o que precisa mudar no modelo.');
-      arte = 'modelo'; nomeAcao = papel === 'equipe' ? 'Pediu ajuste no modelo no lugar da diretoria' : 'Pediu ajuste no modelo do adesivo';
+      arte = 'modelo'; nomeAcao = 'Pediu ajuste no modelo do adesivo';
     } else if (acao === 'orcamento_ok') {
       pode('equipe', 'admin'); exigeArte('orcamento');
       const prev = new Date(Date.now() + 7 * 864e5 - 3 * 36e5).toISOString().slice(0, 10); // hoje (Brasília) + 7 dias
@@ -2046,22 +1746,18 @@ async function rota(req, env, partes) {
       pode('equipe', 'admin'); exigeArte('modelo', 'aprov_modelo');
       arte = 'sala'; nomeAcao = 'O adesivo já tem na sala'; detalhe = obs || 'Pula a arte e a gráfica e segue como Folder';
     } else if (acao === 'aprovar') {
-      pode('diretor', 'admin', 'equipe'); // equipe: só em situação especial, no lugar da diretoria (com motivo, fica registrado)
-      if (papel === 'equipe' && !obs) falha('Escreva por que a equipe está aprovando no lugar da diretoria.');
+      pode('diretor', 'admin');
       if (s.aprovado_em || statusGeral(st.cif, st.folder, false) !== 'aguardando_aprovacao' || !ativo) falha(st.cif ? 'O pedido só pode ser aprovado depois que a equipe anexar o espelho do orçamento.' : 'O pedido só pode ser aprovado depois que a equipe separar o Folder.');
       for (const k of ['cif', 'folder']) if (st[k] === 'lancado') st[k] = 'aprovado'; // Folder ainda não separado continua em "Pedido" até a equipe separar
-      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria)` : quem); aprovadoAgora = true;
-      nomeAcao = papel === 'equipe' ? 'Aprovou no lugar da diretoria' : 'Aprovou';
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(quem); aprovadoAgora = true; nomeAcao = 'Aprovou';
       if (corpo.imprimir && st.cif && papel === 'diretor' && user.quem === PEDE_IMPRESSAO) { // diretor pediu o espelho impresso na mesa dele (só um aviso para a equipe)
         sets.push('imprimir=?'); args.push(JSON.stringify({ quem, quando: agoraTxt() }));
         detalhe = [obs, 'Pediu o espelho impresso na mesa'].filter(Boolean).join(' · ');
       }
     } else if (acao === 'recusar') {
-      pode('diretor', 'admin', 'equipe'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
-      if (papel === 'equipe' && s.status !== 'aguardando_aprovacao') falha('A equipe só recusa no lugar da diretoria quando o pedido está aguardando aprovação.');
-      if (papel === 'equipe' && s.arte && s.arte !== 'sala') falha('No adesivo, a equipe aprova o modelo ou pede ajuste.');
+      pode('diretor', 'admin'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
       if (!obs) falha('Informe o motivo da recusa.');
-      sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = papel === 'equipe' ? 'Recusou no lugar da diretoria' : 'Recusou';
+      sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = 'Recusou';
     } else if (acao === 'confirmar') {
       pode('equipe', 'admin'); exigeParte('aprovado'); avancar('confirmado'); nomeAcao = `Confirmou no sistema a parte ${ROT_PARTE[parte]}`;
     } else if (acao === 'carregar') {
@@ -2116,23 +1812,14 @@ async function rota(req, env, partes) {
     if (acao === 'carregar' && parte === 'folder') await baixarPedido(db, id, quem);
     // aviso no celular do técnico: pedido aprovado e saiu para entrega
     if (acao === 'aprovar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} foi aprovado`, corpo: `${ROT_TIPO_PED[s.tipo] || 'Pedido'} aprovado pela diretoria.`, url: '/?ir=pedido&id=' + id });
-    if (papel === 'equipe' && ['aprovar', 'recusar', 'recusar_modelo'].includes(acao)) { // a diretoria fica sabendo quando a equipe decide no lugar dela
-      const dirN = QUEM_DIRETOR.find((q) => q.toLowerCase() === String(s.diretor || '').toLowerCase());
-      const alvos = dirN ? ['dir:' + dirN] : QUEM_DIRETOR.map((q) => 'dir:' + q);
-      await notificar(env, 'dir_equipe', alvos, { titulo: s.arte && s.arte !== 'sala' ? `Adesivo #${id}: ${acao === 'aprovar' ? 'modelo aprovado' : 'ajuste pedido'} pela equipe` : `Pedido #${id} ${acao === 'aprovar' ? 'aprovado' : 'recusado'} pela equipe`, corpo: `${quem}, no lugar da diretoria: ${txt(obs, 120)}`, url: '/painel.html?ir=pedido&id=' + id });
-    }
     if (acao === 'carregar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} saiu para entrega`, corpo: parte && s.st_cif && s.st_folder ? `A parte ${ROT_PARTE[parte]} foi liberada para o carregamento.` : 'Liberado para o carregamento.', url: '/?ir=pedido&id=' + id });
     // avisos por e-mail para a equipe Institucional
-    const link = new URL(req.url).origin + '/painel.html';
-    const camposE = [['Técnico', `<b>${escH(s.tecnico_nome)}</b>${s.tecnico_cod ? ` ${codEmail(s.tecnico_cod)}` : ''}`], ['Tipo', escH(ROT_TIPO_PED[s.tipo] || s.tipo)]];
-    const aviso = (assunto, etiqueta, cor, titulo, mensagens, extra = []) => avisarEmail(env, assunto, { etiqueta, cor, titulo, campos: [...camposE, ...extra], mensagens: mensagens.filter(Boolean) }, link);
-    if (acao === 'aprovar') aviso(`Pedido #${id} aprovado por ${quem}`, 'Aprovado', 'verde', `Pedido #${id} aprovado`,
-      [s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? '<b>Pediu o espelho impresso na mesa dele.</b>' : ''], [['Aprovado por', escH(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria) — ${obs}` : quem)]]);
-    if (acao === 'recusar_modelo') aviso(`Pedido #${id}: ajuste no modelo do adesivo`, 'Ajuste no modelo', 'laranja', `Pedido #${id} · ajuste no modelo do adesivo`, [`<b>${escH(quem)} pediu:</b> ${escH(obs)}`]);
-    if (acao === 'recusar') aviso(`Pedido #${id} recusado por ${quem}`, 'Recusado', 'vermelho', `Pedido #${id} recusado`, [`<b>Motivo:</b> ${escH(obs)}`], [['Recusado por', escH(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria)` : quem)]]);
-    if (acao === 'contestar') aviso(`Espelho contestado · pedido #${id}`, 'Espelho contestado', 'laranja', `Pedido #${id} · espelho contestado`, [`<b>O técnico escreveu:</b> ${escH(obs)}`]);
-    if (acao === 'entregar' && !corpo.completo) aviso(`Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, 'Entrega com problema', 'vermelho', `Pedido #${id} · entrega com problema (${ROT_PARTE[parte]})`,
-      [corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : '']);
+    const link = new URL(req.url).origin + '/painel.html', base = [`<b>Técnico:</b> ${escH(s.tecnico_nome)}`, `<b>Tipo:</b> ${escH(ROT_TIPO_PED[s.tipo] || s.tipo)}`];
+    if (acao === 'aprovar') avisarEmail(env, `Pedido #${id} aprovado por ${quem}`, [...base, s.arte && s.arte !== 'sala' ? 'Modelo do adesivo aprovado: segue para o orçamento da gráfica.' : 'As partes seguem para confirmar no sistema.', ...(corpo.imprimir && st.cif && user.login === PEDE_IMPRESSAO ? ['<b>Pediu o espelho impresso na mesa dele.</b>'] : [])], link);
+    if (acao === 'recusar_modelo') avisarEmail(env, `Pedido #${id}: ajuste no modelo do adesivo`, [...base, `<b>${escH(quem)} pediu:</b> ${escH(obs)}`], link);
+    if (acao === 'recusar') avisarEmail(env, `Pedido #${id} recusado por ${quem}`, [...base, `<b>Motivo:</b> ${escH(obs)}`], link);
+    if (acao === 'contestar') avisarEmail(env, `Espelho contestado · pedido #${id}`, [...base, `<b>O técnico escreveu:</b> ${escH(obs)}`], link);
+    if (acao === 'entregar' && !corpo.completo) avisarEmail(env, `Entrega com problema · pedido #${id} (${ROT_PARTE[parte]})`, [...base, corpo.faltou ? `<b>Faltou:</b> ${escH(txt(corpo.faltou, 300))}` : '', corpo.errado ? `<b>Veio errado:</b> ${escH(txt(corpo.errado, 300))}` : '', obs ? `<b>Observação:</b> ${escH(obs)}` : ''].filter(Boolean), link);
     return json({ ok: true, status: novo });
   }
 
@@ -2162,6 +1849,40 @@ async function rota(req, env, partes) {
     ]);
     return json({ ok: true });
   }
+  // nota fiscal (DANFE em PDF), anexada pelo robô do Sankhya quando o pedido é faturado. O técnico também vê.
+  if (r0 === 'solicitacoes' && r1 && r2 === 'nota_fiscal' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
+    const sol = await db.prepare('SELECT id, tecnico_id, num_nota FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!sol) falha('Solicitação não encontrada.', 404);
+    const buf = new Uint8Array(await req.arrayBuffer());
+    if (!buf.length) falha('Arquivo vazio.');
+    if (buf.length > 1900000) falha('O PDF passa de 1,9 MB.');
+    if (String.fromCharCode(...buf.slice(0, 4)) !== '%PDF') falha('O arquivo precisa ser um PDF.');
+    const nome = txt(decodeURIComponent(req.headers.get('x-nome') || 'nota_fiscal.pdf'), 120);
+    const nf = txt(decodeURIComponent(req.headers.get('x-nf') || ''), 20).replace(/\D/g, '');
+    // a mesma nota não entra duas vezes (o robô roda de novo todo dia)
+    if (await db.prepare("SELECT 1 FROM anexos WHERE solicitacao_id=? AND tipo='nota_fiscal' AND nome=?").bind(id, nome).first()) return json({ ok: true, ja: true });
+    const nums = new Set(String(sol.num_nota || '').split(/[,\s]+/).filter(Boolean)); if (nf) nums.add(nf);
+    await db.batch([
+      db.prepare("INSERT INTO anexos (solicitacao_id, tipo, nome, tamanho, dados, enviado_por) VALUES (?, 'nota_fiscal', ?, ?, ?, ?)").bind(id, nome, buf.length, buf, user.nome),
+      db.prepare("UPDATE solicitacoes SET num_nota=?, atualizado_em=datetime('now') WHERE id=?").bind([...nums].join(', ') || null, id),
+      historico(db, id, user.nome, 'Nota fiscal anexada', nf ? `NF ${nf}` : nome),
+    ]);
+    await notificar(env, 'tec_pedido', [alvoTec(sol.tecnico_id)], { titulo: `Nota fiscal do pedido #${id}`, corpo: nf ? `A NF ${nf} já está no pedido.` : 'A nota fiscal já está no pedido.', url: '/?ir=pedido&id=' + id });
+    return json({ ok: true });
+  }
+  // número do pedido no Sankhya (Nro. Único) que o robô achou para a solicitação
+  if (r0 === 'solicitacoes' && r1 && r2 === 'sankhya' && m === 'POST') {
+    exigir(user, 'equipe', 'admin');
+    const id = parseInt(r1, 10);
+    const sol = await db.prepare('SELECT id, num_orcamento FROM solicitacoes WHERE id=?').bind(id).first();
+    if (!sol) falha('Solicitação não encontrada.', 404);
+    const nums = new Set(String(sol.num_orcamento || '').split(/[,\s]+/).filter(Boolean));
+    for (const n of (Array.isArray(corpo.nunotas) ? corpo.nunotas : [])) if (/^\d{3,12}$/.test(String(n))) nums.add(String(n));
+    await db.prepare('UPDATE solicitacoes SET num_orcamento=? WHERE id=?').bind([...nums].join(', ') || null, id).run();
+    return json({ ok: true });
+  }
   // modelo do adesivo (PDF): anexar manda o pedido para a aprovação da diretoria
   if (r0 === 'solicitacoes' && r1 && r2 === 'modelo' && m === 'POST') {
     exigir(user, 'equipe', 'admin');
@@ -2183,9 +1904,8 @@ async function rota(req, env, partes) {
   }
   if (r0 === 'anexos' && r1 && m === 'GET') {
     const papelA = exigir(user);
-    const a = await db.prepare('SELECT a.nome, a.dados, a.removido_em, s.tecnico_id FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10)).first();
+    const a = await db.prepare('SELECT a.nome, a.dados, s.tecnico_id FROM anexos a JOIN solicitacoes s ON s.id=a.solicitacao_id WHERE a.id=?').bind(parseInt(r1, 10)).first();
     if (!a || (papelA === 'tecnico' && a.tecnico_id !== user.id)) falha('Arquivo não encontrado.', 404);
-    if (a.removido_em) falha(`Este PDF foi removido em ${a.removido_em.slice(8, 10)}/${a.removido_em.slice(5, 7)}/${a.removido_em.slice(0, 4)} pela limpeza automática, para economizar espaço. Os dados do pedido continuam.`, 410);
     const bytes = a.dados instanceof ArrayBuffer ? new Uint8Array(a.dados) : new Uint8Array(a.dados);
     return new Response(bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${encodeURIComponent(a.nome || 'espelho.pdf')}"`, 'cache-control': 'no-store' } });
   }
@@ -2193,7 +1913,7 @@ async function rota(req, env, partes) {
     exigir(user, 'equipe', 'admin');
     const a = await db.prepare('SELECT solicitacao_id, nome, tipo FROM anexos WHERE id=?').bind(parseInt(r1, 10)).first();
     if (!a) falha('Arquivo não encontrado.', 404);
-    await db.batch([db.prepare('DELETE FROM anexos WHERE id=?').bind(parseInt(r1, 10)), historico(db, a.solicitacao_id, user.nome, a.tipo === 'modelo' ? 'Removeu o modelo do adesivo' : 'Removeu o espelho', a.nome)]);
+    await db.batch([db.prepare('DELETE FROM anexos WHERE id=?').bind(parseInt(r1, 10)), historico(db, a.solicitacao_id, user.nome, a.tipo === 'modelo' ? 'Removeu o modelo do adesivo' : a.tipo === 'nota_fiscal' ? 'Removeu a nota fiscal' : 'Removeu o espelho', a.nome)]);
     if (a.tipo === 'espelho') { // sem espelho nenhum e ainda sem aprovação: a parte CX volta para "Pedido" e sai da fila da diretoria
       const resta = await db.prepare("SELECT 1 FROM anexos WHERE solicitacao_id=? AND tipo='espelho'").bind(a.solicitacao_id).first();
       const sol = await db.prepare('SELECT * FROM solicitacoes WHERE id=?').bind(a.solicitacao_id).first();
@@ -2306,21 +2026,6 @@ async function rota(req, env, partes) {
     const r = await db.prepare('INSERT INTO estoque_itens (chave, categoria, cod_produto, nome, embalagem, un_caixa, minimo) VALUES (?,?,?,?,?,?,?)')
       .bind(chave, cat, cod, nome, emb, unc ?? (cat === 'amostra' ? unCaixaPadrao(nome + ' ' + (emb || '')) : null), min).run();
     return json({ ok: true, id: r.meta.last_row_id });
-  }
-  // excluir um item cadastrado errado (equipe/admin): apaga o item e as movimentações dele.
-  // Não deixa se estiver reservado para um pedido em andamento (aí primeiro resolve o pedido, ou só inativa o item).
-  if (r0 === 'estoque' && r1 === 'itens' && /^\d+$/.test(r2 || '') && m === 'DELETE') {
-    exigir(user, 'equipe', 'admin');
-    const id = parseInt(r2, 10);
-    const e = await db.prepare('SELECT id, nome FROM estoque_itens WHERE id=?').bind(id).first(); if (!e) falha('Item não encontrado.', 404);
-    const res = await db.prepare("SELECT COUNT(*) n, GROUP_CONCAT(DISTINCT solicitacao_id) p FROM estoque_reservas WHERE item_id=? AND status='reservado'").bind(id).first();
-    if (res && res.n) falha(`Este item está reservado para o pedido ${String(res.p).split(',').map((x) => '#' + x).join(', ')}. Resolva o pedido primeiro ou apenas inative o item.`, 409);
-    await db.batch([
-      db.prepare('DELETE FROM estoque_movs WHERE item_id=?').bind(id),
-      db.prepare('DELETE FROM estoque_reservas WHERE item_id=?').bind(id),
-      db.prepare('DELETE FROM estoque_itens WHERE id=?').bind(id),
-    ]);
-    return json({ ok: true });
   }
   // entrada (FOB, sobra de CX ou outro) e ajuste de inventário (contagem da sala, com motivo)
   if (r0 === 'estoque' && (r1 === 'entrada' || r1 === 'ajuste') && m === 'POST') {
@@ -2526,7 +2231,7 @@ async function rota(req, env, partes) {
   }
   if (r0 === 'tecnicos' && !r1 && m === 'GET') {
     exigir(user, 'equipe', 'admin');
-    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, app_login_em, app_via, (pin_hash IS NOT NULL) tem_pin,
+    const r = await db.prepare(`SELECT id, cod, nome, gm, diretor, telefone, ativo, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario, eh_supervisor, usuario, (pin_hash IS NOT NULL) tem_pin,
       (SELECT COUNT(*) FROM solicitacoes s WHERE s.tecnico_id=t.id) n_solicitacoes FROM tecnicos t ORDER BY nome`).all();
     return json(r.results);
   }
@@ -2553,7 +2258,7 @@ async function rota(req, env, partes) {
       if (existe) {
         if (cod && porCod.get(cod) && porCod.get(cod).id !== existe.id) { erros.push(`${nome}: o código ${cod} já é de outro técnico`); continue; }
         await db.prepare(`UPDATE tecnicos SET nome=?, cod=COALESCE(?,cod), gm=COALESCE(NULLIF(?,''),gm), diretor=COALESCE(?,diretor), telefone=COALESCE(NULLIF(?,''),telefone), ativo=1 WHERE id=?`)
-          .bind(nome, cod, txt(l.gm, 400), diretor, txt(l.telefone, 30), existe.id).run();
+          .bind(nome, cod, txt(l.gm, 80), diretor, txt(l.telefone, 30), existe.id).run();
         if (CAMPOS_TEC.some((c) => l[c] !== undefined && l[c] !== '')) {
           const c = camposTec(l);
           await db.prepare(`UPDATE tecnicos SET retira_local=COALESCE(?,retira_local), papel=?, cidade=COALESCE(NULLIF(?,''),cidade), regiao=COALESCE(NULLIF(?,''),regiao), plt_cod=COALESCE(?,plt_cod), plt_nome=COALESCE(NULLIF(?,''),plt_nome),
@@ -2581,7 +2286,7 @@ async function rota(req, env, partes) {
         try {
           r = await db.prepare(`INSERT INTO tecnicos (cod, nome, gm, diretor, telefone, pin_hash, pin_salt, retira_local, papel, cidade, regiao, plt_cod, plt_nome, carga_dias, carga_horario)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .bind(cod, nome, txt(l.gm, 400), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
+            .bind(cod, nome, txt(l.gm, 80), diretor, txt(l.telefone, 30), hash, salt, c.retira_local || 0, c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario).run();
         } catch (e) {
           if (/UNIQUE/i.test(String(e.message))) { atualizados++; continue; } // gravado por outro envio no mesmo instante
           throw e;
@@ -2653,7 +2358,7 @@ async function rota(req, env, partes) {
     }
     const c = camposTec(corpo);
     const r = await db.prepare(`UPDATE tecnicos SET retira_local=?, cod=?, nome=?, gm=?, diretor=?, telefone=?, ativo=?, papel=?, cidade=?, regiao=?, plt_cod=?, plt_nome=?, carga_dias=?, carga_horario=? WHERE id=?`)
-      .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 400), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
+      .bind(c.retira_local || 0, cod, txt(corpo.nome, 120).toUpperCase(), txt(corpo.gm, 80), diretor, txt(corpo.telefone, 30), corpo.ativo ? 1 : 0,
         c.papel, c.cidade, c.regiao, c.plt_cod, c.plt_nome, c.carga_dias, c.carga_horario, id).run();
     if (!r.meta.changes) falha('Técnico não encontrado.', 404);
     if (corpo.usuario !== undefined) { // usuário do Monitorados ligado a este técnico (login único do app)
@@ -2752,124 +2457,16 @@ async function rota(req, env, partes) {
         i.cod_produto, i.descricao, i.qtd, i.unidade, i.envio
       FROM solicitacoes s LEFT JOIN tecnicos t ON t.id=s.tecnico_id JOIN sol_clientes c ON c.solicitacao_id=s.id JOIN sol_itens i ON i.cliente_id=c.id
       ORDER BY s.id DESC, c.id, i.id LIMIT 20000`).all();
-    // planilha Excel (.xlsx): uma linha por produto; as linhas do mesmo pedido têm o mesmo fundo (branco / cinza alternando)
-    const FIN = { teste: 'Teste', prospeccao: 'Prospecção', demonstracao: 'Demonstração', reposicao: 'Reposição de teste', manutencao: 'Manutenção', brinde: 'Brinde', pecas: 'Instalação/troca', divulgacao: 'Divulgação', uso_proprio: 'Uso próprio' };
-    const corSt = (st) => (st === 'concluido' ? 'verde' : ['recusado', 'cancelado'].includes(st) ? 'vermelho' : 'amarelo');
-    const envioDe = (e) => (String(e || '').toUpperCase() === 'CIF' ? 'CX' : String(e || '').toUpperCase() === 'FOLDER' ? 'Folder' : e || '');
-    const dataBR = (v) => { if (!v) return null; const d = new Date(String(v).replace(' ', 'T') + (String(v).length > 10 ? 'Z' : 'T12:00:00Z')); if (isNaN(d)) return null; if (String(v).length > 10) d.setUTCHours(d.getUTCHours() - 3); return Math.floor(d.getTime() / 864e5) + 25569; };
-    const COLS = [ // [título, largura, tipo]
-      ['Nº', 7, 'nb'], ['Data', 12, 'd'], ['Situação', 24, 'st'], ['Técnico', 28, 't'], ['Cód.', 9, 'n'], ['Região', 20, 't'], ['Cliente', 34, 't'], ['Cód. cliente', 12, 't'],
-      ['Finalidade', 16, 't'], ['Data do teste', 13, 'd'], ['Cód. produto', 13, 'n'], ['Produto', 42, 't'], ['Qtd', 7, 'n'], ['Un.', 6, 't'], ['Envio', 8, 't'], ['Etapa', 22, 't'],
-      ['Motivo', 40, 't'], ['Aprovado por', 15, 't'], ['Responsável', 18, 't'], ['Cidade', 18, 't'], ['PLT', 34, 't'], ['Caixas do Folder', 15, 'n']];
-    let fundo = 1, ultimo = null;
-    const linhas = r.results.map((x) => {
-      if (x.id !== ultimo) { fundo = 1 - fundo; ultimo = x.id; }
-      const env = envioDe(x.envio), etapa = env === 'CX' ? x.st_cif : env === 'Folder' ? x.st_folder : x.st_cif || x.st_folder;
-      return { fundo, cor: corSt(x.status), v: [x.id, dataBR(x.criado_em), STATUS[x.status] || x.status, x.tecnico_nome, x.tecnico_cod || '', x.regiao, x.nome_cliente, x.cod_cliente,
-        FIN[x.finalidade] || x.finalidade, dataBR(x.data_teste), x.cod_produto, x.descricao, x.qtd, x.unidade, env, ['recusado', 'cancelado'].includes(x.status) ? '' : ROT_ETAPA[etapa] || '',
-        x.motivo, x.aprovado_por, x.responsavel_nome, x.cidade, [x.plt_cod, x.plt_nome].filter(Boolean).join(' · '), x.folder_caixas] };
-    });
-    return new Response(planilhaXlsx(COLS, linhas), {
-      headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': 'attachment; filename="solicitacoes.xlsx"' },
+    const cols = ['id', 'criado_em', 'status', 'tecnico_cod', 'tecnico_nome', 'papel', 'regiao', 'plt_cod', 'plt_nome', 'folder_caixas', 'st_cif', 'st_folder', 'aprovado_por', 'responsavel_nome',
+      'cod_cliente', 'nome_cliente', 'cidade', 'finalidade', 'data_teste', 'motivo', 'cod_produto', 'descricao', 'qtd', 'unidade', 'envio'];
+    const esc = (v) => { const s = v == null ? '' : String(v); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const linhas = r.results.map((x) => cols.map((c) => esc(c === 'status' ? STATUS[x.status] : (c === 'st_cif' || c === 'st_folder') ? ROT_ETAPA[x[c]] || '' : x[c])).join(';'));
+    return new Response('﻿' + [cols.join(';'), ...linhas].join('\r\n'), {
+      headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="solicitacoes_amostras.csv"' },
     });
   }
 
   falha('Rota não encontrada.', 404);
-}
-
-// ---------- planilha Excel (.xlsx) feita à mão: XML + zip "armazenado" (sem biblioteca) ----------
-const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-function zipArmazenado(arquivos) { // [[nome, texto ou bytes]]
-  const enc = new TextEncoder(), partes = [], centrais = []; let pos = 0;
-  for (const [nome, texto] of arquivos) {
-    const n = enc.encode(nome), d = texto instanceof Uint8Array ? texto : enc.encode(texto), crc = crc32(d);
-    const loc = new DataView(new ArrayBuffer(30));
-    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, 0, 2], [12, 0x21, 2], [14, crc, 4], [18, d.length, 4], [22, d.length, 4], [26, n.length, 2], [28, 0, 2]]
-      .forEach(([o, v, t]) => (t === 4 ? loc.setUint32(o, v, true) : loc.setUint16(o, v, true)));
-    const cen = new DataView(new ArrayBuffer(46));
-    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, 0, 2], [14, 0x21, 2], [16, crc, 4], [20, d.length, 4], [24, d.length, 4], [28, n.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, pos, 4]]
-      .forEach(([o, v, t]) => (t === 4 ? cen.setUint32(o, v, true) : cen.setUint16(o, v, true)));
-    partes.push(new Uint8Array(loc.buffer), n, d); centrais.push(new Uint8Array(cen.buffer), n);
-    pos += 30 + n.length + d.length;
-  }
-  const tamC = centrais.reduce((t, x) => t + x.length, 0), fim = new DataView(new ArrayBuffer(22));
-  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, arquivos.length, 2], [10, arquivos.length, 2], [12, tamC, 4], [16, pos, 4], [20, 0, 2]]
-    .forEach(([o, v, t]) => (t === 4 ? fim.setUint32(o, v, true) : fim.setUint16(o, v, true)));
-  const todas = [...partes, ...centrais, new Uint8Array(fim.buffer)], out = new Uint8Array(todas.reduce((t, x) => t + x.length, 0));
-  let o = 0; for (const x of todas) { out.set(x, o); o += x.length; }
-  return out;
-}
-const xmlEsc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-const letraCol = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
-// cols: [[título, largura, tipo]] tipo t=texto, n=número, nb=número em negrito, d=data, st=situação colorida; linhas: [{ fundo: 0|1, cor, v: [...] }]
-function planilhaXlsx(cols, linhas, aba = 'Itens') { return planilhaXlsxAbas([{ nome: aba, cols, linhas }]); }
-// várias abas no mesmo arquivo (backup): abas = [{ nome, cols, linhas, topo? }]
-// topo (opcional): { titulo, sub, resumo, logo: bytes PNG, logoW, logoH } -> logo no canto, 3 linhas de título e a tabela começa na linha 5
-function planilhaXlsxAbas(abas) {
-  const usados = new Set();
-  abas = abas.map((a, k) => { let nm = String(a.nome).replace(/[\\/?*\[\]:']/g, '').slice(0, 31) || 'Aba ' + (k + 1); while (usados.has(nm)) nm = nm.slice(0, 28) + ' ' + k; usados.add(nm); return { ...a, nome: nm }; });
-  const KIND = { t: 0, nb: 1, d: 2, amarelo: 3, verde: 4, vermelho: 5, n: 6, r: 7, dh: 8 }; // estilo = 1 + fundo*9 + tipo; cabeçalho = 19
-  const estilo = (tipo, fundo, cor) => 1 + fundo * 9 + KIND[tipo === 'st' ? cor : tipo];
-  const cel = (ref, v, tipo, fundo, cor) => {
-    const s = estilo(tipo, fundo, cor);
-    if (v == null || v === '') return `<c r="${ref}" s="${s}"/>`;
-    const num = ['n', 'nb', 'd', 'r', 'dh'].includes(tipo) && v !== '' && isFinite(Number(v));
-    return num ? `<c r="${ref}" s="${s}"><v>${Number(v)}</v></c>` : `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
-  };
-  const folhas = abas.map(({ cols, linhas, topo }, k) => {
-    const h = topo ? 5 : 1; // linha do cabeçalho
-    const ult = letraCol(cols.length - 1), n = linhas.length + h;
-    const tit = (r, txt, st) => `<row r="${r}" ht="24" customHeight="1"><c r="C${r}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(txt || '')}</t></is></c></row>`;
-    const cimo = topo ? tit(1, topo.titulo, 20) + tit(2, topo.sub, 21) + tit(3, topo.resumo, 22) : '';
-    const cab = `<row r="${h}" ht="22" customHeight="1">${cols.map((c, i) => `<c r="${letraCol(i)}${h}" s="19" t="inlineStr"><is><t>${xmlEsc(c[0])}</t></is></c>`).join('')}</row>`;
-    const corpo = linhas.map((l, j) => `<row r="${j + h + 1}">${l.v.map((v, i) => cel(letraCol(i) + (j + h + 1), v, cols[i][2], l.fundo, l.cor)).join('')}</row>`).join('');
-    const pane = topo ? `<pane xSplit="1" ySplit="${h}" topLeftCell="B${h + 1}" activePane="bottomRight" state="frozen"/><selection pane="bottomRight" activeCell="B${h + 1}" sqref="B${h + 1}"/>`
-      : `<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>`;
-    const desenho = topo && topo.logo ? `<drawing r:id="rId1"/>` : '';
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0">${pane}</sheetView></sheetViews>
-<sheetFormatPr defaultRowHeight="16"/><cols>${cols.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c[1]}" customWidth="1"/>`).join('')}</cols>
-<sheetData>${cimo}${cab}${corpo}</sheetData><autoFilter ref="A${h}:${ult}${n}"/><pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${desenho}</worksheet>`;
-  });
-  const borda = 'borderId="1" applyBorder="1"';
-  // estilos de cada célula: fonte, fundo, borda fina cinza; data em dd/mm/aaaa; tudo alinhado à esquerda (números à direita)
-  const xf = (font, fill, numFmt = 0, h = 'left') => `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${numFmt ? ' applyNumberFormat="1"' : ''}><alignment horizontal="${h}" vertical="center"/></xf>`;
-  const porFundo = (fill) => [xf(0, fill), xf(1, fill), xf(0, fill, 164), xf(9, 6), xf(10, 5), xf(11, 7), xf(0, fill, 0, 'right'), xf(0, fill, 165, 'right'), xf(0, fill, 166)]; // situação: fundo claro da cor
-  const xt = (font) => `<xf numFmtId="0" fontId="${font}" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>`;
-  const estilos = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="3"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="&quot;R$&quot; #,##0.00"/><numFmt numFmtId="166" formatCode="dd/mm/yyyy hh:mm"/></numFmts>
-<fonts count="12"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-<font><sz val="11"/><color rgb="FF9A6B00"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF17803D"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FFB3261E"/><name val="Calibri"/></font>
-<font><b/><sz val="15"/><color rgb="FF0B1633"/><name val="Calibri"/></font><font><sz val="10"/><color rgb="FF6B6B6B"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF0B1633"/><name val="Calibri"/></font>
-<font><b/><sz val="11"/><color rgb="FF8A6100"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF17803D"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFB3261E"/><name val="Calibri"/></font></fonts>
-<fills count="8"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFF4F6FA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B1633"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4EA"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF6DB"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFDECEC"/><bgColor indexed="64"/></patternFill></fill></fills>
-<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFDFE3EA"/></left><right style="thin"><color rgb="FFDFE3EA"/></right><top style="thin"><color rgb="FFDFE3EA"/></top><bottom style="thin"><color rgb="FFDFE3EA"/></bottom><diagonal/></border></borders>
-<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="23"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${[...porFundo(2), ...porFundo(3)].join('')}<xf numFmtId="0" fontId="2" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>${xt(6)}${xt(7)}${xt(8)}</cellXfs>
-<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
-  const ref = (a) => { const h = a.topo ? 5 : 1; return `'${xmlEsc(a.nome).replace(/'/g, "''")}'!$A$${h}:$${letraCol(a.cols.length - 1)}$${a.linhas.length + h}`; };
-  // logo: desenho com tamanho fixo (oneCellAnchor), para não esticar com a altura das linhas
-  const EMU = 9525, comLogo = abas.map((a, k) => (a.topo && a.topo.logo ? k : -1)).filter((k) => k >= 0);
-  const extras = comLogo.flatMap((k) => { const t = abas[k].topo, w = t.logoW || 170, hh = t.logoH || Math.round(w / 2.48); return [
-    [`xl/worksheets/_rels/sheet${k + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${k + 1}.xml"/></Relationships>`],
-    [`xl/drawings/drawing${k + 1}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>${6 * EMU}</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>${8 * EMU}</xdr:rowOff></xdr:from><xdr:ext cx="${w * EMU}" cy="${hh * EMU}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo Start"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w * EMU}" cy="${hh * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`],
-    [`xl/drawings/_rels/drawing${k + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo${k + 1}.png"/></Relationships>`],
-    [`xl/media/logo${k + 1}.png`, t.logo],
-  ]; });
-  return zipArmazenado([
-    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${comLogo.length ? '<Default Extension="png" ContentType="image/png"/>' : ''}${comLogo.map((k) => `<Override PartName="/xl/drawings/drawing${k + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`).join('')}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${abas.map((_, k) => `<Override PartName="/xl/worksheets/sheet${k + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
-    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${abas.map((a, k) => `<sheet name="${xmlEsc(a.nome)}" sheetId="${k + 1}" r:id="rId${k + 1}"/>`).join('')}</sheets><definedNames>${abas.map((a, k) => `<definedName name="_xlnm._FilterDatabase" localSheetId="${k}" hidden="1">${ref(a)}</definedName>`).join('')}</definedNames></workbook>`],
-    ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${abas.map((_, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${k + 1}.xml"/>`).join('')}<Relationship Id="rId${abas.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
-    ...folhas.map((f, k) => [`xl/worksheets/sheet${k + 1}.xml`, f]),
-    ['xl/styles.xml', estilos],
-    ...extras,
-  ]);
 }
 
 export async function onRequest(context) {
