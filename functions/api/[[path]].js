@@ -2008,13 +2008,15 @@ async function rota(req, env, partes) {
       avancar(s.aprovado_em ? 'aprovado' : 'lancado'); nomeAcao = parte === 'cif' ? 'Lançou a parte CX (espelho anexado)' : 'Separou a parte Folder';
       if (!s.responsavel_id) { sets.push('responsavel_id=?', 'responsavel_nome=?'); args.push(user.id, user.nome); }
     } else if (acao === 'aprovar' && s.arte && s.arte !== 'sala') {
-      pode('diretor', 'admin'); exigeArte('aprov_modelo');
+      pode('diretor', 'admin', 'equipe'); exigeArte('aprov_modelo'); // equipe: só em situação especial, no lugar da diretoria
+      if (papel === 'equipe' && !obs) falha('Escreva por que a equipe está aprovando no lugar da diretoria.');
       arte = 'orcamento'; aprovadoAgora = true;
-      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(user.nome); nomeAcao = 'Aprovou o modelo do adesivo'; detalhe = obs || 'Segue para o orçamento da gráfica';
+      sets.push('aprovado_por=?', "aprovado_em=datetime('now')"); args.push(papel === 'equipe' ? `${quem} (equipe, no lugar da diretoria)` : user.nome);
+      nomeAcao = papel === 'equipe' ? 'Aprovou o modelo do adesivo no lugar da diretoria' : 'Aprovou o modelo do adesivo'; detalhe = obs || 'Segue para o orçamento da gráfica';
     } else if (acao === 'recusar_modelo') {
-      pode('diretor', 'admin'); exigeArte('aprov_modelo');
+      pode('diretor', 'admin', 'equipe'); exigeArte('aprov_modelo');
       if (!obs) falha('Conte o que precisa mudar no modelo.');
-      arte = 'modelo'; nomeAcao = 'Pediu ajuste no modelo do adesivo';
+      arte = 'modelo'; nomeAcao = papel === 'equipe' ? 'Pediu ajuste no modelo no lugar da diretoria' : 'Pediu ajuste no modelo do adesivo';
     } else if (acao === 'orcamento_ok') {
       pode('equipe', 'admin'); exigeArte('orcamento');
       const prev = new Date(Date.now() + 7 * 864e5 - 3 * 36e5).toISOString().slice(0, 10); // hoje (Brasília) + 7 dias
@@ -2044,6 +2046,7 @@ async function rota(req, env, partes) {
     } else if (acao === 'recusar') {
       pode('diretor', 'admin', 'equipe'); if (!['aguardando_lancamento', 'aguardando_aprovacao'].includes(s.status)) falha('Só dá para recusar antes da aprovação.');
       if (papel === 'equipe' && s.status !== 'aguardando_aprovacao') falha('A equipe só recusa no lugar da diretoria quando o pedido está aguardando aprovação.');
+      if (papel === 'equipe' && s.arte && s.arte !== 'sala') falha('No adesivo, a equipe aprova o modelo ou pede ajuste.');
       if (!obs) falha('Informe o motivo da recusa.');
       sets.push('motivo_recusa=?'); args.push(obs); statusFinal = 'recusado'; nomeAcao = papel === 'equipe' ? 'Recusou no lugar da diretoria' : 'Recusou';
     } else if (acao === 'confirmar') {
@@ -2100,10 +2103,10 @@ async function rota(req, env, partes) {
     if (acao === 'carregar' && parte === 'folder') await baixarPedido(db, id, quem);
     // aviso no celular do técnico: pedido aprovado e saiu para entrega
     if (acao === 'aprovar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} foi aprovado`, corpo: `${ROT_TIPO_PED[s.tipo] || 'Pedido'} aprovado pela diretoria.`, url: '/?ir=pedido&id=' + id });
-    if (papel === 'equipe' && ['aprovar', 'recusar'].includes(acao)) { // a diretoria fica sabendo quando a equipe decide no lugar dela
+    if (papel === 'equipe' && ['aprovar', 'recusar', 'recusar_modelo'].includes(acao)) { // a diretoria fica sabendo quando a equipe decide no lugar dela
       const dirN = QUEM_DIRETOR.find((q) => q.toLowerCase() === String(s.diretor || '').toLowerCase());
       const alvos = dirN ? ['dir:' + dirN] : QUEM_DIRETOR.map((q) => 'dir:' + q);
-      await notificar(env, 'dir_equipe', alvos, { titulo: `Pedido #${id} ${acao === 'aprovar' ? 'aprovado' : 'recusado'} pela equipe`, corpo: `${quem}, no lugar da diretoria: ${txt(obs, 120)}`, url: '/painel.html?ir=pedido&id=' + id });
+      await notificar(env, 'dir_equipe', alvos, { titulo: s.arte && s.arte !== 'sala' ? `Adesivo #${id}: ${acao === 'aprovar' ? 'modelo aprovado' : 'ajuste pedido'} pela equipe` : `Pedido #${id} ${acao === 'aprovar' ? 'aprovado' : 'recusado'} pela equipe`, corpo: `${quem}, no lugar da diretoria: ${txt(obs, 120)}`, url: '/painel.html?ir=pedido&id=' + id });
     }
     if (acao === 'carregar') await notificar(env, 'tec_pedido', [alvoTec(s.tecnico_id)], { titulo: `Seu pedido #${id} saiu para entrega`, corpo: parte && s.st_cif && s.st_folder ? `A parte ${ROT_PARTE[parte]} foi liberada para o carregamento.` : 'Liberado para o carregamento.', url: '/?ir=pedido&id=' + id });
     // avisos por e-mail para a equipe Institucional

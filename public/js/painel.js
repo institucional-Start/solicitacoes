@@ -782,8 +782,11 @@ function barraAprovacaoHTML(s) {
 }
 // equipe: aprovar ou recusar no lugar da diretoria (situação especial, com motivo; fica registrado e o diretor é avisado)
 function aprovaEquipeHTML(s) {
-  if (papel() !== 'equipe' || s.status !== 'aguardando_aprovacao' || s.arte === 'aprov_modelo') return '';
+  if (papel() !== 'equipe' || s.status !== 'aguardando_aprovacao') return '';
   const dir = s.diretor ? esc(s.diretor.charAt(0).toUpperCase() + s.diretor.slice(1)) : 'a diretoria';
+  if (s.arte === 'aprov_modelo') return `<div class="eq-aprova"><div class="tx"><b>Situação especial: a diretoria não pode responder?</b>
+    <small>A equipe pode aprovar o modelo do adesivo ou pedir ajuste no lugar da diretoria, só em caso específico. Fica registrado quem decidiu e o motivo, e ${s.diretor ? 'o diretor ' + dir : 'a diretoria'} recebe um aviso.</small></div>
+    <div class="bts"><button type="button" class="pilula contorno peq no" data-a="ajuste_eq">Pedir ajuste</button><button type="button" class="pilula contorno peq" data-a="aprovar_eq">Aprovar modelo no lugar da diretoria</button></div></div>`;
   return `<div class="eq-aprova"><div class="tx"><b>Situação especial: a diretoria não pode responder?</b>
     <small>A equipe pode aprovar ou recusar no lugar da diretoria, só em caso específico. Fica registrado quem decidiu e o motivo, e ${s.diretor ? 'o diretor ' + dir : 'a diretoria'} recebe um aviso.</small></div>
     <div class="bts"><button type="button" class="pilula contorno peq no" data-a="recusar_eq">Recusar</button><button type="button" class="pilula contorno peq" data-a="aprovar_eq">Aprovar no lugar da diretoria</button></div></div>`;
@@ -806,16 +809,18 @@ async function excluirSolicitacao(id) {
 async function acao(id, nome, parte) {
   if (nome === 'excluir') return excluirSolicitacao(id);
   const doDetalhe = !!$('#modal');
-  if (nome === 'aprovar_eq' || nome === 'recusar_eq') { // equipe no lugar da diretoria: o motivo é obrigatório
-    const apr = nome === 'aprovar_eq', sd = cacheDet.get(+id) || {};
+  if (nome === 'aprovar_eq' || nome === 'recusar_eq' || nome === 'ajuste_eq') { // equipe no lugar da diretoria: o motivo é obrigatório
+    const apr = nome === 'aprovar_eq', aj = nome === 'ajuste_eq', sd = cacheDet.get(+id) || {}, mod = sd.arte === 'aprov_modelo';
     const dir = sd.diretor ? sd.diretor.charAt(0).toUpperCase() + sd.diretor.slice(1) : '';
-    const obs = await pedirNaTela({ titulo: apr ? 'Aprovar no lugar da diretoria' : 'Recusar no lugar da diretoria',
-      texto: `O pedido <b>#${id}</b>${dir ? ` (diretor: ${esc(dir)})` : ''} será ${apr ? 'aprovado' : 'recusado'} em seu nome, <b>${esc(eu.nome)}</b>. Fica registrado no histórico e ${dir ? esc(dir) + ' recebe' : 'a diretoria recebe'} um aviso.`,
-      rotulo: apr ? 'Por que a equipe está aprovando? (obrigatório)' : 'Motivo da recusa (o técnico vai ver)', longo: true, ok: apr ? 'Aprovar' : 'Recusar', perigo: !apr });
+    const oque = mod ? (apr ? 'o modelo do adesivo será aprovado' : 'será pedido ajuste no modelo do adesivo') : (apr ? 'será aprovado' : 'será recusado');
+    const obs = await pedirNaTela({ titulo: aj ? 'Pedir ajuste no lugar da diretoria' : mod ? 'Aprovar modelo no lugar da diretoria' : apr ? 'Aprovar no lugar da diretoria' : 'Recusar no lugar da diretoria',
+      texto: `No pedido <b>#${id}</b>${dir ? ` (diretor: ${esc(dir)})` : ''}, ${oque} em seu nome, <b>${esc(eu.nome)}</b>. Fica registrado no histórico e ${dir ? esc(dir) + ' recebe' : 'a diretoria recebe'} um aviso.`,
+      rotulo: aj ? 'O que precisa mudar no modelo? (obrigatório)' : apr ? 'Por que a equipe está aprovando? (obrigatório)' : 'Motivo da recusa (o técnico vai ver)', longo: true, ok: aj ? 'Pedir ajuste' : apr ? 'Aprovar' : 'Recusar', perigo: !apr && !aj });
     if (obs == null) return;
+    if (!String(obs).trim()) { toast('Escreva o motivo.', 'erro'); return; }
     try {
-      await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo: { acao: apr ? 'aprovar' : 'recusar', obs } });
-      toast(apr ? 'Pedido aprovado no lugar da diretoria.' : 'Pedido recusado no lugar da diretoria.', 'ok');
+      await chamar(`solicitacoes/${id}/acao`, { metodo: 'POST', corpo: { acao: aj ? 'recusar_modelo' : apr ? 'aprovar' : 'recusar', obs } });
+      toast(aj ? 'Ajuste pedido no lugar da diretoria. Voltou para o modelo.' : mod ? 'Modelo aprovado no lugar da diretoria. Segue para o orçamento da gráfica.' : apr ? 'Pedido aprovado no lugar da diretoria.' : 'Pedido recusado no lugar da diretoria.', 'ok');
       await atualizarLista(true); if (doDetalhe) abrirDetalhe(id);
     } catch (e) { tratarErro(e); }
     return;
