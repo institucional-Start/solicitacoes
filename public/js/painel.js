@@ -1187,12 +1187,17 @@ function desenharAdiant() {
 function marcarNaoPrecisa(t) {
   const c = abrirModal('Não vai precisar', `<p class="sub">${esc(t.nome)} · semana de ${diaMes(dadosAd.semana)}. Use quando o técnico avisou por fora que não vai precisar do adiantamento.</p>
     <label>Motivo</label><div class="chips" id="np-m">${Object.entries(NAO_AD).map(([k, v]) => `<button type="button" class="chip" data-m="${k}">${v}</button>`).join('')}</div>
-    <label>Observação <span class="sub" id="np-obr">(opcional)</span></label><input type="text" id="np-t" maxlength="200" placeholder="Ex.: férias até 20/12">
+    ${periodoNaoHTML('np')}
+    <label>Observação <span class="sub" id="np-obr">(opcional)</span></label><input type="text" id="np-t" maxlength="200" placeholder="Ex.: avisou pelo WhatsApp">
     <div class="acoes">${pilula('Salvar', { id: 'np-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
   let mot = '';
-  $$('#np-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#np-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#np-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; }));
+  const per = ligarPeriodoNao(c, 'np', dadosAd.semana, () => mot);
+  $$('#np-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#np-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#np-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; per.atualizar(); }));
   $('#np-ok', c).onclick = async () => {
-    try { await chamar('adiant/nao-precisa', { metodo: 'POST', corpo: { tecnico_id: t.id, semana: dadosAd.semana, motivo: mot, texto: $('#np-t', c).value } }); toast('Marcado.', 'ok'); fecharModal(); recarregarAdiant(); }
+    const pv = MOT_PERIODO_AD.includes(mot) ? per.valores() : {};
+    try {
+      const r = await chamar('adiant/nao-precisa', { metodo: 'POST', corpo: { tecnico_id: t.id, semana: dadosAd.semana, motivo: mot, texto: $('#np-t', c).value, ...pv } });
+      toast(r.marcadas && r.marcadas.length > 1 ? `Marcado em ${r.marcadas.length} semanas.` + (r.puladas && r.puladas.length ? ` ${r.puladas.length} já tinha(m) pedido e ficou(aram) como estava(m).` : '') : 'Marcado.', 'ok'); fecharModal(); recarregarAdiant(); }
     catch (e) { tratarErro(e); }
   };
 }

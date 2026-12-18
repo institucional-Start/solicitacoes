@@ -913,13 +913,18 @@ function buscarCidades(t) {
 function naoVouPrecisar() {
   const c = abrirModal('Não vou precisar nesta semana', `<p class="sub">Semana de ${diaMes(ADM.semana)}. A equipe e o supervisor ficam sabendo e param de cobrar.</p>
     <label>Por quê?</label><div class="chips" id="nv-m">${Object.entries(NAO_AD).map(([k, v]) => `<button type="button" class="chip" data-m="${k}">${v}</button>`).join('')}</div>
-    <label>Observação <span class="sub" id="nv-obr">(opcional)</span></label><input type="text" id="nv-t" maxlength="200" placeholder="Ex.: férias até 20/12">
+    ${periodoNaoHTML('nv')}
+    <label>Observação <span class="sub" id="nv-obr">(opcional)</span></label><input type="text" id="nv-t" maxlength="200" placeholder="Ex.: viagem com a família">
     <div class="acoes">${pilula('Confirmar', { id: 'nv-ok', cls: 'escura' })}</div>`, { peq: true, sobr: 'Adiantamento Onfly' });
   let mot = '';
-  $$('#nv-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#nv-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#nv-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; }));
+  const per = ligarPeriodoNao(c, 'nv', ADM.semana, () => mot);
+  $$('#nv-m [data-m]', c).forEach((b) => (b.onclick = () => { mot = b.dataset.m; $$('#nv-m .chip', c).forEach((x) => x.classList.toggle('ativo', x === b)); $('#nv-obr', c).textContent = mot === 'outro' ? '*' : '(opcional)'; per.atualizar(); }));
   $('#nv-ok', c).onclick = async () => {
     if (!mot) return toast('Escolha o motivo.', 'erro');
-    try { await api('adiant/meu/nao', { metodo: 'POST', token, corpo: { motivo: mot, texto: $('#nv-t', c).value } }); fecharModal(); toast('Pronto, registrado.', 'ok'); telaAdiantTec(); }
+    const pv = MOT_PERIODO_AD.includes(mot) ? per.valores() : {};
+    try {
+      const r = await api('adiant/meu/nao', { metodo: 'POST', token, corpo: { motivo: mot, texto: $('#nv-t', c).value, ...pv } }); fecharModal();
+      toast(r.marcadas && r.marcadas.length > 1 ? `Pronto: ${r.marcadas.length} semanas marcadas (${NAO_AD[mot]} até ${pv.fim.split('-').reverse().join('/').slice(0, 5)}).` + (r.puladas && r.puladas.length ? ' A semana que já tinha pedido conferido ficou como estava.' : '') : 'Pronto, registrado.', 'ok'); telaAdiantTec(); }
     catch (e) { tratarErro(e); }
   };
 }

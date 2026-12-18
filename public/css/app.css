@@ -1557,3 +1557,10 @@ html,body{max-width:100%;overscroll-behavior-x:none}
 .res-esp .fora-esp li b{white-space:nowrap;font-weight:600}
 .res-esp .fora-esp .tag-cat{margin-right:.35rem}
 .barra-aprova .fora-n{color:#ffd66b;font-weight:600}
+.ad-periodo{margin-top:.2rem}
+.ad-per-datas{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+.ad-per-datas input{width:100%}
+.ad-per-res{margin:.45rem 0 0;line-height:1.4}
+.ad-per-res.erro-txt{color:#b42318}
+.ad-per-datas>div{min-width:0}
+.ad-per-datas input{min-width:0;max-width:100%;box-sizing:border-box}

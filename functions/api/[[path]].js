@@ -814,6 +814,34 @@ function dinheiro(v, rot) {
 }
 const valorFinal = (a) => (a.dir_valor != null ? a.dir_valor : a.sup_valor != null ? a.sup_valor : a.total);
 const NAO_MOTIVOS = { ferias: 'Férias', atestado: 'Atestado', folga: 'Folga', outro: 'Outro' };
+// férias/atestado com período: marca "não vai precisar" em cada semana inteira (segunda a sexta) dentro do período,
+// a partir da semana "desde". Semana em que trabalha algum dia fica para o técnico pedir normalmente.
+const MOT_PERIODO = ['ferias', 'atestado'];
+const dataOk = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '') && !Number.isNaN(Date.parse(x + 'T00:00:00Z'));
+const dmy = (x) => x.split('-').reverse().join('/');
+function semanasDoPeriodo(ini, fim, desde) {
+  if (!dataOk(ini) || !dataOk(fim)) falha('Informe o início e o fim do período.');
+  if (fim < ini) falha('O fim do período vem antes do início.');
+  if ((Date.parse(fim) - Date.parse(ini)) / 864e5 + 1 > 45) falha('O período passa de 45 dias. Marque até 45 dias de uma vez.');
+  const out = [];
+  for (let s = desde; s <= fim; s = somaDias(s, 7)) if (s >= ini && somaDias(s, 4) <= fim) out.push(s);
+  if (!out.length) falha(`Esse período não cobre nenhuma semana inteira (segunda a sexta) a partir da semana de ${dmy(desde).slice(0, 5)}. Na semana em que trabalhar algum dia, peça o adiantamento normalmente.`);
+  return out;
+}
+// grava "não vai precisar" nas semanas; pula as que já têm pedido em andamento
+async function gravarNaoPrecisa(db, tecId, semanas, mot, t, quem, acaoHist, liberados) {
+  const marcadas = [], puladas = [];
+  for (const semana of semanas) {
+    const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tecId, semana).first();
+    if (ja && !liberados.includes(ja.status)) { puladas.push(semana); continue; }
+    if (ja) await db.prepare("UPDATE adiant SET status='nao_precisa', nao_motivo=?, nao_txt=?, dev_obs=NULL, atualizado_em=datetime('now') WHERE id=?").bind(mot, t || null, ja.id).run();
+    else await db.prepare("INSERT INTO adiant (tecnico_id, semana, status, nao_motivo, nao_txt) VALUES (?,?, 'nao_precisa', ?, ?)").bind(tecId, semana, mot, t || null).run();
+    const id = ja ? ja.id : (await db.prepare('SELECT id FROM adiant WHERE tecnico_id=? AND semana=?').bind(tecId, semana).first()).id;
+    await histAdiant(db, id, quem, acaoHist, NAO_MOTIVOS[mot] + (t ? ' — ' + t : '')).run();
+    marcadas.push(semana);
+  }
+  return { marcadas, puladas };
+}
 const lerAdiant = (a) => (a ? { ...a, cidades: lerJson(a.cidades) || [], outros_cli: lerJson(a.outros_cli), rota: lerJson(a.rota), valor_final: a.status === 'nao_precisa' ? 0 : valorFinal(a) } : null);
 // cliente informado no "Outros" e no complemento: {cod, nome} da base de clientes, ou só o nome (sem cadastro)
 function lerCliente(c, rot) {
@@ -1295,6 +1323,13 @@ async function rota(req, env, partes) {
     const tec = await db.prepare('SELECT * FROM tecnicos WHERE id=?').bind(user.id).first();
     if (!tec || tec.papel === 'GM') falha('O adiantamento é só para técnicos.');
     const semana = semanaAlvo(), quem = `Téc. ${tec.nome}`;
+    // férias/atestado com período: várias semanas de uma vez (a que já tem pedido conferido fica como está)
+    if (r2 === 'nao' && MOT_PERIODO.includes(corpo.motivo) && (corpo.inicio || corpo.fim)) {
+      const mot = corpo.motivo, t = txt(corpo.texto, 200);
+      const sems = semanasDoPeriodo(corpo.inicio, corpo.fim, semana);
+      const tp = `${dmy(corpo.inicio)} a ${dmy(corpo.fim)}` + (t ? ' · ' + t : '');
+      return json({ ok: true, ...(await gravarNaoPrecisa(db, tec.id, sems, mot, tp, quem, 'Não vai precisar', ['enviado', 'devolvido', 'nao_precisa'])) });
+    }
     const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tec.id, semana).first();
     if (ja && !['enviado', 'devolvido', 'nao_precisa'].includes(ja.status)) falha('O adiantamento desta semana já foi conferido e não pode mais ser alterado. Fale com a equipe.');
     if (r2 === 'nao') {
@@ -1586,6 +1621,11 @@ async function rota(req, env, partes) {
     const mot = NAO_MOTIVOS[corpo.motivo] ? corpo.motivo : null, t = txt(corpo.texto, 200);
     if (!mot) falha('Escolha o motivo.');
     if (mot === 'outro' && !t) falha('Conte o motivo.');
+    if (MOT_PERIODO.includes(mot) && (corpo.inicio || corpo.fim)) { // período: várias semanas de uma vez
+      const sems = semanasDoPeriodo(corpo.inicio, corpo.fim, semana);
+      const tp = `${dmy(corpo.inicio)} a ${dmy(corpo.fim)}` + (t ? ' · ' + t : '');
+      return json({ ok: true, ...(await gravarNaoPrecisa(db, tid, sems, mot, tp, user.nome, 'Marcou: não vai precisar', ['nao_precisa', 'devolvido'])) });
+    }
     const ja = await db.prepare('SELECT * FROM adiant WHERE tecnico_id=? AND semana=?').bind(tid, semana).first();
     if (ja && !['nao_precisa', 'devolvido'].includes(ja.status)) falha(`${tec.nome} já enviou o pedido desta semana.`);
     if (ja) await db.prepare("UPDATE adiant SET status='nao_precisa', nao_motivo=?, nao_txt=?, atualizado_em=datetime('now') WHERE id=?").bind(mot, t || null, ja.id).run();

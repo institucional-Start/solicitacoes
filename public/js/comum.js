@@ -908,3 +908,38 @@ document.addEventListener('click', (e) => {
   el._abriu = Date.now();
   try { if (typeof el.showPicker === 'function') el.showPicker(); } catch {}
 });
+
+// férias/atestado com período (adiantamento): campos De/Até e a prévia das semanas que ficam marcadas
+const MOT_PERIODO_AD = ['ferias', 'atestado'];
+function periodoNaoHTML(px) {
+  return `<div id="${px}-per" class="ad-periodo" hidden>
+    <label>Período <span class="sub">(opcional)</span></label>
+    <div class="ad-per-datas"><div><span class="sub">De</span><input type="date" id="${px}-ini"></div><div><span class="sub">Até</span><input type="date" id="${px}-fim"></div></div>
+    <p class="sub ad-per-res" id="${px}-res">Preencha para marcar todas as semanas de uma vez. Em branco, marca só a semana de agora.</p></div>`;
+}
+function semanasPeriodoAd(ini, fim, desde) {
+  const soma = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const out = [];
+  if (!ini || !fim || fim < ini) return out;
+  for (let s = desde; s <= fim; s = soma(s, 7)) if (s >= ini && soma(s, 4) <= fim) out.push(s);
+  return out;
+}
+function ligarPeriodoNao(c, px, desde, motAtual) {
+  const per = c.querySelector(`#${px}-per`), ini = c.querySelector(`#${px}-ini`), fim = c.querySelector(`#${px}-fim`), res = c.querySelector(`#${px}-res`);
+  const dm = (x) => x.slice(8, 10) + '/' + x.slice(5, 7);
+  const atualizar = () => {
+    per.hidden = !MOT_PERIODO_AD.includes(motAtual());
+    if (!ini.value && !fim.value) { res.textContent = 'Preencha para marcar todas as semanas de uma vez. Em branco, marca só a semana de agora.'; res.classList.remove('erro-txt'); return; }
+    if (!ini.value || !fim.value) { res.textContent = 'Preencha o início e o fim.'; return; }
+    if (fim.value < ini.value) { res.textContent = 'O fim vem antes do início.'; res.classList.add('erro-txt'); return; }
+    if ((Date.parse(fim.value) - Date.parse(ini.value)) / 864e5 + 1 > 45) { res.textContent = 'O período passa de 45 dias.'; res.classList.add('erro-txt'); return; }
+    const sems = semanasPeriodoAd(ini.value, fim.value, desde);
+    res.classList.toggle('erro-txt', !sems.length);
+    res.innerHTML = sems.length
+      ? `Vai marcar <b>${sems.length} ${sems.length === 1 ? 'semana' : 'semanas'}</b>: ${sems.map(dm).join(', ')}. Na semana em que trabalhar algum dia, o adiantamento é pedido normalmente.`
+      : 'Esse período não cobre nenhuma semana inteira (segunda a sexta). Nessa semana, peça o adiantamento normalmente.';
+  };
+  ini.onchange = fim.onchange = ini.oninput = fim.oninput = atualizar;
+  if (!fim.min) ini.addEventListener('change', () => { if (ini.value) fim.min = ini.value; });
+  return { atualizar, valores: () => ({ inicio: ini.value || '', fim: fim.value || '' }) };
+}
