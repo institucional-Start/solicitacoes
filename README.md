@@ -164,3 +164,5 @@ Cada pedido pode ter duas partes, **CIF** (caixas fechadas e bombonas de 10L ou 
 O técnico vê o espelho do próprio pedido e pode contestar até a aprovação; não vê os comentários da diretoria. Depois da entrega de amostras, ele conta como foi o teste (nota de 1 a 5, aprovado ou não e comentário).
 
 **Itens no celular:** quando a tela é estreita (menos de 460px no quadro, só no celular), a lista de itens do pedido e o resumo do espelho viram cartões: nome inteiro à esquerda, quantidade ou valor à direita, código numa linha cinza embaixo e o Total do orçamento sempre visível. No computador a tabela continua igual.
+
+**Itens fora do espelho:** quando o técnico pede itens que não entram no espelho do Sankhya (sem código, ou que saem da sala pelo Folder), o resumo do espelho mostra um quadro amarelo "+ N itens do pedido não estão neste espelho" com a lista, o aviso verde passa a dizer "Os itens deste espelho conferem…" e a barra de aprovação avisa "+ N itens fora do espelho (Folder)". Assim a diretoria não acha que o pedido é só o que está no espelho.

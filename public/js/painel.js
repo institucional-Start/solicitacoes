@@ -667,6 +667,11 @@ function divergencias(s, l) {
   const qtd = [...esp.values()].filter((e) => ped.has(e.cod)).map((e) => ({ e, p: ped.get(e.cod) })).filter(({ e, p }) => { if (e.cx === p.cx && e.un === p.un) return false; const n = PACK.get(String(e.cod)); return !(n && e.cx === 0 && Math.abs(e.un - (p.cx * n + p.un)) < 1e-9); });
   return { extras, faltam, qtd, total: extras.length + faltam.length + qtd.length };
 }
+// itens que o técnico pediu e que não entram no espelho do Sankhya: sem código, ou com código mas que saem da sala (Folder)
+function foraDoEspelho(s, l) {
+  const noEsp = new Set(l.itens.map((e) => String(e.cod)));
+  return (s.clientes || []).flatMap((c) => c.itens).filter((i) => !i.cod_produto || (!noEsp.has(String(i.cod_produto)) && i.envio !== 'CIF'));
+}
 // frete do espelho em destaque: FOB vem para a empresa e depois segue; CIF vai direto para a pessoa
 const FRETE_TXT = { FOB: 'A mercadoria vem para a nossa empresa e depois segue para o técnico.', CIF: 'Envio direto para a pessoa, saindo da fábrica.' };
 function freteHTML(f) {
@@ -682,12 +687,17 @@ function resumoEspelhoHTML(s, x) {
       ${d.extras.length ? `<li>${d.extras.length === 1 ? 'No espelho, mas o técnico não pediu' : d.extras.length + ' itens no espelho que o técnico não pediu'}: ${d.extras.map((e) => `<b>${esc(e.nome)}</b>`).join(', ')}</li>` : ''}
       ${d.faltam.length ? `<li>Pedido, mas não está no espelho: ${d.faltam.map((p) => `<b>${esc(nomeLimpo(p.nome))}</b>`).join(', ')}</li>` : ''}
       ${d.qtd.map(({ e, p }) => `<li><b>${esc(e.nome)}</b>: pedido ${qtdTxt(p.cx, p.un)}, espelho ${qtdTxt(e.cx, e.un, e.volUn)}</li>`).join('')}</ul></div>`
-    : `<div class="confere">Confere com o pedido do técnico: mesmos itens e quantidades.</div>`;
+    : `<div class="confere">${foraDoEspelho(s, l).length ? 'Os itens deste espelho conferem com o pedido do técnico.' : 'Confere com o pedido do técnico: mesmos itens e quantidades.'}</div>`;
+  const fe = foraDoEspelho(s, l);
+  const foraHTML = fe.length ? `<div class="fora-esp"><b>+ ${fe.length === 1 ? '1 item do pedido não está' : fe.length + ' itens do pedido não estão'} neste espelho</b>
+      <small>Não têm código no Sankhya ou saem da sala (Folder). Também fazem parte do pedido e são aprovados junto.</small>
+      <ul>${fe.map((i) => `<li><span>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}</span><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></li>`).join('')}</ul></div>` : '';
   return `<div class="res-esp">
     <div class="cab-r"><div><b>Resumo do espelho</b><small>${[l.orcamento && 'Orçamento ' + esc(l.orcamento), l.emissao && 'emitido ' + esc(l.emissao)].filter(Boolean).join(' · ')}</small></div>
       ${x.removido_em ? verPdfHTML(x) : `<button class="pilula clara peq" data-ver-esp="${x.id}" data-nome="${esc(x.nome)}">Ver PDF original</button>`}</div>
     ${freteHTML(l.frete)}
     ${av}
+    ${foraHTML}
     <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
     <tbody>${l.itens.map((it) => `<tr><td class="mono o-cod">${it.cod}</td><td class="o-nome">${esc(it.nome)}<div class="cel-info">Cód. ${it.cod} · <span class="nw">${fmtQtd(it.qtd)} ${esc(it.vol)} × ${brl(it.unit)}</span></div></td><td class="c o-vol">${esc(it.vol)}</td><td class="num o-qtd">${fmtQtd(it.qtd)}</td><td class="num o-unit">${brl(it.unit)}</td><td class="num o-tot"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
     <tfoot><tr><td class="o-cod"></td><td colspan="4" class="o-nome"><b>Total do orçamento</b></td><td class="num o-tot"><b>${brl(l.subtotal)}</b></td></tr></tfoot></table></div>
@@ -807,7 +817,7 @@ function barraAprovacaoHTML(s) {
   const esp = (s.anexos || []).find((x) => x.tipo === 'espelho'), l = esp && esp.leitura && esp.leitura.ok ? esp.leitura : null;
   const d = l ? divergencias(s, l) : null;
   const info = !s.st_cif ? 'Pedido só de Folder (sem espelho).'
-    : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
+    : l ? `Total do orçamento: ${brl(l.subtotal)} · ${l.itens.length} ${l.itens.length === 1 ? 'item' : 'itens'}${(() => { const n = foraDoEspelho(s, l).length; return n ? ` · <span class="fora-n">+ ${n} ${n === 1 ? 'item fora' : 'itens fora'} do espelho (Folder)</span>` : ''; })()}${d.total ? ` · <span class="alerta">${d.total === 1 ? '1 diferença' : d.total + ' diferenças'} com o pedido</span>` : ''}`
     : 'Confira os valores no espelho do orçamento.';
   const fr = l && FRETE_TXT[l.frete] ? `<span class="chip-frete ${l.frete.toLowerCase()}">FRETE ${l.frete}</span> ` : '';
   return `<div class="barra-aprova"><div class="tx"><b>${ehDiretor() ? 'Aguardando a sua aprovação' : 'Aguardando aprovação · você pode aprovar como administrador'}</b><small>${fr}${info}${s.st_cif && s.st_folder === 'pedido' ? ' · o Folder é separado depois' : ''}</small></div>
