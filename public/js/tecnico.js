@@ -1263,7 +1263,11 @@ function itemHTML(it, j, c) {
   const multi = e.tipo === 'multi';
   let seg = '';
   if (cat === 'amostra' && semCaixa(it.descricao) && it.unidade === 'CX') it.unidade = 'UN';
-  if (cat === 'amostra') {
+  // o técnico pede só em unidades (BB): o site calcula as caixas (4 BB = 1 cx; 12 em 1 cx nos menores, pelo nome do produto)
+  if (cat === 'amostra' && multi && !soCaixa(it.descricao) && it.unidade === 'CX') { it.qtd = Number(it.qtd) * e.n; it.unidade = 'UN'; }
+  if (cat === 'amostra' && multi && !soCaixa(it.descricao)) {
+    seg = `<div class="seg"><button type="button" data-u="UN" class="ativo">Unid. ${esc(e.vol)}</button></div>`;
+  } else if (cat === 'amostra') {
     const un = `<button type="button" data-u="UN" class="${it.unidade === 'UN' ? 'ativo' : ''}">${multi ? 'Unid. ' + esc(e.vol) : 'Unidade'}</button>`;
     const cx = `<button type="button" data-u="CX" class="${it.unidade === 'CX' ? 'ativo' : ''}">${multi ? 'Caixa ' + e.n + 'x' + esc(e.vol) : 'Caixa'}</button>`;
     seg = `<div class="seg">${soCaixa(it.descricao) ? cx : semCaixa(it.descricao) ? un : un + cx}</div>`;

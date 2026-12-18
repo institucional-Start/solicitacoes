@@ -660,7 +660,8 @@ function dividirEmCaixas(itens) {
 }
 function textoConversao(it) {
   const n = porCaixa(it.descricao), q = Number(it.qtd);
-  if ((it.categoria || 'amostra') !== 'amostra' || it.unidade !== 'UN' || n < 2 || q < n) return '';
+  if ((it.categoria || 'amostra') !== 'amostra' || it.unidade !== 'UN' || n < 2) return '';
+  if (q < n) return `${n} unidades = 1 caixa (CX). Com ${q}, ${q > 1 ? 'vão avulsas' : 'vai avulsa'} (Folder).`;
   const cx = Math.floor(q / n), resto = q % n;
   return `${q} unidades = <b>${cx} caixa${cx > 1 ? 's' : ''}</b> (CX)${resto ? ` + <b>${resto} avulsa${resto > 1 ? 's' : ''}</b> (Folder)` : ''}`;
 }
