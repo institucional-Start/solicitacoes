@@ -689,8 +689,8 @@ function resumoEspelhoHTML(s, x) {
     ${freteHTML(l.frete)}
     ${av}
     <div class="tab-rol"><table><thead><tr><th>Cód.</th><th>Produto</th><th class="c">Vol.</th><th class="num">Qtd</th><th class="num">Preço unit.</th><th class="num">Total</th></tr></thead>
-    <tbody>${l.itens.map((it) => `<tr><td class="mono">${it.cod}</td><td>${esc(it.nome)}</td><td class="c">${esc(it.vol)}</td><td class="num">${fmtQtd(it.qtd)}</td><td class="num">${brl(it.unit)}</td><td class="num"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
-    <tfoot><tr><td></td><td colspan="4"><b>Total do orçamento</b></td><td class="num"><b>${brl(l.subtotal)}</b></td></tr></tfoot></table></div>
+    <tbody>${l.itens.map((it) => `<tr><td class="mono o-cod">${it.cod}</td><td class="o-nome">${esc(it.nome)}<div class="cel-info">Cód. ${it.cod} · <span class="nw">${fmtQtd(it.qtd)} ${esc(it.vol)} × ${brl(it.unit)}</span></div></td><td class="c o-vol">${esc(it.vol)}</td><td class="num o-qtd">${fmtQtd(it.qtd)}</td><td class="num o-unit">${brl(it.unit)}</td><td class="num o-tot"><b>${brl(it.total)}</b></td></tr>`).join('')}</tbody>
+    <tfoot><tr><td class="o-cod"></td><td colspan="4" class="o-nome"><b>Total do orçamento</b></td><td class="num o-tot"><b>${brl(l.subtotal)}</b></td></tr></tfoot></table></div>
     <div class="lido">Valores lidos automaticamente do PDF anexado por ${esc(x.enviado_por || '')} · ${fmtDataHora(x.criado_em)}</div></div>`;
 }
 // nota fiscal (DANFE) que o robô do Sankhya anexa quando o pedido é faturado

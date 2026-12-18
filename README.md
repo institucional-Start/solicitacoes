@@ -162,3 +162,5 @@ Cada pedido pode ter duas partes, **CIF** (caixas fechadas e bombonas de 10L ou 
 - **Entregue (técnico):** o técnico confirma o recebimento de cada parte e informa se faltou algo ou veio algo errado (erro da equipe).
 
 O técnico vê o espelho do próprio pedido e pode contestar até a aprovação; não vê os comentários da diretoria. Depois da entrega de amostras, ele conta como foi o teste (nota de 1 a 5, aprovado ou não e comentário).
+
+**Itens no celular:** quando a tela é estreita (menos de 460px no quadro, só no celular), a lista de itens do pedido e o resumo do espelho viram cartões: nome inteiro à esquerda, quantidade ou valor à direita, código numa linha cinza embaixo e o Total do orçamento sempre visível. No computador a tabela continua igual.

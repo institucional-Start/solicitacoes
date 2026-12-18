@@ -708,7 +708,7 @@ function blocoCliente(c) {
     <table><tbody>${c.itens.map((i) => linhaItem(i, repetidoHTML(i))).join('')}</tbody></table></div>`;
 }
 function linhaItem(i, extra = '') {
-  return `<tr><td class="mono" style="width:4.5rem">${i.cod_produto || '—'}</td><td>${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
+  return `<tr><td class="mono li-cod" style="width:4.5rem">${i.cod_produto || '—'}</td><td class="li-nome">${tagCat(i.categoria)}${esc(nomeLimpo(i.descricao, i.categoria))}${i.cod_produto ? `<div class="cel-info">Cód. ${i.cod_produto}</div>` : ''}${i.fornecedor ? ` <span class="sub">· ${esc(i.fornecedor)}</span>` : ''}${i.detalhe ? `<div class="sub">${esc(i.detalhe)}</div>` : ''}${i.fora_catalogo && ['amostra', 'peca'].includes(i.categoria || 'amostra') ? ' <span class="st st-aguardando_aprovacao">fora do catálogo</span>' : ''}${extra}</td><td class="num li-qtd" style="white-space:nowrap"><b>${fmtQtd(i.qtd)} ${esc(rotUnidade(i))}</b></td></tr>`;
 }
 // ---------- adiantamento Onfly (técnico e painel) ----------
 const ST_AD = { enviado: ['Aguardando aprovação', 's-env'], devolvido: ['Devolvido para corrigir', 's-dev'], conferido: ['Aguardando aprovação', 's-env'],
