@@ -2151,8 +2151,12 @@ async function rota(req, env, partes) {
     const extra = [];
     if (sol.st_cif === 'pedido' && ATIVOS.includes(sol.status)) {
       const novo = statusGeral('lancado', sol.st_folder, !!sol.aprovado_em);
-      extra.push(db.prepare("UPDATE solicitacoes SET st_cif='lancado', status=?, responsavel_id=COALESCE(responsavel_id, ?), responsavel_nome=COALESCE(responsavel_nome, ?), atualizado_em=datetime('now') WHERE id=?").bind(novo, user.id, user.nome, id));
-      extra.push(historico(db, id, user.nome, 'Lançou a parte CX (espelho anexado)', 'Enviado para a aprovação da diretoria'));
+      // espelho gerado pelo robô (ponte) não escolhe ninguém: alguém da equipe assume o pedido depois
+      const auto = req.headers.get('x-automatico') === '1';
+      extra.push(auto
+        ? db.prepare("UPDATE solicitacoes SET st_cif='lancado', status=?, atualizado_em=datetime('now') WHERE id=?").bind(novo, id)
+        : db.prepare("UPDATE solicitacoes SET st_cif='lancado', status=?, responsavel_id=COALESCE(responsavel_id, ?), responsavel_nome=COALESCE(responsavel_nome, ?), atualizado_em=datetime('now') WHERE id=?").bind(novo, user.id, user.nome, id));
+      extra.push(historico(db, id, auto ? 'Sistema' : user.nome, auto ? 'Espelho gerado com os dados do Sankhya' : 'Lançou a parte CX (espelho anexado)', 'Enviado para a aprovação da diretoria'));
     }
     await db.batch([
       ...extra,
