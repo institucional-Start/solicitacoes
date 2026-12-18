@@ -1514,3 +1514,13 @@ html,body{max-width:100%;overscroll-behavior-x:none}
   .sep-bloco td:nth-child(2){grid-column:1/-1;grid-row:2;word-break:normal;overflow-wrap:anywhere}
   .sep-bloco td:nth-child(3){text-align:right}
 }
+/* computador com a coluna estreita (ex.: CX e Folder lado a lado dentro do Painel): mesma arrumação do celular */
+.sep-bloco{container-type:inline-size}
+@container (max-width:460px){
+  .sep-bloco table,.sep-bloco tbody{display:block;width:100%}
+  .sep-bloco tr{display:grid;grid-template-columns:1fr auto;gap:.3rem .75rem;align-items:center;padding:.65rem 0;border-bottom:1px solid var(--line)}
+  .sep-bloco tr:last-child{border-bottom:0}
+  .sep-bloco td{display:block;width:auto!important;padding:0!important;border:0!important;min-width:0}
+  .sep-bloco td:nth-child(2){grid-column:1/-1;grid-row:2;word-break:normal;overflow-wrap:anywhere}
+  .sep-bloco td:nth-child(3){text-align:right}
+}
